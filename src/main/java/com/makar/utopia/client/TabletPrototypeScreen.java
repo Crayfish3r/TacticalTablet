@@ -2,20 +2,23 @@ package com.makar.utopia.client;
 
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
 import org.joml.Matrix4f;
 import org.lwjgl.glfw.GLFW;
 
 /** Input and lifetime for the map drawn on the tablet's physical display. */
 final class TabletPrototypeScreen extends Screen {
-    private final TabletMapView map = new TabletMapView();
+    private final TabletMapView map;
     private TabletDisplayProjection displayProjection;
     private int displayHeight;
     private boolean draggingMap;
     private boolean movedDrag;
     private TabletDisplayProjection.Point dragPoint;
 
-    TabletPrototypeScreen() {
+    TabletPrototypeScreen(ResourceKey<Level> dimension) {
         super(Component.translatable("tablet.utopia.map"));
+        map = new TabletMapView(Level.OVERWORLD.equals(dimension));
     }
 
     TabletMapView map() { return map; }
@@ -86,7 +89,7 @@ final class TabletPrototypeScreen extends Screen {
             double deltaX = point.x() - dragPoint.x();
             double deltaY = point.y() - dragPoint.y();
             if (movedDrag || Math.hypot(deltaX, deltaY) >= 1.5) {
-                map.pan(deltaX, deltaY);
+                map.pan(deltaX, deltaY, displayHeight);
                 movedDrag = true;
                 dragPoint = point;
             }

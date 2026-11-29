@@ -21,7 +21,8 @@ final class TabletDisplayTarget {
 
     static void update(TabletMapView map, TabletPrototypeModel.DisplaySurface display, MultiBufferSource worldBuffers,
                        float partialTick) {
-        TabletMapView.Frame frame = map.frame(partialTick);
+        int logicalHeight = TabletMapView.height(display);
+        TabletMapView.Frame frame = map.frame(partialTick, logicalHeight);
         if (frame == null) return;
         int limit = Math.min(MAX_TEXTURE_SIZE, RenderSystem.maxSupportedTextureSize());
         float aspect = display.height() / display.width();
@@ -47,7 +48,6 @@ final class TabletDisplayTarget {
                     MultiBufferSource.immediate(new BufferBuilder(256 * 1024)));
             RenderSystem.disableScissor(); RenderSystem.colorMask(true, true, true, true);
             target.clear(Minecraft.ON_OSX); target.bindWrite(true);
-            int logicalHeight = TabletMapView.height(display);
             RenderSystem.setProjectionMatrix(new Matrix4f().setOrtho(0, TabletMapView.WIDTH,
                     logicalHeight, 0, -1000, 1000), VertexSorting.ORTHOGRAPHIC_Z);
             RenderSystem.getModelViewStack().setIdentity(); RenderSystem.applyModelViewMatrix();

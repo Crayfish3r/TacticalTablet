@@ -34,7 +34,7 @@ public final class TabletPrototypeClient {
     public static void use(InputEvent.InteractionKeyMappingTriggered event) {
         if (!event.isUseItem()) return;
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || !mc.player.isAlive() || mc.player.isSpectator() || mc.player.isUsingItem()
+        if (mc.player == null || mc.level == null || !mc.player.isAlive() || mc.player.isSpectator() || mc.player.isUsingItem()
                 || mc.screen != null || TabletPrototypeModel.INSTANCE.model() == null) return;
         InteractionHand candidate = tablet(mc.player.getMainHandItem()) ? InteractionHand.MAIN_HAND
                 : tablet(mc.player.getOffhandItem()) ? InteractionHand.OFF_HAND : null;
@@ -51,7 +51,7 @@ public final class TabletPrototypeClient {
         previousHideGui = mc.options.hideGui;
         mc.options.setCameraType(CameraType.FIRST_PERSON);
         mc.options.hideGui = false;
-        mc.setScreen(new TabletPrototypeScreen());
+        mc.setScreen(new TabletPrototypeScreen(level.dimension()));
     }
 
     static void pressUse() { MOTION.pressUse(System.nanoTime()); }

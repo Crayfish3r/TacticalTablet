@@ -1,5 +1,6 @@
 package com.makar.utopia.client;
 
+import com.makar.utopia.Utopia;
 import com.makar.utopia.boundary.CityZone;
 import com.makar.utopia.boundary.Polygon;
 import com.makar.utopia.network.MapNetwork;
@@ -16,6 +17,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.Locale;
@@ -23,13 +25,17 @@ import java.util.Locale;
 /** The terrain texture and all overlays share one world X/Z to display transform. */
 final class TabletMapView implements AutoCloseable {
     static final int WIDTH = 384;
-    private static final int MAP_LEFT = 4;
-    private static final int MAP_RIGHT = WIDTH - 4;
+    private static final int MAP_LEFT = 0;
+    private static final int MAP_RIGHT = WIDTH;
     private static final int MAP_TOP = 24;
-    private static final int MAP_BOTTOM_MARGIN = 4;
-    private static final double MIN_SCALE = 0.85;
+    private static final double LIVE_MIN_SCALE = 0.85;
     private static final double MAX_SCALE = 8;
     private static final double MAX_CENTER = Polygon.MAX_COORDINATE + TabletTerrain.SIZE;
+    private static final ResourceLocation LESETSK_TEXTURE = new ResourceLocation(Utopia.MOD_ID, "textures/map/lesetsk.png");
+    private static final int LESETSK_MIN_X = -688;
+    private static final int LESETSK_MIN_Z = -576;
+    private static final int LESETSK_MAX_X = 480;
+    private static final int LESETSK_MAX_Z = 416;
     private static final int RECENTER_LEFT = 282;
     private static final int RECENTER_RIGHT = 352;
     private static final int BACKGROUND = 0xff101b20;
@@ -41,12 +47,16 @@ final class TabletMapView implements AutoCloseable {
     private static final int PERIMETER_LINE = 0xfff0a66a;
     private static final int OUTLINE = 0xff152328;
 
-    private final TabletTerrain terrain = new TabletTerrain();
+    private final TabletTerrain terrain;
     private final double[] intersections = new double[Polygon.MAX_VERTICES];
     private double scale = 2;
     private double centerX;
     private double centerZ;
     private boolean followPlayer = true;
+
+    TabletMapView(boolean useLesetsk) {
+        terrain = useLesetsk ? null : new TabletTerrain();
+    }
 
     record Frame(double centerX, double centerZ, double scale, Vec3 marker, Vec3 player, float yaw,
                  MapNetwork.Geometry geometry, CityZone zone, int portSeconds, long terrainRevision) { }
@@ -66,20 +76,21 @@ final class TabletMapView implements AutoCloseable {
 
     static boolean overMap(TabletDisplayProjection.Point point, int height) {
         return point != null && point.x() >= MAP_LEFT && point.x() < MAP_RIGHT
-                && point.y() >= MAP_TOP && point.y() < height - MAP_BOTTOM_MARGIN;
+                && point.y() >= MAP_TOP && point.y() < height;
     }
 
     static boolean overRecenter(TabletDisplayProjection.Point point) {
         return point.x() >= RECENTER_LEFT && point.x() < RECENTER_RIGHT && point.y() >= 4 && point.y() < 20;
     }
 
-    void pan(double x, double y) {
+    void pan(double x, double y, int height) {
         setCenter(centerX - x / scale, centerZ - y / scale);
+        clampToMap(height);
     }
 
     void zoom(TabletDisplayProjection.Point point, int height, double delta) {
         if (!Double.isFinite(delta) || delta == 0) return;
-        double next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, scale * Math.pow(1.25, delta)));
+        double next = Math.max(minScale(height), Math.min(MAX_SCALE, scale * Math.pow(1.25, delta)));
         if (next == scale) return;
         float centerY = mapCenterY(height);
         Projection before = new Projection(centerX, centerZ, centerY, scale);
@@ -90,6 +101,7 @@ final class TabletMapView implements AutoCloseable {
         if (Math.abs(nextX) > MAX_CENTER || Math.abs(nextZ) > MAX_CENTER) return;
         setCenter(nextX, nextZ);
         scale = next;
+        clampToMap(height);
     }
 
     void recenter() {
@@ -103,14 +115,39 @@ final class TabletMapView implements AutoCloseable {
     }
 
     private static float mapCenterY(int height) {
-        return (MAP_TOP + height - MAP_BOTTOM_MARGIN) / 2f;
+        return (MAP_TOP + height) / 2f;
+    }
+
+    private double minScale(int height) {
+        return terrain != null ? LIVE_MIN_SCALE : minLesetskScale(height);
+    }
+
+    private static double minLesetskScale(int height) {
+        return Math.max((double) (MAP_RIGHT - MAP_LEFT) / (LESETSK_MAX_X - LESETSK_MIN_X),
+                (double) (height - MAP_TOP) / (LESETSK_MAX_Z - LESETSK_MIN_Z));
+    }
+
+    private void clampToMap(int height) {
+        if (terrain != null) return;
+        scale = Math.max(scale, minLesetskScale(height));
+        // Keep the visible world rectangle inside the image after following, panning or zooming.
+        centerX = clampCenter(centerX, (MAP_RIGHT - MAP_LEFT) / (2 * scale), LESETSK_MIN_X, LESETSK_MAX_X);
+        centerZ = clampCenter(centerZ, (height - MAP_TOP) / (2 * scale), LESETSK_MIN_Z, LESETSK_MAX_Z);
+    }
+
+    private static double clampCenter(double center, double halfView, int min, int max) {
+        double midpoint = (min + max) / 2.0;
+        double travel = Math.max(0, (max - min) / 2.0 - halfView);
+        return Math.max(midpoint - travel, Math.min(midpoint + travel, center));
     }
 
     void tick(ClientLevel level, LocalPlayer player) {
-        terrain.tick(level, followPlayer ? player.getX() : centerX, followPlayer ? player.getZ() : centerZ);
+        if (terrain != null) {
+            terrain.tick(level, followPlayer ? player.getX() : centerX, followPlayer ? player.getZ() : centerZ);
+        }
     }
 
-    Frame frame(float partialTick) {
+    Frame frame(float partialTick, int height) {
         Minecraft minecraft = Minecraft.getInstance();
         LocalPlayer player = minecraft.player;
         if (player == null || minecraft.level == null) return null;
@@ -122,13 +159,15 @@ final class TabletMapView implements AutoCloseable {
             centerX = marker.x;
             centerZ = marker.z;
         }
+        clampToMap(height);
         return new Frame(centerX, centerZ, scale, marker, player.position(), player.getViewYRot(partialTick), geometry,
                 status == null ? CityZone.OUTSIDE : status.zone(),
-                status == null || geometry.port() == null ? -1 : status.portSeconds(), terrain.revision());
+                status == null || geometry.port() == null ? -1 : status.portSeconds(),
+                terrain == null ? 0 : terrain.revision());
     }
 
     void render(GuiGraphics graphics, Frame frame, int height, int textureWidth, int textureHeight) {
-        int bottom = height - MAP_BOTTOM_MARGIN;
+        int bottom = height;
         Projection projection = new Projection(frame.centerX, frame.centerZ, mapCenterY(height), frame.scale);
         float markerX = projection.x(frame.marker.x);
         float markerY = projection.y(frame.marker.z);
@@ -139,11 +178,8 @@ final class TabletMapView implements AutoCloseable {
         graphics.fill(MAP_LEFT, MAP_TOP, MAP_RIGHT, bottom, UNLOADED);
         graphics.flush();
 
-        int clipLeft = Math.round((float) MAP_LEFT * textureWidth / WIDTH);
-        int clipRight = Math.round((float) MAP_RIGHT * textureWidth / WIDTH);
-        int clipBottom = Math.round((float) MAP_BOTTOM_MARGIN * textureHeight / height);
         int clipTop = Math.round((float) (height - MAP_TOP) * textureHeight / height);
-        RenderSystem.enableScissor(clipLeft, clipBottom, clipRight - clipLeft, clipTop - clipBottom);
+        RenderSystem.enableScissor(0, 0, textureWidth, clipTop);
         RenderSystem.disableDepthTest();
         RenderSystem.disableCull();
         try {
@@ -193,20 +229,32 @@ final class TabletMapView implements AutoCloseable {
     }
 
     private void drawTerrain(Projection projection) {
-        int id = terrain.textureId();
-        if (id < 0) return;
-        float x = projection.x(terrain.originX());
-        float y = projection.y(terrain.originZ());
-        float side = (float) (TabletTerrain.SIZE * projection.scale);
         RenderSystem.disableBlend();
         RenderSystem.setShader(GameRenderer::getPositionTexShader);
-        RenderSystem.setShaderTexture(0, id);
+        if (terrain == null) {
+            RenderSystem.setShaderTexture(0, LESETSK_TEXTURE);
+            drawTerrainQuad(projection, LESETSK_MIN_X, LESETSK_MIN_Z, LESETSK_MAX_X, LESETSK_MAX_Z);
+        } else {
+            int id = terrain.textureId();
+            if (id < 0) return;
+            RenderSystem.setShaderTexture(0, id);
+            int minX = terrain.originX();
+            int minZ = terrain.originZ();
+            drawTerrainQuad(projection, minX, minZ, minX + TabletTerrain.SIZE, minZ + TabletTerrain.SIZE);
+        }
+    }
+
+    private static void drawTerrainQuad(Projection projection, int minX, int minZ, int maxX, int maxZ) {
+        float left = projection.x(minX);
+        float top = projection.y(minZ);
+        float right = projection.x(maxX);
+        float bottom = projection.y(maxZ);
         BufferBuilder builder = Tesselator.getInstance().getBuilder();
         builder.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
-        builder.vertex(x, y, 0).uv(0, 0).endVertex();
-        builder.vertex(x, y + side, 0).uv(0, 1).endVertex();
-        builder.vertex(x + side, y + side, 0).uv(1, 1).endVertex();
-        builder.vertex(x + side, y, 0).uv(1, 0).endVertex();
+        builder.vertex(left, top, 0).uv(0, 0).endVertex();
+        builder.vertex(left, bottom, 0).uv(0, 1).endVertex();
+        builder.vertex(right, bottom, 0).uv(1, 1).endVertex();
+        builder.vertex(right, top, 0).uv(1, 0).endVertex();
         BufferUploader.drawWithShader(builder.end());
     }
 
@@ -338,5 +386,7 @@ final class TabletMapView implements AutoCloseable {
         return String.format(Locale.ROOT, "%.1f", value);
     }
 
-    @Override public void close() { terrain.close(); }
+    @Override public void close() {
+        if (terrain != null) terrain.close();
+    }
 }
