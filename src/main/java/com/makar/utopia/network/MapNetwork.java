@@ -24,7 +24,7 @@ public final class MapNetwork {
     public static final int MAX_DIMENSION_LENGTH = 128;
     private static final int MAX_DISTRICT_ID_LENGTH = 32;
     private static final int MAX_DISTRICTS = MapDistrict.values().length;
-    private static final String VERSION = "3";
+    private static final String VERSION = "4";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(Utopia.MOD_ID, "map"), () -> VERSION, VERSION::equals, VERSION::equals);
 
@@ -34,7 +34,7 @@ public final class MapNetwork {
             districts = Map.copyOf(districts);
         }
     }
-    public record Status(CityZone zone, int portRemainingMillis) { }
+    public record Status(CityZone zone, int portRemainingMillis, int tishinaRemainingMillis) { }
 
     private record Snapshot(Geometry geometry, Status status) { }
 
@@ -97,15 +97,20 @@ public final class MapNetwork {
     private static void writeStatus(Status status, FriendlyByteBuf buffer) {
         buffer.writeEnum(status.zone);
         buffer.writeVarInt(status.portRemainingMillis);
+        buffer.writeVarInt(status.tishinaRemainingMillis);
     }
 
     private static Status readStatus(FriendlyByteBuf buffer) {
         CityZone zone = buffer.readEnum(CityZone.class);
+        return new Status(zone, readRemaining(buffer), readRemaining(buffer));
+    }
+
+    private static int readRemaining(FriendlyByteBuf buffer) {
         int remaining = buffer.readVarInt();
-        if (remaining < 0 || remaining > CityZone.PORT_PROTECTION_MILLIS) {
-            throw new IllegalArgumentException("Invalid port timer: " + remaining);
+        if (remaining < 0 || remaining > CityZone.TIMED_PROTECTION_MILLIS) {
+            throw new IllegalArgumentException("Invalid protection timer: " + remaining);
         }
-        return new Status(zone, remaining);
+        return remaining;
     }
 
     private static void writePolygon(FriendlyByteBuf buffer, Polygon polygon) {

@@ -15,8 +15,16 @@ public final class TabletMapState {
         CityZone zone() { return status.zone(); }
 
         int portSeconds() {
-            long elapsed = status.zone() == CityZone.PORT ? Util.getMillis() - receivedAt : 0;
-            return (int) ((Math.max(0, status.portRemainingMillis() - elapsed) + 999) / 1000);
+            return seconds(CityZone.PORT, status.portRemainingMillis());
+        }
+
+        int tishinaSeconds() {
+            return seconds(CityZone.TISHINA, status.tishinaRemainingMillis());
+        }
+
+        private int seconds(CityZone timedZone, int remainingMillis) {
+            long elapsed = status.zone() == timedZone ? Util.getMillis() - receivedAt : 0;
+            return (int) ((Math.max(0, remainingMillis - elapsed) + 999) / 1000);
         }
     }
 

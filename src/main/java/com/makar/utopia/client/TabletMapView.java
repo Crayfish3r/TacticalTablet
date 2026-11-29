@@ -2,9 +2,9 @@ package com.makar.utopia.client;
 
 import com.makar.utopia.Utopia;
 import com.makar.utopia.boundary.CityZone;
+import com.makar.utopia.boundary.MapDistrict;
 import com.makar.utopia.boundary.Polygon;
 import com.makar.utopia.network.MapNetwork;
-import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.BufferUploader;
@@ -37,19 +37,19 @@ final class TabletMapView implements AutoCloseable {
     private static final int LESETSK_MIN_Z = -576;
     private static final int LESETSK_MAX_X = 480;
     private static final int LESETSK_MAX_Z = 416;
-    private static final int OVERVIEW_INSET = 3;
-    private static final double EDGE_FADE_BLOCKS = 12;
-    private static final double EDGE_FADE_PIXELS = 6;
     private static final int RECENTER_LEFT = 282;
     private static final int RECENTER_RIGHT = 352;
     private static final int BACKGROUND = 0xff101b20;
     private static final int UNLOADED = 0xff292c30;
+    private static final int ZONE_FILL_ALPHA = 0x7a000000;
     private static final int HILL_LINE = 0xff70ed80;
-    private static final int HILL_FILL = 0x5262dd73;
+    private static final int HILL_FILL = ZONE_FILL_ALPHA | 0x22b948;
     private static final int PORT_LINE = 0xfff4e6a5;
-    private static final int PORT_FILL = 0x55f6df8c;
-    private static final int PERIMETER_LINE = 0xfff0a66a;
-    private static final int OUTLINE = 0xff152328;
+    private static final int PORT_FILL = ZONE_FILL_ALPHA | 0xffce24;
+    private static final float ZONE_STROKE_WIDTH = 1;
+    private static final int PERIMETER_LINE = 0xff781f21;
+    private static final float PERIMETER_STROKE_WIDTH = 1.75f;
+    private static final int MARKER_OUTLINE = 0xff152328;
 
     private final TabletTerrain terrain;
     private final double[] intersections = new double[Polygon.MAX_VERTICES];
@@ -63,7 +63,8 @@ final class TabletMapView implements AutoCloseable {
     }
 
     record Frame(double centerX, double centerZ, double scale, Vec3 marker, Vec3 player, float yaw,
-                 MapNetwork.Geometry geometry, CityZone zone, int portSeconds, long terrainRevision) { }
+                 MapNetwork.Geometry geometry, CityZone zone, int portSeconds, int tishinaSeconds,
+                 long terrainRevision) { }
 
     private record Projection(double x, double z, float centerY, double scale) {
         float x(double worldX) { return WIDTH / 2f + (float) ((worldX - x) * scale); }
@@ -73,6 +74,9 @@ final class TabletMapView implements AutoCloseable {
     }
 
     private record Label(int x, int y) { }
+    private record StrokePoint(float x, float y) { }
+    private record StrokeJoin(StrokePoint beforeLeft, StrokePoint beforeRight,
+                              StrokePoint afterLeft, StrokePoint afterRight) { }
 
     static int height(TabletPrototypeModel.DisplaySurface display) {
         return Math.round(WIDTH * display.height() / display.width());
@@ -127,14 +131,14 @@ final class TabletMapView implements AutoCloseable {
     }
 
     private static double minLesetskScale(int height) {
-        return Math.min((double) (MAP_RIGHT - MAP_LEFT - 2 * OVERVIEW_INSET) / (LESETSK_MAX_X - LESETSK_MIN_X),
-                (double) (height - MAP_TOP - 2 * OVERVIEW_INSET) / (LESETSK_MAX_Z - LESETSK_MIN_Z));
+        return Math.max((double) (MAP_RIGHT - MAP_LEFT) / (LESETSK_MAX_X - LESETSK_MIN_X),
+                (double) (height - MAP_TOP) / (LESETSK_MAX_Z - LESETSK_MIN_Z));
     }
 
     private void clampToMap(int height) {
         if (terrain != null) return;
         scale = Math.max(scale, minLesetskScale(height));
-        // An axis smaller than the viewport stays centered while the other can pan.
+        // Keep the projected viewport inside the image while zooming, panning and following the player.
         centerX = clampCenter(centerX, (MAP_RIGHT - MAP_LEFT) / (2 * scale), LESETSK_MIN_X, LESETSK_MAX_X);
         centerZ = clampCenter(centerZ, (height - MAP_TOP) / (2 * scale), LESETSK_MIN_Z, LESETSK_MAX_Z);
     }
@@ -167,6 +171,7 @@ final class TabletMapView implements AutoCloseable {
         return new Frame(centerX, centerZ, scale, marker, player.position(), player.getViewYRot(partialTick), geometry,
                 status == null ? CityZone.OUTSIDE : status.zone(),
                 status == null || geometry.port() == null ? -1 : status.portSeconds(),
+                status == null || !geometry.districts().containsKey(MapDistrict.TISHINA) ? -1 : status.tishinaSeconds(),
                 terrain == null ? 0 : terrain.revision());
     }
 
@@ -175,9 +180,10 @@ final class TabletMapView implements AutoCloseable {
         Projection projection = new Projection(frame.centerX, frame.centerZ, mapCenterY(height), frame.scale);
         float markerX = projection.x(frame.marker.x);
         float markerY = projection.y(frame.marker.z);
-        String timer = frame.portSeconds < 0 ? null
-                : String.format(Locale.ROOT, "%02d:%02d", frame.portSeconds / 60, frame.portSeconds % 60);
-        boolean timerOnMap = false;
+        String portTimer = formatTimer(frame.portSeconds);
+        String tishinaTimer = formatTimer(frame.tishinaSeconds);
+        boolean portTimerOnMap = false;
+        boolean tishinaTimerOnMap = false;
         graphics.fill(0, 0, WIDTH, height, BACKGROUND);
         if (terrain != null) graphics.fill(MAP_LEFT, MAP_TOP, MAP_RIGHT, bottom, UNLOADED);
         graphics.flush();
@@ -196,19 +202,19 @@ final class TabletMapView implements AutoCloseable {
                 drawZoneLabel(graphics, frame.geometry.hill(), Component.translatable("tablet.utopia.hill"),
                         null, HILL_LINE, projection, bottom, markerX, markerY);
                 if (frame.geometry.port() != null) {
-                    Component port = Component.translatable("tablet.utopia.port");
-                    boolean drawn = drawZoneLabel(graphics, frame.geometry.port(), port,
-                            timer, PORT_LINE, projection, bottom, markerX, markerY);
-                    timerOnMap = drawn && timer != null;
-                    if (!drawn && timer != null) {
-                        drawZoneLabel(graphics, frame.geometry.port(), port,
-                                null, PORT_LINE, projection, bottom, markerX, markerY);
-                    }
+                    portTimerOnMap = drawTimedZoneLabel(graphics, frame.geometry.port(),
+                            Component.translatable("tablet.utopia.port"), portTimer, PORT_LINE,
+                            projection, bottom, markerX, markerY);
                 }
                 for (var entry : frame.geometry.districts().entrySet()) {
                     var district = entry.getKey();
-                    drawZoneLabel(graphics, entry.getValue(), Component.translatable("tablet.utopia.zone." + district.id()),
-                            null, district.color(), projection, bottom, markerX, markerY);
+                    Component name = Component.translatable("tablet.utopia.zone." + district.id());
+                    if (district == MapDistrict.TISHINA) {
+                        tishinaTimerOnMap = drawTimedZoneLabel(graphics, entry.getValue(), name, tishinaTimer,
+                                district.color(), projection, bottom, markerX, markerY);
+                    } else {
+                        drawZoneLabel(graphics, entry.getValue(), name, null, district.color(), projection, bottom, markerX, markerY);
+                    }
                 }
                 graphics.flush();
             }
@@ -224,11 +230,16 @@ final class TabletMapView implements AutoCloseable {
         int coordinatesColor = switch (frame.zone) {
             case HILL -> HILL_LINE;
             case PORT -> PORT_LINE;
+            case TISHINA -> MapDistrict.TISHINA.color();
             default -> 0xffd9e5e3;
         };
         graphics.drawCenteredString(font, coordinates, 184, 8, coordinatesColor);
-        if (timer != null && !timerOnMap) {
-            graphics.drawString(font, timer, 17 + font.width(title), 8, PORT_LINE);
+        boolean showTishina = frame.zone == CityZone.TISHINA || portTimer == null;
+        String headerTimer = showTishina ? tishinaTimer : portTimer;
+        boolean headerTimerOnMap = showTishina ? tishinaTimerOnMap : portTimerOnMap;
+        if (headerTimer != null && !headerTimerOnMap) {
+            graphics.drawString(font, headerTimer, 17 + font.width(title), 8,
+                    showTishina ? MapDistrict.TISHINA.color() : PORT_LINE);
         }
         graphics.fill(RECENTER_LEFT, 4, RECENTER_RIGHT, 20, 0xff2a454b);
         graphics.drawCenteredString(font, Component.translatable("tablet.utopia.recenter"),
@@ -243,7 +254,6 @@ final class TabletMapView implements AutoCloseable {
         if (terrain == null) {
             RenderSystem.setShaderTexture(0, LESETSK_TEXTURE);
             drawTerrainQuad(projection, LESETSK_MIN_X, LESETSK_MIN_Z, LESETSK_MAX_X, LESETSK_MAX_Z);
-            fadeLesetskEdges(projection);
         } else {
             int id = terrain.textureId();
             if (id < 0) return;
@@ -252,37 +262,6 @@ final class TabletMapView implements AutoCloseable {
             int minZ = terrain.originZ();
             drawTerrainQuad(projection, minX, minZ, minX + TabletTerrain.SIZE, minZ + TabletTerrain.SIZE);
         }
-    }
-
-    private static void fadeLesetskEdges(Projection projection) {
-        // The supplied perimeter has at least 20 blocks of clearance from the PNG edges.
-        double fade = Math.min(EDGE_FADE_BLOCKS, EDGE_FADE_PIXELS / projection.scale);
-        float[] xs = {projection.x(LESETSK_MIN_X), projection.x(LESETSK_MIN_X + fade),
-                projection.x(LESETSK_MAX_X - fade), projection.x(LESETSK_MAX_X)};
-        float[] ys = {projection.y(LESETSK_MIN_Z), projection.y(LESETSK_MIN_Z + fade),
-                projection.y(LESETSK_MAX_Z - fade), projection.y(LESETSK_MAX_Z)};
-        RenderSystem.enableBlend();
-        RenderSystem.blendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA,
-                GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
-        // Fade with a background-colored overlay so the texture shader's alpha cutoff cannot leave a seam.
-        RenderSystem.setShader(GameRenderer::getPositionColorShader);
-        BufferBuilder builder = Tesselator.getInstance().getBuilder();
-        builder.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
-        for (int row = 0; row < 3; row++) {
-            for (int column = 0; column < 3; column++) {
-                if (row == 1 && column == 1) continue;
-                fadeVertex(builder, xs, ys, column, row);
-                fadeVertex(builder, xs, ys, column, row + 1);
-                fadeVertex(builder, xs, ys, column + 1, row + 1);
-                fadeVertex(builder, xs, ys, column + 1, row);
-            }
-        }
-        BufferUploader.drawWithShader(builder.end());
-    }
-
-    private static void fadeVertex(BufferBuilder builder, float[] xs, float[] ys, int column, int row) {
-        boolean edge = column == 0 || column == 3 || row == 0 || row == 3;
-        vertex(builder, xs[column], ys[row], edge ? BACKGROUND : BACKGROUND & 0xffffff);
     }
 
     private static void drawTerrainQuad(Projection projection, int minX, int minZ, int maxX, int maxZ) {
@@ -306,23 +285,36 @@ final class TabletMapView implements AutoCloseable {
         BufferBuilder builder = Tesselator.getInstance().getBuilder();
         builder.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
         fillZone(builder, geometry.hill(), projection, bottom, HILL_FILL);
-        outline(builder, geometry.hill(), projection, 4, OUTLINE);
-        outline(builder, geometry.hill(), projection, 2, HILL_LINE);
         if (geometry.port() != null) {
             fillZone(builder, geometry.port(), projection, bottom, PORT_FILL);
-            outline(builder, geometry.port(), projection, 4, OUTLINE);
-            outline(builder, geometry.port(), projection, 2, PORT_LINE);
         }
         for (var entry : geometry.districts().entrySet()) {
-            int color = entry.getKey().color();
-            Polygon district = entry.getValue();
-            fillZone(builder, district, projection, bottom, (color & 0xffffff) | 0x52000000);
-            outline(builder, district, projection, 4, OUTLINE);
-            outline(builder, district, projection, 2, color);
+            fillZone(builder, entry.getValue(), projection, bottom, zoneFill(entry.getKey().color()));
         }
-        outline(builder, geometry.perimeter(), projection, 5, OUTLINE);
-        outline(builder, geometry.perimeter(), projection, 2.5f, PERIMETER_LINE);
+        BufferBuilder.RenderedBuffer fill = builder.endOrDiscardIfEmpty();
+        if (fill != null) BufferUploader.drawWithShader(fill);
+
+        builder.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
+        outline(builder, geometry.hill(), projection, ZONE_STROKE_WIDTH, zoneTint(HILL_LINE));
+        if (geometry.port() != null) {
+            outline(builder, geometry.port(), projection, ZONE_STROKE_WIDTH, zoneTint(PORT_LINE));
+        }
+        for (var entry : geometry.districts().entrySet()) {
+            outline(builder, entry.getValue(), projection, ZONE_STROKE_WIDTH, zoneTint(entry.getKey().color()));
+        }
+        outline(builder, geometry.perimeter(), projection, PERIMETER_STROKE_WIDTH, PERIMETER_LINE);
         BufferUploader.drawWithShader(builder.end());
+    }
+
+    private static int zoneFill(int color) {
+        return ZONE_FILL_ALPHA | (color & 0xffffff);
+    }
+
+    private static int zoneTint(int color) {
+        int red = (3 * 245 + (color >> 16 & 255)) / 4;
+        int green = (3 * 245 + (color >> 8 & 255)) / 4;
+        int blue = (3 * 245 + (color & 255)) / 4;
+        return 0xff000000 | red << 16 | green << 8 | blue;
     }
 
     private void fillZone(BufferBuilder builder, Polygon polygon, Projection projection, int bottom, int color) {
@@ -347,6 +339,17 @@ final class TabletMapView implements AutoCloseable {
         graphics.drawCenteredString(font, name, label.x, label.y, color);
         if (timer != null) graphics.drawCenteredString(font, timer, label.x, label.y + font.lineHeight, color);
         return true;
+    }
+
+    private boolean drawTimedZoneLabel(GuiGraphics graphics, Polygon polygon, Component name, String timer, int color,
+                                       Projection projection, int bottom, float markerX, float markerY) {
+        if (drawZoneLabel(graphics, polygon, name, timer, color, projection, bottom, markerX, markerY)) return timer != null;
+        if (timer != null) drawZoneLabel(graphics, polygon, name, null, color, projection, bottom, markerX, markerY);
+        return false;
+    }
+
+    private static String formatTimer(int seconds) {
+        return seconds < 0 ? null : String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60);
     }
 
     private Label findLabel(Polygon polygon, Projection projection, int bottom, int width, int height,
@@ -384,19 +387,64 @@ final class TabletMapView implements AutoCloseable {
 
     private static void outline(BufferBuilder builder, Polygon polygon, Projection projection, float width, int color) {
         var points = polygon.vertices();
-        for (int i = 0; i < points.size(); i++) {
-            Polygon.Point a = points.get(i);
-            Polygon.Point b = points.get((i + 1) % points.size());
-            float x = projection.x(a.x()), y = projection.y(a.z());
-            float endX = projection.x(b.x()), endY = projection.y(b.z());
-            float dx = endX - x, dy = endY - y;
-            double length = Math.hypot(dx, dy);
-            if (length == 0) continue;
-            float halfX = (float) (-dy * width / (2 * length));
-            float halfY = (float) (dx * width / (2 * length));
-            quad(builder, x + halfX, y + halfY, x - halfX, y - halfY,
-                    endX - halfX, endY - halfY, endX + halfX, endY + halfY, color);
+        int count = points.size();
+        double half = width / 2.0;
+        StrokeJoin first = strokeJoin(builder, projection, points.get(count - 1), points.get(0), points.get(1), half, color);
+        StrokeJoin previous = first;
+        for (int i = 1; i < count; i++) {
+            StrokeJoin join = strokeJoin(builder, projection, points.get(i - 1), points.get(i),
+                    points.get((i + 1) % count), half, color);
+            strokeEdge(builder, previous, join, color);
+            previous = join;
         }
+        strokeEdge(builder, previous, first, color);
+    }
+
+    private static StrokeJoin strokeJoin(BufferBuilder builder, Projection projection, Polygon.Point previous,
+                                         Polygon.Point point, Polygon.Point next, double half, int color) {
+        double dxBefore = point.x() - previous.x(), dzBefore = point.z() - previous.z();
+        double dxAfter = next.x() - point.x(), dzAfter = next.z() - point.z();
+        double beforeLength = Math.hypot(dxBefore, dzBefore), afterLength = Math.hypot(dxAfter, dzAfter);
+        double nx = -dzBefore / beforeLength, ny = dxBefore / beforeLength;
+        double nextNx = -dzAfter / afterLength, nextNy = dxAfter / afterLength;
+        double turn = Math.atan2(nx * nextNy - ny * nextNx, nx * nextNx + ny * nextNy);
+        double side = turn >= 0 ? 1 : -1;
+        float x = projection.x(point.x()), y = projection.y(point.z());
+        StrokePoint outerBefore = new StrokePoint(x - (float) (nx * half * side), y - (float) (ny * half * side));
+        StrokePoint outerAfter = new StrokePoint(x - (float) (nextNx * half * side), y - (float) (nextNy * half * side));
+
+        // The two edge strips share the inner intersection. Trim very short or acute joins before their strips cross.
+        double cos = Math.cos(turn / 2), sin = Math.sin(turn / 2);
+        double maxInset = 0.49 * Math.min(beforeLength, afterLength) * projection.scale;
+        double innerDistance = side * Math.min(half / cos, maxInset / Math.abs(sin));
+        StrokePoint inner = new StrokePoint(x + (float) ((nx * cos - ny * sin) * innerDistance),
+                y + (float) ((nx * sin + ny * cos) * innerDistance));
+
+        // Fan the outside arc from the shared inner point. Adjacent strips and the fan meet at their edges.
+        int steps = (int) Math.ceil(Math.abs(turn) / (Math.PI / 8));
+        StrokePoint last = outerBefore;
+        for (int i = 1; i <= steps; i++) {
+            double arc = turn * i / steps;
+            double arcSin = Math.sin(arc), arcCos = Math.cos(arc);
+            StrokePoint current = i == steps ? outerAfter :
+                    new StrokePoint(x - (float) ((nx * arcCos - ny * arcSin) * half * side),
+                            y - (float) ((nx * arcSin + ny * arcCos) * half * side));
+            triangle(builder, inner, last, current, color);
+            last = current;
+        }
+        return side > 0 ? new StrokeJoin(inner, outerBefore, inner, outerAfter)
+                : new StrokeJoin(outerBefore, inner, outerAfter, inner);
+    }
+
+    private static void strokeEdge(BufferBuilder builder, StrokeJoin from, StrokeJoin to, int color) {
+        triangle(builder, from.afterLeft, from.afterRight, to.beforeRight, color);
+        triangle(builder, from.afterLeft, to.beforeRight, to.beforeLeft, color);
+    }
+
+    private static void triangle(BufferBuilder builder, StrokePoint a, StrokePoint b, StrokePoint c, int color) {
+        vertex(builder, a.x, a.y, color);
+        vertex(builder, b.x, b.y, color);
+        vertex(builder, c.x, c.y, color);
     }
 
     private static void drawPlayer(float yaw, float x, float y) {
@@ -407,7 +455,7 @@ final class TabletMapView implements AutoCloseable {
         double radians = Math.toRadians(yaw);
         float dx = (float) -Math.sin(radians);
         float dy = (float) Math.cos(radians);
-        marker(builder, x, y, dx, dy, 11, OUTLINE);
+        marker(builder, x, y, dx, dy, 11, MARKER_OUTLINE);
         marker(builder, x, y, dx, dy, 8, 0xfff4fbff);
         BufferUploader.drawWithShader(builder.end());
     }

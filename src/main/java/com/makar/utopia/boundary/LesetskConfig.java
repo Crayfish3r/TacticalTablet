@@ -6,8 +6,10 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.makar.utopia.Utopia;
 import com.makar.utopia.network.MapNetwork;
+import com.mojang.logging.LogUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
+import org.slf4j.Logger;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -23,8 +25,10 @@ import java.util.Map;
 record LesetskConfig(ResourceLocation dimension, Polygon perimeter, Polygon hill, Polygon port,
                      Map<MapDistrict, Polygon> districts, ReturnPoint returnPoint, List<BlockPos> portLootSpots) {
     static final String FILE_NAME = "utopia-lesetsk.json";
+    private static final Logger LOGGER = LogUtils.getLogger();
     private static final int MAX_CONFIG_BYTES = 64 * 1024;
     private static final String DEFAULT_RESOURCE = "/defaults/utopia/lesetsk.json";
+    private static final String PREVIOUS_RESOURCE = "/defaults/utopia/lesetsk-7038588.json";
     private static final List<Polygon.Point> LEGACY_PERIMETER = List.of(
             new Polygon.Point(-532, 189), new Polygon.Point(82, 368), new Polygon.Point(396, 407),
             new Polygon.Point(370, -509), new Polygon.Point(-592, -486));
@@ -48,7 +52,7 @@ record LesetskConfig(ResourceLocation dimension, Polygon perimeter, Polygon hill
 
     private static void createDefault(Path file) throws IOException {
         Files.createDirectories(file.getParent());
-        byte[] defaults = readDefaults();
+        byte[] defaults = readBundled(DEFAULT_RESOURCE);
         Path temp = Files.createTempFile(file.getParent(), FILE_NAME, ".tmp");
         try {
             Files.write(temp, defaults);
@@ -58,9 +62,9 @@ record LesetskConfig(ResourceLocation dimension, Polygon perimeter, Polygon hill
         }
     }
 
-    private static byte[] readDefaults() throws IOException {
-        try (InputStream defaults = Utopia.class.getResourceAsStream(DEFAULT_RESOURCE)) {
-            if (defaults == null) throw new IOException("Missing resource " + DEFAULT_RESOURCE);
+    private static byte[] readBundled(String resource) throws IOException {
+        try (InputStream defaults = Utopia.class.getResourceAsStream(resource)) {
+            if (defaults == null) throw new IOException("Missing resource " + resource);
             return defaults.readAllBytes();
         }
     }
@@ -83,11 +87,19 @@ record LesetskConfig(ResourceLocation dimension, Polygon perimeter, Polygon hill
             throw new IllegalArgumentException("Invalid dimension: " + dimensionName);
         }
 
-        JsonObject defaults = parseJson(readDefaults());
+        JsonObject defaults = parseJson(readBundled(DEFAULT_RESOURCE));
+        JsonObject previous = parseJson(readBundled(PREVIOUS_RESOURCE));
         Polygon perimeter = readPolygon(json, "perimeter");
         Polygon hill = readPolygon(json, "hill");
         Polygon explicitPort = json.has("port") ? readPolygon(json, "port") : null;
         var districts = readDistricts(json);
+        var previousStock = new EnumMap<MapDistrict, Polygon>(MapDistrict.class);
+        for (var entry : readDistricts(previous).entrySet()) {
+            Polygon configured = districts.get(entry.getKey());
+            if (configured != null && sameLoop(configured, entry.getValue().vertices())) {
+                previousStock.put(entry.getKey(), districts.remove(entry.getKey()));
+            }
+        }
         JsonArray fallback = json.getAsJsonArray("returnPoint");
         if (fallback == null || fallback.size() < 2 || fallback.size() > 3) {
             throw new IllegalArgumentException("returnPoint must be [X, Z] or [X, Y, Z]");
@@ -96,51 +108,111 @@ record LesetskConfig(ResourceLocation dimension, Polygon perimeter, Polygon hill
         double z = number(fallback.get(fallback.size() - 1));
         Double y = fallback.size() == 3 ? number(fallback.get(1)) : null;
         ReturnPoint returnPoint = new ReturnPoint(x, y, z);
+        List<BlockPos> lootSpots = readLootSpots(json);
+        Polygon previousPort = readPolygon(previous, "port");
+        boolean defaultDimension = dimension.toString().equals(defaults.get("dimension").getAsString());
 
-        if (isLegacyPerimeter(perimeter)) {
+        if (sameLoop(perimeter, LEGACY_PERIMETER) || sameLoop(perimeter, readPolygon(previous, "perimeter").vertices())) {
             Polygon replacement = readPolygon(defaults, "perimeter");
-            if (replacement.contains(x, z) && replacement.encloses(hill)
-                    && (explicitPort == null || replacement.encloses(explicitPort))
-                    && districts.values().stream().allMatch(replacement::encloses)) {
+            String excluded = excludedSetting(replacement, returnPoint, hill, explicitPort, districts);
+            if (excluded == null) {
                 perimeter = replacement;
             } else {
-                Utopia.LOGGER.warn("Keeping the legacy perimeter in {} because the new perimeter excludes an existing zone or returnPoint", file);
+                LOGGER.warn("Keeping the previous perimeter in {} because the new perimeter excludes '{}'", file, excluded);
             }
         }
         if (!perimeter.contains(x, z)) throw new IllegalArgumentException("returnPoint must be inside perimeter");
+        if (sameLoop(hill, readPolygon(previous, "hill").vertices())) {
+            Polygon replacement = readPolygon(defaults, "hill");
+            Polygon other = explicitPort != null ? explicitPort : defaultDimension ? previousPort : null;
+            String problem = replacementProblem(replacement, perimeter, other, "port", districts);
+            if (problem == null) hill = replacement;
+            else LOGGER.warn("Keeping the previous zone 'hill' in {}: the new polygon {}", file, problem);
+        }
         if (!perimeter.encloses(hill)) throw new IllegalArgumentException("hill must be entirely inside perimeter");
-        Polygon port = resolvePort(explicitPort, defaults, file, dimension, perimeter, hill);
-        validateAndAddDistricts(districts, defaults, file, perimeter, hill, port);
-        return new LesetskConfig(dimension, perimeter, hill, port, Map.copyOf(districts), returnPoint, readLootSpots(json, port));
+        Polygon port = resolvePort(explicitPort, previousPort, defaults, defaultDimension, perimeter, hill,
+                districts, lootSpots, file);
+        BlockPos outsidePort = outsidePort(port, lootSpots);
+        if (outsidePort != null) {
+            throw new IllegalArgumentException("portLootSpots position must be inside port: " + outsidePort.toShortString());
+        }
+        validateAndAddDistricts(districts, previousStock, defaults, file, perimeter, hill, port);
+        return new LesetskConfig(dimension, perimeter, hill, port, Map.copyOf(districts), returnPoint, lootSpots);
     }
 
-    private static boolean isLegacyPerimeter(Polygon perimeter) {
-        List<Polygon.Point> points = perimeter.vertices();
-        int count = LEGACY_PERIMETER.size();
+    private static String excludedSetting(Polygon perimeter, ReturnPoint point, Polygon hill, Polygon port,
+                                          Map<MapDistrict, Polygon> districts) {
+        if (!perimeter.contains(point.x(), point.z())) return "returnPoint";
+        if (!perimeter.encloses(hill)) return "hill";
+        if (port != null && !perimeter.encloses(port)) return "port";
+        for (var entry : districts.entrySet()) {
+            if (!perimeter.encloses(entry.getValue())) return "zones." + entry.getKey().id();
+        }
+        return null;
+    }
+
+    private static boolean sameLoop(Polygon polygon, List<Polygon.Point> reference) {
+        List<Polygon.Point> points = polygon.vertices();
+        int count = reference.size();
         if (points.size() != count) return false;
-        int first = points.indexOf(LEGACY_PERIMETER.get(0));
+        int first = points.indexOf(reference.get(0));
         if (first < 0) return false;
         boolean forward = true;
         boolean backward = true;
         for (int i = 1; i < count; i++) {
-            forward &= points.get((first + i) % count).equals(LEGACY_PERIMETER.get(i));
-            backward &= points.get(Math.floorMod(first - i, count)).equals(LEGACY_PERIMETER.get(i));
+            forward &= points.get((first + i) % count).equals(reference.get(i));
+            backward &= points.get(Math.floorMod(first - i, count)).equals(reference.get(i));
         }
         return forward || backward;
     }
 
-    private static Polygon resolvePort(Polygon explicitPort, JsonObject defaults, Path file, ResourceLocation dimension,
-                                       Polygon perimeter, Polygon hill) {
-        if (explicitPort != null) {
+    private static Polygon resolvePort(Polygon explicitPort, Polygon previous, JsonObject defaults,
+                                       boolean defaultDimension, Polygon perimeter, Polygon hill,
+                                       Map<MapDistrict, Polygon> districts, List<BlockPos> lootSpots, Path file) {
+        if (explicitPort != null && !sameLoop(explicitPort, previous.vertices())) {
             if (!perimeter.encloses(explicitPort)) throw new IllegalArgumentException("port must be entirely inside perimeter");
             if (hill.intersects(explicitPort)) throw new IllegalArgumentException("port must not touch or overlap hill");
             return explicitPort;
         }
-        Polygon port = readPolygon(defaults, "port");
-        if (dimension.toString().equals(defaults.get("dimension").getAsString())
-                && perimeter.encloses(port) && !hill.intersects(port)) return port;
-        Utopia.LOGGER.warn("Port is disabled for {}: set 'port' inside the configured perimeter and clear of hill in {}",
-                dimension, file);
+        if (explicitPort == null && !defaultDimension) {
+            LOGGER.warn("Port is disabled in {}: set a 'port' polygon for the configured dimension", file);
+            return null;
+        }
+
+        Polygon replacement = readPolygon(defaults, "port");
+        String problem = replacementProblem(replacement, perimeter, hill, "hill", districts);
+        BlockPos outsideReplacement = outsidePort(replacement, lootSpots);
+        if (problem == null && outsideReplacement == null) return replacement;
+        if (problem == null) problem = "excludes portLootSpots position " + outsideReplacement.toShortString();
+        if (explicitPort != null) {
+            if (!perimeter.encloses(explicitPort)) throw new IllegalArgumentException("port must be entirely inside perimeter");
+            if (hill.intersects(explicitPort)) throw new IllegalArgumentException("port must not touch or overlap hill");
+            LOGGER.warn("Keeping the previous zone 'port' in {}: the new polygon {}", file, problem);
+            return explicitPort;
+        }
+        if (replacementProblem(previous, perimeter, hill, "hill", districts) == null
+                && outsidePort(previous, lootSpots) == null) {
+            LOGGER.warn("Keeping the previous zone 'port' in {}: the new polygon {}", file, problem);
+            return previous;
+        }
+        LOGGER.warn("Port is disabled in {}: the new polygon {}", file, problem);
+        return null;
+    }
+
+    private static String replacementProblem(Polygon replacement, Polygon perimeter, Polygon other, String otherId,
+                                             Map<MapDistrict, Polygon> districts) {
+        if (!perimeter.encloses(replacement)) return "extends outside perimeter";
+        if (other != null && replacement.intersects(other)) return "touches or overlaps " + otherId;
+        for (var entry : districts.entrySet()) {
+            if (replacement.intersects(entry.getValue())) return "touches or overlaps " + entry.getKey().id();
+        }
+        return null;
+    }
+
+    private static BlockPos outsidePort(Polygon port, List<BlockPos> lootSpots) {
+        for (BlockPos spot : lootSpots) {
+            if (port == null || !port.contains(spot.getX(), spot.getZ())) return spot;
+        }
         return null;
     }
 
@@ -156,7 +228,8 @@ record LesetskConfig(ResourceLocation dimension, Polygon perimeter, Polygon hill
         return districts;
     }
 
-    private static void validateAndAddDistricts(EnumMap<MapDistrict, Polygon> districts, JsonObject defaults,
+    private static void validateAndAddDistricts(EnumMap<MapDistrict, Polygon> districts,
+                                                Map<MapDistrict, Polygon> previousStock, JsonObject defaults,
                                                 Path file, Polygon perimeter, Polygon hill, Polygon port) {
         for (var entry : districts.entrySet()) {
             String problem = districtProblem(entry.getKey(), entry.getValue(), perimeter, hill, port, districts);
@@ -170,7 +243,13 @@ record LesetskConfig(ResourceLocation dimension, Polygon perimeter, Polygon hill
             if (problem == null) {
                 districts.put(id, polygon);
             } else {
-                Utopia.LOGGER.warn("Skipping default zone '{}' in {}: {}", id.id(), file, problem);
+                Polygon previous = previousStock.get(id);
+                if (previous != null && districtProblem(id, previous, perimeter, hill, port, districts) == null) {
+                    districts.put(id, previous);
+                    LOGGER.warn("Keeping the previous zone '{}' in {}: the new polygon {}", id.id(), file, problem);
+                } else {
+                    LOGGER.warn("Skipping default zone '{}' in {}: {}", id.id(), file, problem);
+                }
             }
         }
     }
@@ -188,7 +267,7 @@ record LesetskConfig(ResourceLocation dimension, Polygon perimeter, Polygon hill
         return null;
     }
 
-    private static List<BlockPos> readLootSpots(JsonObject json, Polygon port) {
+    private static List<BlockPos> readLootSpots(JsonObject json) {
         if (!json.has("portLootSpots")) return List.of();
         JsonElement element = json.get("portLootSpots");
         if (!element.isJsonArray()) throw new IllegalArgumentException("portLootSpots must be an array");
@@ -200,9 +279,6 @@ record LesetskConfig(ResourceLocation dimension, Polygon perimeter, Polygon hill
             JsonArray coordinates = entry.getAsJsonArray();
             BlockPos pos = new BlockPos(blockCoordinate(coordinates.get(0)), blockCoordinate(coordinates.get(1)),
                     blockCoordinate(coordinates.get(2)));
-            if (port == null || !port.contains(pos.getX(), pos.getZ())) {
-                throw new IllegalArgumentException("portLootSpots position must be inside port: " + pos.toShortString());
-            }
             if (!positions.add(pos)) {
                 throw new IllegalArgumentException("Duplicate portLootSpots position: " + pos.toShortString());
             }

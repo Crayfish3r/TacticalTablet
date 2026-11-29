@@ -49,12 +49,12 @@ public final class CityBoundaries {
     private static final LevelResource SERVER_CONFIG_DIRECTORY = new LevelResource("serverconfig");
     private static final String NEUTRAL_VISIT = "utopiaNeutralVisit";
     private static final Map<UUID, Presence> PLAYERS = new HashMap<>();
-    private static final Map<UUID, Integer> OFFLINE_PORT = new HashMap<>();
+    private static final Map<UUID, ZoneTimers.Budgets> OFFLINE_BUDGETS = new HashMap<>();
     private static LesetskConfig config;
     private static ResourceKey<Level> cityDimension;
     private static MapNetwork.Geometry geometry;
     private static long startedAt;
-    private static long offlinePortCycle;
+    private static long offlineBudgetCycle;
     private static boolean runningAdminDamage;
 
     private record AdminDamage(Command<CommandSourceStack> command) implements Command<CommandSourceStack> {
@@ -76,7 +76,7 @@ public final class CityBoundaries {
         private boolean tabletPending;
         private CityZone sentZone;
         private long sentCycle;
-        private boolean sentPortExhausted;
+        private boolean sentTimedExhausted;
 
         private Presence(ZoneTimers timers) {
             this.timers = timers;
@@ -103,7 +103,7 @@ public final class CityBoundaries {
         cityDimension = dimension;
         geometry = new MapNetwork.Geometry(loaded.dimension(), loaded.perimeter(), loaded.hill(), loaded.port(), loaded.districts());
         startedAt = System.nanoTime();
-        offlinePortCycle = 0;
+        offlineBudgetCycle = 0;
         Utopia.LOGGER.info("Utopia city boundaries loaded for {}", loaded.dimension());
     }
 
@@ -123,7 +123,7 @@ public final class CityBoundaries {
     @SubscribeEvent
     public static void stop(ServerStoppedEvent event) {
         PLAYERS.clear();
-        OFFLINE_PORT.clear();
+        OFFLINE_BUDGETS.clear();
         config = null;
         cityDimension = null;
         geometry = null;
@@ -133,15 +133,15 @@ public final class CityBoundaries {
     public static void login(PlayerEvent.PlayerLoggedInEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         long now = clock();
-        Integer savedPort = OFFLINE_PORT.remove(player.getUUID());
+        ZoneTimers.Budgets saved = OFFLINE_BUDGETS.remove(player.getUUID());
         Presence presence = new Presence(new ZoneTimers(now,
-                savedPort != null ? savedPort : CityZone.PORT_PROTECTION_MILLIS));
+                saved != null ? saved : ZoneTimers.Budgets.FULL));
         resumeNeutral(player, presence.timers);
         PLAYERS.put(player.getUUID(), presence);
         if (!observeWithBoundary(player, presence, now)) return;
         presence.tabletPending = true;
         grantTablet(player, presence);
-        MapNetwork.sendGeometry(player, geometry, new MapNetwork.Status(presence.timers.zone(), presence.timers.portRemaining()));
+        MapNetwork.sendGeometry(player, geometry, status(presence.timers));
         markSent(presence);
         notifyNeutral(player, presence.timers);
         saveNeutral(player, presence.timers);
@@ -174,9 +174,8 @@ public final class CityBoundaries {
         if (presence == null) return;
         ZoneTimers timers = presence.timers;
         timers.observe(clock(), zoneAt(player));
-        if (timers.portRemaining() < CityZone.PORT_PROTECTION_MILLIS) {
-            OFFLINE_PORT.put(player.getUUID(), timers.portRemaining());
-        }
+        ZoneTimers.Budgets budgets = timers.budgets();
+        if (!ZoneTimers.Budgets.FULL.equals(budgets)) OFFLINE_BUDGETS.put(player.getUUID(), budgets);
         saveNeutral(player, timers);
     }
 
@@ -219,7 +218,7 @@ public final class CityBoundaries {
             case OUTSIDE -> false;
             case HILL -> !source.is(DamageTypes.STARVE)
                     && !(source.is(DamageTypes.FALL) && source.getEntity() == null && source.getDirectEntity() == null);
-            case PORT -> presence == null || presence.timers.portRemaining() > 0;
+            case PORT, TISHINA -> presence == null || presence.timers.activeTimedRemaining() > 0;
             case NEUTRAL -> presence == null || presence.timers.neutralRemaining() > 0;
         };
         if (protectedHere) event.setCanceled(true);
@@ -242,9 +241,9 @@ public final class CityBoundaries {
     private static long clock() {
         long now = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
         long cycle = ZoneTimers.cycle(now);
-        if (offlinePortCycle != cycle) {
-            OFFLINE_PORT.clear();
-            offlinePortCycle = cycle;
+        if (offlineBudgetCycle != cycle) {
+            OFFLINE_BUDGETS.clear();
+            offlineBudgetCycle = cycle;
         }
         return now;
     }
@@ -368,14 +367,16 @@ public final class CityBoundaries {
         double z = player.getZ();
         if (config.hill().contains(x, z)) return CityZone.HILL;
         if (config.port() != null && config.port().contains(x, z)) return CityZone.PORT;
+        Polygon tishina = config.districts().get(MapDistrict.TISHINA);
+        if (tishina != null && tishina.contains(x, z)) return CityZone.TISHINA;
         return CityZone.NEUTRAL;
     }
 
     private static void synchronize(ServerPlayer player, Presence presence, boolean force) {
         ZoneTimers timers = presence.timers;
         if (force || presence.sentZone != timers.zone() || presence.sentCycle != timers.cycle()
-                || presence.sentPortExhausted != (timers.portRemaining() == 0)) {
-            MapNetwork.sendStatus(player, new MapNetwork.Status(timers.zone(), timers.portRemaining()));
+                || presence.sentTimedExhausted != (timers.activeTimedRemaining() == 0)) {
+            MapNetwork.sendStatus(player, status(timers));
             markSent(presence);
         }
         notifyNeutral(player, timers);
@@ -385,7 +386,11 @@ public final class CityBoundaries {
     private static void markSent(Presence presence) {
         presence.sentZone = presence.timers.zone();
         presence.sentCycle = presence.timers.cycle();
-        presence.sentPortExhausted = presence.timers.portRemaining() == 0;
+        presence.sentTimedExhausted = presence.timers.activeTimedRemaining() == 0;
+    }
+
+    private static MapNetwork.Status status(ZoneTimers timers) {
+        return new MapNetwork.Status(timers.zone(), timers.portRemaining(), timers.tishinaRemaining());
     }
 
     private static void notifyNeutral(ServerPlayer player, ZoneTimers timers) {
