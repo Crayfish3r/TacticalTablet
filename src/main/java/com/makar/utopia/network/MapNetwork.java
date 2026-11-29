@@ -2,6 +2,7 @@ package com.makar.utopia.network;
 
 import com.makar.utopia.Utopia;
 import com.makar.utopia.boundary.CityZone;
+import com.makar.utopia.boundary.MapDistrict;
 import com.makar.utopia.boundary.Polygon;
 import com.makar.utopia.client.TabletMapState;
 import net.minecraft.network.FriendlyByteBuf;
@@ -15,15 +16,24 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 
 public final class MapNetwork {
     public static final int MAX_DIMENSION_LENGTH = 128;
-    private static final String VERSION = "2";
+    private static final int MAX_DISTRICT_ID_LENGTH = 32;
+    private static final int MAX_DISTRICTS = MapDistrict.values().length;
+    private static final String VERSION = "3";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(Utopia.MOD_ID, "map"), () -> VERSION, VERSION::equals, VERSION::equals);
 
-    public record Geometry(ResourceLocation dimension, Polygon perimeter, Polygon hill, Polygon port) { }
+    public record Geometry(ResourceLocation dimension, Polygon perimeter, Polygon hill, Polygon port,
+                           Map<MapDistrict, Polygon> districts) {
+        public Geometry {
+            districts = Map.copyOf(districts);
+        }
+    }
     public record Status(CityZone zone, int portRemainingMillis) { }
 
     private record Snapshot(Geometry geometry, Status status) { }
@@ -59,6 +69,11 @@ public final class MapNetwork {
         writePolygon(buffer, packet.geometry.hill);
         buffer.writeBoolean(packet.geometry.port != null);
         if (packet.geometry.port != null) writePolygon(buffer, packet.geometry.port);
+        buffer.writeVarInt(packet.geometry.districts.size());
+        for (var entry : packet.geometry.districts.entrySet()) {
+            buffer.writeUtf(entry.getKey().id(), MAX_DISTRICT_ID_LENGTH);
+            writePolygon(buffer, entry.getValue());
+        }
         writeStatus(packet.status, buffer);
     }
 
@@ -67,7 +82,16 @@ public final class MapNetwork {
         Polygon perimeter = readPolygon(buffer);
         Polygon hill = readPolygon(buffer);
         Polygon port = buffer.readBoolean() ? readPolygon(buffer) : null;
-        return new Snapshot(new Geometry(dimension, perimeter, hill, port), readStatus(buffer));
+        int count = buffer.readVarInt();
+        if (count < 0 || count > MAX_DISTRICTS) throw new IllegalArgumentException("Invalid district count: " + count);
+        var districts = new EnumMap<MapDistrict, Polygon>(MapDistrict.class);
+        for (int i = 0; i < count; i++) {
+            MapDistrict district = MapDistrict.fromId(buffer.readUtf(MAX_DISTRICT_ID_LENGTH));
+            if (districts.putIfAbsent(district, readPolygon(buffer)) != null) {
+                throw new IllegalArgumentException("Duplicate map district: " + district.id());
+            }
+        }
+        return new Snapshot(new Geometry(dimension, perimeter, hill, port, districts), readStatus(buffer));
     }
 
     private static void writeStatus(Status status, FriendlyByteBuf buffer) {

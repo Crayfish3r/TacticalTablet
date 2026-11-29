@@ -101,7 +101,7 @@ public final class CityBoundaries {
         }
         config = loaded;
         cityDimension = dimension;
-        geometry = new MapNetwork.Geometry(loaded.dimension(), loaded.perimeter(), loaded.hill(), loaded.port());
+        geometry = new MapNetwork.Geometry(loaded.dimension(), loaded.perimeter(), loaded.hill(), loaded.port(), loaded.districts());
         startedAt = System.nanoTime();
         offlinePortCycle = 0;
         Utopia.LOGGER.info("Utopia city boundaries loaded for {}", loaded.dimension());

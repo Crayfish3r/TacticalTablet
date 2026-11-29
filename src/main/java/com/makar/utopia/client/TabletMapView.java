@@ -4,6 +4,7 @@ import com.makar.utopia.Utopia;
 import com.makar.utopia.boundary.CityZone;
 import com.makar.utopia.boundary.Polygon;
 import com.makar.utopia.network.MapNetwork;
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.BufferUploader;
@@ -36,6 +37,9 @@ final class TabletMapView implements AutoCloseable {
     private static final int LESETSK_MIN_Z = -576;
     private static final int LESETSK_MAX_X = 480;
     private static final int LESETSK_MAX_Z = 416;
+    private static final int OVERVIEW_INSET = 3;
+    private static final double EDGE_FADE_BLOCKS = 12;
+    private static final double EDGE_FADE_PIXELS = 6;
     private static final int RECENTER_LEFT = 282;
     private static final int RECENTER_RIGHT = 352;
     private static final int BACKGROUND = 0xff101b20;
@@ -123,14 +127,14 @@ final class TabletMapView implements AutoCloseable {
     }
 
     private static double minLesetskScale(int height) {
-        return Math.max((double) (MAP_RIGHT - MAP_LEFT) / (LESETSK_MAX_X - LESETSK_MIN_X),
-                (double) (height - MAP_TOP) / (LESETSK_MAX_Z - LESETSK_MIN_Z));
+        return Math.min((double) (MAP_RIGHT - MAP_LEFT - 2 * OVERVIEW_INSET) / (LESETSK_MAX_X - LESETSK_MIN_X),
+                (double) (height - MAP_TOP - 2 * OVERVIEW_INSET) / (LESETSK_MAX_Z - LESETSK_MIN_Z));
     }
 
     private void clampToMap(int height) {
         if (terrain != null) return;
         scale = Math.max(scale, minLesetskScale(height));
-        // Keep the visible world rectangle inside the image after following, panning or zooming.
+        // An axis smaller than the viewport stays centered while the other can pan.
         centerX = clampCenter(centerX, (MAP_RIGHT - MAP_LEFT) / (2 * scale), LESETSK_MIN_X, LESETSK_MAX_X);
         centerZ = clampCenter(centerZ, (height - MAP_TOP) / (2 * scale), LESETSK_MIN_Z, LESETSK_MAX_Z);
     }
@@ -175,7 +179,7 @@ final class TabletMapView implements AutoCloseable {
                 : String.format(Locale.ROOT, "%02d:%02d", frame.portSeconds / 60, frame.portSeconds % 60);
         boolean timerOnMap = false;
         graphics.fill(0, 0, WIDTH, height, BACKGROUND);
-        graphics.fill(MAP_LEFT, MAP_TOP, MAP_RIGHT, bottom, UNLOADED);
+        if (terrain != null) graphics.fill(MAP_LEFT, MAP_TOP, MAP_RIGHT, bottom, UNLOADED);
         graphics.flush();
 
         int clipTop = Math.round((float) (height - MAP_TOP) * textureHeight / height);
@@ -200,6 +204,11 @@ final class TabletMapView implements AutoCloseable {
                         drawZoneLabel(graphics, frame.geometry.port(), port,
                                 null, PORT_LINE, projection, bottom, markerX, markerY);
                     }
+                }
+                for (var entry : frame.geometry.districts().entrySet()) {
+                    var district = entry.getKey();
+                    drawZoneLabel(graphics, entry.getValue(), Component.translatable("tablet.utopia.zone." + district.id()),
+                            null, district.color(), projection, bottom, markerX, markerY);
                 }
                 graphics.flush();
             }
@@ -234,6 +243,7 @@ final class TabletMapView implements AutoCloseable {
         if (terrain == null) {
             RenderSystem.setShaderTexture(0, LESETSK_TEXTURE);
             drawTerrainQuad(projection, LESETSK_MIN_X, LESETSK_MIN_Z, LESETSK_MAX_X, LESETSK_MAX_Z);
+            fadeLesetskEdges(projection);
         } else {
             int id = terrain.textureId();
             if (id < 0) return;
@@ -242,6 +252,37 @@ final class TabletMapView implements AutoCloseable {
             int minZ = terrain.originZ();
             drawTerrainQuad(projection, minX, minZ, minX + TabletTerrain.SIZE, minZ + TabletTerrain.SIZE);
         }
+    }
+
+    private static void fadeLesetskEdges(Projection projection) {
+        // The supplied perimeter has at least 20 blocks of clearance from the PNG edges.
+        double fade = Math.min(EDGE_FADE_BLOCKS, EDGE_FADE_PIXELS / projection.scale);
+        float[] xs = {projection.x(LESETSK_MIN_X), projection.x(LESETSK_MIN_X + fade),
+                projection.x(LESETSK_MAX_X - fade), projection.x(LESETSK_MAX_X)};
+        float[] ys = {projection.y(LESETSK_MIN_Z), projection.y(LESETSK_MIN_Z + fade),
+                projection.y(LESETSK_MAX_Z - fade), projection.y(LESETSK_MAX_Z)};
+        RenderSystem.enableBlend();
+        RenderSystem.blendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA,
+                GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
+        // Fade with a background-colored overlay so the texture shader's alpha cutoff cannot leave a seam.
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+        BufferBuilder builder = Tesselator.getInstance().getBuilder();
+        builder.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+        for (int row = 0; row < 3; row++) {
+            for (int column = 0; column < 3; column++) {
+                if (row == 1 && column == 1) continue;
+                fadeVertex(builder, xs, ys, column, row);
+                fadeVertex(builder, xs, ys, column, row + 1);
+                fadeVertex(builder, xs, ys, column + 1, row + 1);
+                fadeVertex(builder, xs, ys, column + 1, row);
+            }
+        }
+        BufferUploader.drawWithShader(builder.end());
+    }
+
+    private static void fadeVertex(BufferBuilder builder, float[] xs, float[] ys, int column, int row) {
+        boolean edge = column == 0 || column == 3 || row == 0 || row == 3;
+        vertex(builder, xs[column], ys[row], edge ? BACKGROUND : BACKGROUND & 0xffffff);
     }
 
     private static void drawTerrainQuad(Projection projection, int minX, int minZ, int maxX, int maxZ) {
@@ -271,6 +312,13 @@ final class TabletMapView implements AutoCloseable {
             fillZone(builder, geometry.port(), projection, bottom, PORT_FILL);
             outline(builder, geometry.port(), projection, 4, OUTLINE);
             outline(builder, geometry.port(), projection, 2, PORT_LINE);
+        }
+        for (var entry : geometry.districts().entrySet()) {
+            int color = entry.getKey().color();
+            Polygon district = entry.getValue();
+            fillZone(builder, district, projection, bottom, (color & 0xffffff) | 0x52000000);
+            outline(builder, district, projection, 4, OUTLINE);
+            outline(builder, district, projection, 2, color);
         }
         outline(builder, geometry.perimeter(), projection, 5, OUTLINE);
         outline(builder, geometry.perimeter(), projection, 2.5f, PERIMETER_LINE);

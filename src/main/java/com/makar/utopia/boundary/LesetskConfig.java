@@ -15,14 +15,19 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 
 record LesetskConfig(ResourceLocation dimension, Polygon perimeter, Polygon hill, Polygon port,
-                     ReturnPoint returnPoint, List<BlockPos> portLootSpots) {
+                     Map<MapDistrict, Polygon> districts, ReturnPoint returnPoint, List<BlockPos> portLootSpots) {
     static final String FILE_NAME = "utopia-lesetsk.json";
     private static final int MAX_CONFIG_BYTES = 64 * 1024;
     private static final String DEFAULT_RESOURCE = "/defaults/utopia/lesetsk.json";
+    private static final List<Polygon.Point> LEGACY_PERIMETER = List.of(
+            new Polygon.Point(-532, 189), new Polygon.Point(82, 368), new Polygon.Point(396, 407),
+            new Polygon.Point(370, -509), new Polygon.Point(-592, -486));
 
     record ReturnPoint(double x, Double y, double z) { }
 
@@ -78,38 +83,108 @@ record LesetskConfig(ResourceLocation dimension, Polygon perimeter, Polygon hill
             throw new IllegalArgumentException("Invalid dimension: " + dimensionName);
         }
 
+        JsonObject defaults = parseJson(readDefaults());
         Polygon perimeter = readPolygon(json, "perimeter");
         Polygon hill = readPolygon(json, "hill");
-        if (!perimeter.encloses(hill)) throw new IllegalArgumentException("hill must be entirely inside perimeter");
-        Polygon port = readPort(json, file, dimension, perimeter, hill);
-        List<BlockPos> lootSpots = readLootSpots(json, port);
-
+        Polygon explicitPort = json.has("port") ? readPolygon(json, "port") : null;
+        var districts = readDistricts(json);
         JsonArray fallback = json.getAsJsonArray("returnPoint");
         if (fallback == null || fallback.size() < 2 || fallback.size() > 3) {
             throw new IllegalArgumentException("returnPoint must be [X, Z] or [X, Y, Z]");
         }
         double x = number(fallback.get(0));
         double z = number(fallback.get(fallback.size() - 1));
-        if (!perimeter.contains(x, z)) throw new IllegalArgumentException("returnPoint must be inside perimeter");
         Double y = fallback.size() == 3 ? number(fallback.get(1)) : null;
-        return new LesetskConfig(dimension, perimeter, hill, port, new ReturnPoint(x, y, z), lootSpots);
+        ReturnPoint returnPoint = new ReturnPoint(x, y, z);
+
+        if (isLegacyPerimeter(perimeter)) {
+            Polygon replacement = readPolygon(defaults, "perimeter");
+            if (replacement.contains(x, z) && replacement.encloses(hill)
+                    && (explicitPort == null || replacement.encloses(explicitPort))
+                    && districts.values().stream().allMatch(replacement::encloses)) {
+                perimeter = replacement;
+            } else {
+                Utopia.LOGGER.warn("Keeping the legacy perimeter in {} because the new perimeter excludes an existing zone or returnPoint", file);
+            }
+        }
+        if (!perimeter.contains(x, z)) throw new IllegalArgumentException("returnPoint must be inside perimeter");
+        if (!perimeter.encloses(hill)) throw new IllegalArgumentException("hill must be entirely inside perimeter");
+        Polygon port = resolvePort(explicitPort, defaults, file, dimension, perimeter, hill);
+        validateAndAddDistricts(districts, defaults, file, perimeter, hill, port);
+        return new LesetskConfig(dimension, perimeter, hill, port, Map.copyOf(districts), returnPoint, readLootSpots(json, port));
     }
 
-    private static Polygon readPort(JsonObject json, Path file, ResourceLocation dimension,
-                                    Polygon perimeter, Polygon hill) throws IOException {
-        if (json.has("port")) {
-            Polygon port = readPolygon(json, "port");
-            if (!perimeter.encloses(port)) throw new IllegalArgumentException("port must be entirely inside perimeter");
-            if (hill.intersects(port)) throw new IllegalArgumentException("port must not touch or overlap hill");
-            return port;
+    private static boolean isLegacyPerimeter(Polygon perimeter) {
+        List<Polygon.Point> points = perimeter.vertices();
+        int count = LEGACY_PERIMETER.size();
+        if (points.size() != count) return false;
+        int first = points.indexOf(LEGACY_PERIMETER.get(0));
+        if (first < 0) return false;
+        boolean forward = true;
+        boolean backward = true;
+        for (int i = 1; i < count; i++) {
+            forward &= points.get((first + i) % count).equals(LEGACY_PERIMETER.get(i));
+            backward &= points.get(Math.floorMod(first - i, count)).equals(LEGACY_PERIMETER.get(i));
         }
+        return forward || backward;
+    }
 
-        JsonObject defaults = parseJson(readDefaults());
+    private static Polygon resolvePort(Polygon explicitPort, JsonObject defaults, Path file, ResourceLocation dimension,
+                                       Polygon perimeter, Polygon hill) {
+        if (explicitPort != null) {
+            if (!perimeter.encloses(explicitPort)) throw new IllegalArgumentException("port must be entirely inside perimeter");
+            if (hill.intersects(explicitPort)) throw new IllegalArgumentException("port must not touch or overlap hill");
+            return explicitPort;
+        }
         Polygon port = readPolygon(defaults, "port");
         if (dimension.toString().equals(defaults.get("dimension").getAsString())
                 && perimeter.encloses(port) && !hill.intersects(port)) return port;
         Utopia.LOGGER.warn("Port is disabled for {}: set 'port' inside the configured perimeter and clear of hill in {}",
                 dimension, file);
+        return null;
+    }
+
+    private static EnumMap<MapDistrict, Polygon> readDistricts(JsonObject json) {
+        var districts = new EnumMap<MapDistrict, Polygon>(MapDistrict.class);
+        JsonElement zones = json.get("zones");
+        if (zones == null) return districts;
+        if (!zones.isJsonObject()) throw new IllegalArgumentException("zones must be an object keyed by district ID");
+        JsonObject object = zones.getAsJsonObject();
+        for (String id : object.keySet()) {
+            districts.put(MapDistrict.fromId(id), readPolygon(object, id));
+        }
+        return districts;
+    }
+
+    private static void validateAndAddDistricts(EnumMap<MapDistrict, Polygon> districts, JsonObject defaults,
+                                                Path file, Polygon perimeter, Polygon hill, Polygon port) {
+        for (var entry : districts.entrySet()) {
+            String problem = districtProblem(entry.getKey(), entry.getValue(), perimeter, hill, port, districts);
+            if (problem != null) throw new IllegalArgumentException("zones." + entry.getKey().id() + " " + problem);
+        }
+        for (var entry : readDistricts(defaults).entrySet()) {
+            MapDistrict id = entry.getKey();
+            if (districts.containsKey(id)) continue;
+            Polygon polygon = entry.getValue();
+            String problem = districtProblem(id, polygon, perimeter, hill, port, districts);
+            if (problem == null) {
+                districts.put(id, polygon);
+            } else {
+                Utopia.LOGGER.warn("Skipping default zone '{}' in {}: {}", id.id(), file, problem);
+            }
+        }
+    }
+
+    private static String districtProblem(MapDistrict id, Polygon polygon, Polygon perimeter, Polygon hill, Polygon port,
+                                          Map<MapDistrict, Polygon> districts) {
+        if (!perimeter.encloses(polygon)) return "extends outside perimeter";
+        if (hill.intersects(polygon)) return "touches or overlaps hill";
+        if (port != null && port.intersects(polygon)) return "touches or overlaps port";
+        for (var other : districts.entrySet()) {
+            if (id != other.getKey() && polygon.intersects(other.getValue())) {
+                return "touches or overlaps " + other.getKey().id();
+            }
+        }
         return null;
     }
 
