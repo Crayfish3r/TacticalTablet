@@ -1,9 +1,17 @@
 package com.makar.utopia;
 
+import com.makar.utopia.crate.CrowbarItem;
+import com.makar.utopia.crate.IndustrialCrateBlock;
 import com.makar.utopia.network.MapNetwork;
 import com.makar.utopia.tablet.TabletItem;
 import com.mojang.logging.LogUtils;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.level.block.Block;
+import net.minecraftforge.event.BuildCreativeModeTabContentsEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 import net.minecraftforge.registries.DeferredRegister;
@@ -16,11 +24,35 @@ public final class Utopia {
     public static final String MOD_ID = "utopia";
     public static final Logger LOGGER = LogUtils.getLogger();
 
+    private static final DeferredRegister<Block> BLOCKS = DeferredRegister.create(ForgeRegistries.BLOCKS, MOD_ID);
     private static final DeferredRegister<Item> ITEMS = DeferredRegister.create(ForgeRegistries.ITEMS, MOD_ID);
+    private static final DeferredRegister<SoundEvent> SOUNDS = DeferredRegister.create(ForgeRegistries.SOUND_EVENTS, MOD_ID);
+
     public static final RegistryObject<Item> TABLET = ITEMS.register("tablet", TabletItem::new);
+    public static final RegistryObject<SoundEvent> CRATE_OPEN_1 = registerSound("industrial_crate.open_1");
+    public static final RegistryObject<SoundEvent> CRATE_OPEN_2 = registerSound("industrial_crate.open_2");
+    public static final RegistryObject<IndustrialCrateBlock> INDUSTRIAL_CRATE =
+            BLOCKS.register("industrial_crate", IndustrialCrateBlock::new);
+    private static final RegistryObject<Item> INDUSTRIAL_CRATE_ITEM = ITEMS.register("industrial_crate",
+            () -> new BlockItem(INDUSTRIAL_CRATE.get(), new Item.Properties()));
+    private static final RegistryObject<Item> CROWBAR = ITEMS.register("crowbar", CrowbarItem::new);
 
     public Utopia(FMLJavaModLoadingContext context) {
-        ITEMS.register(context.getModEventBus());
+        var bus = context.getModEventBus();
+        BLOCKS.register(bus);
+        ITEMS.register(bus);
+        SOUNDS.register(bus);
+        bus.addListener(this::addCreativeItems);
         MapNetwork.register();
+    }
+
+    private void addCreativeItems(BuildCreativeModeTabContentsEvent event) {
+        if (event.getTabKey() == CreativeModeTabs.FUNCTIONAL_BLOCKS) event.accept(INDUSTRIAL_CRATE_ITEM.get());
+        if (event.getTabKey() == CreativeModeTabs.COMBAT) event.accept(CROWBAR.get());
+    }
+
+    private static RegistryObject<SoundEvent> registerSound(String name) {
+        ResourceLocation location = ResourceLocation.fromNamespaceAndPath(MOD_ID, name);
+        return SOUNDS.register(name, () -> SoundEvent.createVariableRangeEvent(location));
     }
 }

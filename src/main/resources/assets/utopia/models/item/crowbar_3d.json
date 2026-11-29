@@ -1,0 +1,1227 @@
+{
+  "ambientocclusion": false,
+  "gui_light": "side",
+  "textures": {
+    "metal": "utopia:item/crowbar_3d",
+    "particle": "#metal"
+  },
+  "display": {
+    "thirdperson_righthand": {
+      "rotation": [
+        4,
+        -74,
+        50
+      ],
+      "translation": [
+        0,
+        3.4,
+        -0.8
+      ],
+      "scale": [
+        0.86,
+        0.86,
+        0.86
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        4,
+        74,
+        -50
+      ],
+      "translation": [
+        0,
+        3.4,
+        -0.8
+      ],
+      "scale": [
+        0.86,
+        0.86,
+        0.86
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        14,
+        -36,
+        -18
+      ],
+      "translation": [
+        0.8,
+        2.65,
+        0.8
+      ],
+      "scale": [
+        0.9,
+        0.9,
+        0.9
+      ]
+    },
+    "firstperson_lefthand": {
+      "rotation": [
+        14,
+        36,
+        18
+      ],
+      "translation": [
+        0.8,
+        2.65,
+        0.8
+      ],
+      "scale": [
+        0.9,
+        0.9,
+        0.9
+      ]
+    },
+    "ground": {
+      "rotation": [
+        0,
+        0,
+        -35
+      ],
+      "translation": [
+        0.55,
+        3,
+        0
+      ],
+      "scale": [
+        0.48,
+        0.48,
+        0.48
+      ]
+    },
+    "fixed": {
+      "rotation": [
+        0,
+        0,
+        -32
+      ],
+      "translation": [
+        1.2,
+        0,
+        0
+      ],
+      "scale": [
+        0.9,
+        0.9,
+        0.9
+      ]
+    },
+    "gui": {
+      "rotation": [
+        8,
+        -22,
+        -24
+      ],
+      "translation": [
+        1,
+        0,
+        0
+      ],
+      "scale": [
+        0.9,
+        0.9,
+        0.9
+      ]
+    }
+  },
+  "elements": [
+    {
+      "name": "Painted shaft",
+      "from": [
+        8.565,
+        2.45,
+        7.54
+      ],
+      "to": [
+        9.575,
+        12.13,
+        8.46
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            1.75,
+            0.25,
+            2.75,
+            10.0
+          ],
+          "texture": "#metal"
+        },
+        "east": {
+          "uv": [
+            0.25,
+            0.25,
+            1.25,
+            10.0
+          ],
+          "texture": "#metal"
+        },
+        "south": {
+          "uv": [
+            3.25,
+            0.25,
+            4.25,
+            10.0
+          ],
+          "texture": "#metal"
+        },
+        "west": {
+          "uv": [
+            4.75,
+            0.25,
+            5.75,
+            10.0
+          ],
+          "texture": "#metal"
+        },
+        "up": {
+          "uv": [
+            10.25,
+            9.5,
+            11.25,
+            10.5
+          ],
+          "texture": "#metal"
+        },
+        "down": {
+          "uv": [
+            8.75,
+            8.25,
+            9.75,
+            9.25
+          ],
+          "texture": "#metal"
+        }
+      }
+    },
+    {
+      "name": "Tail bend",
+      "from": [
+        8.615,
+        1.19,
+        7.515
+      ],
+      "to": [
+        9.525,
+        2.85,
+        8.485
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            0.25,
+            12.75,
+            1.25,
+            14.5
+          ],
+          "texture": "#metal"
+        },
+        "east": {
+          "uv": [
+            0.25,
+            10.5,
+            1.25,
+            12.25
+          ],
+          "texture": "#metal"
+        },
+        "south": {
+          "uv": [
+            1.75,
+            10.5,
+            2.75,
+            12.25
+          ],
+          "texture": "#metal"
+        },
+        "west": {
+          "uv": [
+            1.75,
+            12.75,
+            2.75,
+            14.5
+          ],
+          "texture": "#metal"
+        },
+        "up": {
+          "uv": [
+            13.25,
+            10.0,
+            14.25,
+            11.0
+          ],
+          "texture": "#metal"
+        },
+        "down": {
+          "uv": [
+            11.75,
+            9.5,
+            12.75,
+            10.5
+          ],
+          "texture": "#metal"
+        }
+      },
+      "rotation": {
+        "origin": [
+          9.07,
+          2.61,
+          8
+        ],
+        "axis": "z",
+        "angle": 22.5,
+        "rescale": false
+      }
+    },
+    {
+      "name": "Flat rear blade",
+      "from": [
+        8.81,
+        0.7,
+        7.425
+      ],
+      "to": [
+        9.33,
+        1.63,
+        8.575
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            6.25,
+            7.5,
+            6.75,
+            8.5
+          ],
+          "texture": "#metal"
+        },
+        "east": {
+          "uv": [
+            12.25,
+            1.75,
+            13.5,
+            2.75
+          ],
+          "texture": "#metal"
+        },
+        "south": {
+          "uv": [
+            6.25,
+            9.0,
+            6.75,
+            10.0
+          ],
+          "texture": "#metal"
+        },
+        "west": {
+          "uv": [
+            14.0,
+            1.75,
+            15.25,
+            2.75
+          ],
+          "texture": "#metal"
+        },
+        "up": {
+          "uv": [
+            6.25,
+            4.0,
+            6.75,
+            5.25
+          ],
+          "texture": "#metal"
+        },
+        "down": {
+          "uv": [
+            6.25,
+            2.25,
+            6.75,
+            3.5
+          ],
+          "texture": "#metal"
+        }
+      },
+      "rotation": {
+        "origin": [
+          9.07,
+          2.61,
+          8
+        ],
+        "axis": "z",
+        "angle": 22.5,
+        "rescale": false
+      }
+    },
+    {
+      "name": "Rear bevel",
+      "from": [
+        8.915,
+        0.49,
+        7.435
+      ],
+      "to": [
+        9.225,
+        0.77,
+        8.565
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            10.25,
+            14.75,
+            10.5,
+            15.0
+          ],
+          "texture": "#metal"
+        },
+        "east": {
+          "uv": [
+            0.25,
+            15.0,
+            1.5,
+            15.25
+          ],
+          "texture": "#metal"
+        },
+        "south": {
+          "uv": [
+            10.25,
+            15.5,
+            10.5,
+            15.75
+          ],
+          "texture": "#metal"
+        },
+        "west": {
+          "uv": [
+            14.5,
+            4.75,
+            15.75,
+            5.0
+          ],
+          "texture": "#metal"
+        },
+        "up": {
+          "uv": [
+            13.75,
+            4.75,
+            14.0,
+            6.0
+          ],
+          "texture": "#metal"
+        },
+        "down": {
+          "uv": [
+            6.25,
+            5.75,
+            6.5,
+            7.0
+          ],
+          "texture": "#metal"
+        }
+      },
+      "rotation": {
+        "origin": [
+          9.07,
+          2.61,
+          8
+        ],
+        "axis": "z",
+        "angle": 22.5,
+        "rescale": false
+      }
+    },
+    {
+      "name": "Hook base",
+      "from": [
+        8.54,
+        11.74,
+        7.51
+      ],
+      "to": [
+        9.6,
+        13.35,
+        8.49
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            3.25,
+            12.5,
+            4.25,
+            14.0
+          ],
+          "texture": "#metal"
+        },
+        "east": {
+          "uv": [
+            3.25,
+            10.5,
+            4.25,
+            12.0
+          ],
+          "texture": "#metal"
+        },
+        "south": {
+          "uv": [
+            4.75,
+            10.5,
+            5.75,
+            12.0
+          ],
+          "texture": "#metal"
+        },
+        "west": {
+          "uv": [
+            4.75,
+            12.5,
+            5.75,
+            14.0
+          ],
+          "texture": "#metal"
+        },
+        "up": {
+          "uv": [
+            12.0,
+            6.5,
+            13.0,
+            7.5
+          ],
+          "texture": "#metal"
+        },
+        "down": {
+          "uv": [
+            14.5,
+            5.5,
+            15.5,
+            6.5
+          ],
+          "texture": "#metal"
+        }
+      },
+      "rotation": {
+        "origin": [
+          9.07,
+          11.94,
+          8
+        ],
+        "axis": "z",
+        "angle": 22.5,
+        "rescale": false
+      }
+    },
+    {
+      "name": "Hook rising arc",
+      "from": [
+        8.015,
+        12.97,
+        7.5
+      ],
+      "to": [
+        9.045,
+        14.41,
+        8.5
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            7.75,
+            0.25,
+            8.75,
+            1.75
+          ],
+          "texture": "#metal"
+        },
+        "east": {
+          "uv": [
+            6.25,
+            0.25,
+            7.25,
+            1.75
+          ],
+          "texture": "#metal"
+        },
+        "south": {
+          "uv": [
+            9.25,
+            0.25,
+            10.25,
+            1.75
+          ],
+          "texture": "#metal"
+        },
+        "west": {
+          "uv": [
+            10.75,
+            0.25,
+            11.75,
+            1.75
+          ],
+          "texture": "#metal"
+        },
+        "up": {
+          "uv": [
+            13.25,
+            8.5,
+            14.25,
+            9.5
+          ],
+          "texture": "#metal"
+        },
+        "down": {
+          "uv": [
+            11.75,
+            8.0,
+            12.75,
+            9.0
+          ],
+          "texture": "#metal"
+        }
+      },
+      "rotation": {
+        "origin": [
+          8.53,
+          13.22,
+          8
+        ],
+        "axis": "z",
+        "angle": 45,
+        "rescale": false
+      }
+    },
+    {
+      "name": "Hook upper shoulder",
+      "from": [
+        6.43,
+        13.56,
+        7.49
+      ],
+      "to": [
+        7.95,
+        14.54,
+        8.51
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            5.25,
+            14.5,
+            6.75,
+            15.5
+          ],
+          "texture": "#metal"
+        },
+        "east": {
+          "uv": [
+            14.75,
+            8.5,
+            15.75,
+            9.5
+          ],
+          "texture": "#metal"
+        },
+        "south": {
+          "uv": [
+            12.25,
+            0.25,
+            13.75,
+            1.25
+          ],
+          "texture": "#metal"
+        },
+        "west": {
+          "uv": [
+            7.25,
+            8.25,
+            8.25,
+            9.25
+          ],
+          "texture": "#metal"
+        },
+        "up": {
+          "uv": [
+            14.25,
+            0.25,
+            15.75,
+            1.25
+          ],
+          "texture": "#metal"
+        },
+        "down": {
+          "uv": [
+            3.25,
+            14.5,
+            4.75,
+            15.5
+          ],
+          "texture": "#metal"
+        }
+      },
+      "rotation": {
+        "origin": [
+          7.7,
+          14.05,
+          8
+        ],
+        "axis": "z",
+        "angle": -22.5,
+        "rescale": false
+      }
+    },
+    {
+      "name": "Hook crown",
+      "from": [
+        5.47,
+        14.035,
+        7.48
+      ],
+      "to": [
+        6.73,
+        14.985,
+        8.52
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            7.25,
+            3.75,
+            8.5,
+            4.75
+          ],
+          "texture": "#metal"
+        },
+        "east": {
+          "uv": [
+            13.5,
+            7.0,
+            14.5,
+            8.0
+          ],
+          "texture": "#metal"
+        },
+        "south": {
+          "uv": [
+            9.0,
+            3.75,
+            10.25,
+            4.75
+          ],
+          "texture": "#metal"
+        },
+        "west": {
+          "uv": [
+            7.25,
+            6.75,
+            8.25,
+            7.75
+          ],
+          "texture": "#metal"
+        },
+        "up": {
+          "uv": [
+            12.5,
+            3.25,
+            13.75,
+            4.25
+          ],
+          "texture": "#metal"
+        },
+        "down": {
+          "uv": [
+            10.75,
+            3.25,
+            12.0,
+            4.25
+          ],
+          "texture": "#metal"
+        }
+      },
+      "rotation": {
+        "origin": [
+          6.53,
+          14.51,
+          8
+        ],
+        "axis": "z",
+        "angle": 22.5,
+        "rescale": false
+      }
+    },
+    {
+      "name": "Hook return",
+      "from": [
+        4.55,
+        13.66,
+        7.47
+      ],
+      "to": [
+        5.84,
+        14.54,
+        8.53
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            10.75,
+            4.75,
+            12.0,
+            5.75
+          ],
+          "texture": "#metal"
+        },
+        "east": {
+          "uv": [
+            8.75,
+            6.75,
+            9.75,
+            7.75
+          ],
+          "texture": "#metal"
+        },
+        "south": {
+          "uv": [
+            7.25,
+            5.25,
+            8.5,
+            6.25
+          ],
+          "texture": "#metal"
+        },
+        "west": {
+          "uv": [
+            10.25,
+            8.0,
+            11.25,
+            9.0
+          ],
+          "texture": "#metal"
+        },
+        "up": {
+          "uv": [
+            9.0,
+            5.25,
+            10.25,
+            6.25
+          ],
+          "texture": "#metal"
+        },
+        "down": {
+          "uv": [
+            14.25,
+            3.25,
+            15.5,
+            4.25
+          ],
+          "texture": "#metal"
+        }
+      },
+      "rotation": {
+        "origin": [
+          5.57,
+          14.1,
+          8
+        ],
+        "axis": "z",
+        "angle": 45,
+        "rescale": false
+      }
+    },
+    {
+      "name": "Fork base",
+      "from": [
+        4.595,
+        12.74,
+        7.43
+      ],
+      "to": [
+        5.285,
+        13.71,
+        8.57
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            15.0,
+            7.0,
+            15.75,
+            8.0
+          ],
+          "texture": "#metal"
+        },
+        "east": {
+          "uv": [
+            7.25,
+            2.25,
+            8.5,
+            3.25
+          ],
+          "texture": "#metal"
+        },
+        "south": {
+          "uv": [
+            14.75,
+            10.0,
+            15.5,
+            11.0
+          ],
+          "texture": "#metal"
+        },
+        "west": {
+          "uv": [
+            9.0,
+            2.25,
+            10.25,
+            3.25
+          ],
+          "texture": "#metal"
+        },
+        "up": {
+          "uv": [
+            10.75,
+            6.25,
+            11.5,
+            7.5
+          ],
+          "texture": "#metal"
+        },
+        "down": {
+          "uv": [
+            12.5,
+            4.75,
+            13.25,
+            6.0
+          ],
+          "texture": "#metal"
+        }
+      },
+      "rotation": {
+        "origin": [
+          4.94,
+          13.47,
+          8
+        ],
+        "axis": "z",
+        "angle": -22.5,
+        "rescale": false
+      }
+    },
+    {
+      "name": "Fork tine near",
+      "from": [
+        4.745,
+        12.18,
+        8.097
+      ],
+      "to": [
+        5.135,
+        12.88,
+        8.587
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            9.25,
+            9.75,
+            9.75,
+            10.5
+          ],
+          "texture": "#metal"
+        },
+        "east": {
+          "uv": [
+            8.25,
+            9.75,
+            8.75,
+            10.5
+          ],
+          "texture": "#metal"
+        },
+        "south": {
+          "uv": [
+            7.25,
+            11.5,
+            7.75,
+            12.25
+          ],
+          "texture": "#metal"
+        },
+        "west": {
+          "uv": [
+            7.25,
+            12.75,
+            7.75,
+            13.5
+          ],
+          "texture": "#metal"
+        },
+        "up": {
+          "uv": [
+            7.25,
+            15.0,
+            7.75,
+            15.5
+          ],
+          "texture": "#metal"
+        },
+        "down": {
+          "uv": [
+            7.25,
+            14.0,
+            7.75,
+            14.5
+          ],
+          "texture": "#metal"
+        }
+      },
+      "rotation": {
+        "origin": [
+          4.94,
+          13.47,
+          8
+        ],
+        "axis": "z",
+        "angle": -22.5,
+        "rescale": false
+      }
+    },
+    {
+      "name": "Fork tine far",
+      "from": [
+        4.745,
+        12.23,
+        7.413
+      ],
+      "to": [
+        5.135,
+        12.88,
+        7.903
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            6.25,
+            11.5,
+            6.75,
+            12.25
+          ],
+          "texture": "#metal"
+        },
+        "east": {
+          "uv": [
+            2.0,
+            15.0,
+            2.5,
+            15.75
+          ],
+          "texture": "#metal"
+        },
+        "south": {
+          "uv": [
+            6.25,
+            12.75,
+            6.75,
+            13.5
+          ],
+          "texture": "#metal"
+        },
+        "west": {
+          "uv": [
+            7.25,
+            9.75,
+            7.75,
+            10.5
+          ],
+          "texture": "#metal"
+        },
+        "up": {
+          "uv": [
+            10.75,
+            2.25,
+            11.25,
+            2.75
+          ],
+          "texture": "#metal"
+        },
+        "down": {
+          "uv": [
+            6.25,
+            10.5,
+            6.75,
+            11.0
+          ],
+          "texture": "#metal"
+        }
+      },
+      "rotation": {
+        "origin": [
+          4.94,
+          13.47,
+          8
+        ],
+        "axis": "z",
+        "angle": -22.5,
+        "rescale": false
+      }
+    },
+    {
+      "name": "Fork bevel near",
+      "from": [
+        4.82,
+        12.01,
+        8.107
+      ],
+      "to": [
+        5.06,
+        12.22,
+        8.577
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            9.75,
+            11.5,
+            10.0,
+            11.75
+          ],
+          "texture": "#metal"
+        },
+        "east": {
+          "uv": [
+            8.25,
+            15.0,
+            8.75,
+            15.25
+          ],
+          "texture": "#metal"
+        },
+        "south": {
+          "uv": [
+            9.75,
+            14.0,
+            10.0,
+            14.25
+          ],
+          "texture": "#metal"
+        },
+        "west": {
+          "uv": [
+            9.25,
+            15.0,
+            9.75,
+            15.25
+          ],
+          "texture": "#metal"
+        },
+        "up": {
+          "uv": [
+            9.0,
+            14.0,
+            9.25,
+            14.5
+          ],
+          "texture": "#metal"
+        },
+        "down": {
+          "uv": [
+            8.25,
+            14.0,
+            8.5,
+            14.5
+          ],
+          "texture": "#metal"
+        }
+      },
+      "rotation": {
+        "origin": [
+          4.94,
+          13.47,
+          8
+        ],
+        "axis": "z",
+        "angle": -22.5,
+        "rescale": false
+      }
+    },
+    {
+      "name": "Fork bevel far",
+      "from": [
+        4.82,
+        12.06,
+        7.423
+      ],
+      "to": [
+        5.06,
+        12.27,
+        7.893
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            9.25,
+            12.5,
+            9.5,
+            12.75
+          ],
+          "texture": "#metal"
+        },
+        "east": {
+          "uv": [
+            8.25,
+            12.5,
+            8.75,
+            12.75
+          ],
+          "texture": "#metal"
+        },
+        "south": {
+          "uv": [
+            9.25,
+            13.25,
+            9.5,
+            13.5
+          ],
+          "texture": "#metal"
+        },
+        "west": {
+          "uv": [
+            8.25,
+            13.25,
+            8.75,
+            13.5
+          ],
+          "texture": "#metal"
+        },
+        "up": {
+          "uv": [
+            9.0,
+            11.5,
+            9.25,
+            12.0
+          ],
+          "texture": "#metal"
+        },
+        "down": {
+          "uv": [
+            8.25,
+            11.5,
+            8.5,
+            12.0
+          ],
+          "texture": "#metal"
+        }
+      },
+      "rotation": {
+        "origin": [
+          4.94,
+          13.47,
+          8
+        ],
+        "axis": "z",
+        "angle": -22.5,
+        "rescale": false
+      }
+    }
+  ]
+}

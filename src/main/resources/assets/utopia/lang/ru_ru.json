@@ -1,5 +1,8 @@
 {
   "item.utopia.tablet": "Планшет Utopia",
+  "item.utopia.crowbar": "Монтировка",
+  "block.utopia.industrial_crate": "Промышленный ящик",
+  "subtitles.utopia.industrial_crate.open": "Открывается защёлка промышленного ящика",
   "tablet.utopia.map": "Карта",
   "tablet.utopia.coordinates": "X %s / Y %s / Z %s",
   "tablet.utopia.hill": "Холм",

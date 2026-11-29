@@ -1,0 +1,10 @@
+{
+  "industrial_crate.open_1": {
+    "subtitle": "subtitles.utopia.industrial_crate.open",
+    "sounds": ["utopia:block/industrial_crate/open_1"]
+  },
+  "industrial_crate.open_2": {
+    "subtitle": "subtitles.utopia.industrial_crate.open",
+    "sounds": ["utopia:block/industrial_crate/open_2"]
+  }
+}

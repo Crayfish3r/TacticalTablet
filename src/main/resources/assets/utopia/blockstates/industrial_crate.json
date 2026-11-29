@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "facing=north,lid=closed": { "model": "utopia:block/industrial_crate_closed", "y": 180 },
+    "facing=east,lid=closed": { "model": "utopia:block/industrial_crate_closed", "y": 270 },
+    "facing=south,lid=closed": { "model": "utopia:block/industrial_crate_closed" },
+    "facing=west,lid=closed": { "model": "utopia:block/industrial_crate_closed", "y": 90 },
+    "facing=north,lid=opening": { "model": "utopia:block/industrial_crate_closed", "y": 180 },
+    "facing=east,lid=opening": { "model": "utopia:block/industrial_crate_closed", "y": 270 },
+    "facing=south,lid=opening": { "model": "utopia:block/industrial_crate_closed" },
+    "facing=west,lid=opening": { "model": "utopia:block/industrial_crate_closed", "y": 90 },
+    "facing=north,lid=open": { "model": "utopia:block/industrial_crate_opened", "y": 180 },
+    "facing=east,lid=open": { "model": "utopia:block/industrial_crate_opened", "y": 270 },
+    "facing=south,lid=open": { "model": "utopia:block/industrial_crate_opened" },
+    "facing=west,lid=open": { "model": "utopia:block/industrial_crate_opened", "y": 90 }
+  }
+}

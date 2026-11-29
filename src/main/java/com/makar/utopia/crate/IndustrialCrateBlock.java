@@ -1,0 +1,116 @@
+package com.makar.utopia.crate;
+
+import com.makar.utopia.Utopia;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.RandomSource;
+import net.minecraft.util.StringRepresentable;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.HorizontalDirectionalBlock;
+import net.minecraft.world.level.block.Mirror;
+import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.block.state.properties.EnumProperty;
+import net.minecraft.world.level.material.MapColor;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.VoxelShape;
+
+public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
+    private static final int OPENING_TICKS = 40;
+    private static final EnumProperty<Lid> LID = EnumProperty.create("lid", Lid.class);
+    private static final VoxelShape CLOSED_SHAPE = box(1, 0, 1, 15, 14, 15);
+    private static final VoxelShape OPEN_SHAPE = box(1, 0, 1, 15, 12, 15);
+
+    public IndustrialCrateBlock() {
+        super(Properties.of().mapColor(MapColor.WOOD).strength(2.5f).sound(SoundType.WOOD).noOcclusion());
+        registerDefaultState(stateDefinition.any().setValue(FACING, Direction.NORTH).setValue(LID, Lid.CLOSED));
+    }
+
+    @Override
+    public InteractionResult use(BlockState state, Level level, BlockPos pos, Player player,
+                                 InteractionHand hand, BlockHitResult hit) {
+        var stack = player.getItemInHand(hand);
+        if (state.getValue(LID) != Lid.CLOSED || player.isSpectator()
+                || !(stack.getItem() instanceof CrowbarItem crowbar)) {
+            return InteractionResult.PASS;
+        }
+        if (level.isClientSide) return InteractionResult.SUCCESS;
+        if (!(player instanceof ServerPlayer serverPlayer) || !(level instanceof ServerLevel serverLevel)
+                || !startOpening(serverLevel, pos, state)) {
+            return InteractionResult.PASS;
+        }
+
+        crowbar.wearFromOpening(stack, serverPlayer, hand);
+        return InteractionResult.CONSUME;
+    }
+
+    private boolean startOpening(ServerLevel level, BlockPos pos, BlockState state) {
+        // An old tick can remain at this position if a crate was removed mid-opening.
+        if (level.getBlockTicks().hasScheduledTick(pos, this)) return false;
+        if (!level.setBlock(pos, state.setValue(LID, Lid.OPENING), UPDATE_ALL)) return false;
+
+        level.scheduleTick(pos, this, OPENING_TICKS);
+        var sound = level.random.nextBoolean() ? Utopia.CRATE_OPEN_1.get() : Utopia.CRATE_OPEN_2.get();
+        level.playSound(null, pos, sound, SoundSource.BLOCKS, 1.0f, 1.0f);
+        return true;
+    }
+
+    @Override
+    public void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
+        if (state.getValue(LID) == Lid.OPENING) level.setBlock(pos, state.setValue(LID, Lid.OPEN), UPDATE_ALL);
+    }
+
+    @Override
+    public BlockState getStateForPlacement(BlockPlaceContext context) {
+        return defaultBlockState().setValue(FACING, context.getHorizontalDirection().getOpposite());
+    }
+
+    @Override
+    public BlockState rotate(BlockState state, Rotation rotation) {
+        return state.setValue(FACING, rotation.rotate(state.getValue(FACING)));
+    }
+
+    @Override
+    public BlockState mirror(BlockState state, Mirror mirror) {
+        return rotate(state, mirror.getRotation(state.getValue(FACING)));
+    }
+
+    @Override
+    public VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
+        return state.getValue(LID) == Lid.OPEN ? OPEN_SHAPE : CLOSED_SHAPE;
+    }
+
+    @Override
+    protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
+        builder.add(FACING, LID);
+    }
+
+    private enum Lid implements StringRepresentable {
+        CLOSED("closed"),
+        OPENING("opening"),
+        OPEN("open");
+
+        private final String name;
+
+        Lid(String name) {
+            this.name = name;
+        }
+
+        @Override
+        public String getSerializedName() {
+            return name;
+        }
+    }
+}

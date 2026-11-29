@@ -3,5 +3,9 @@ THIRD-PARTY NOTICES
 The TT01 tablet model, its texture atlas, and its draw and holster animations
 were provided by the TacticalTablet project (Crayfish3r/TacticalTablet, makar).
 
+The industrial crate and crowbar models and textures were supplied with the
+project assets. The crate uses Floraphonic's Wooden Trunk Latch sound effects
+1 (183944) and 3 (183946).
+
 Minecraft is a trademark of Mojang Studios. Utopia is not an official Mojang
 product and is not approved by or associated with Mojang or Microsoft.
