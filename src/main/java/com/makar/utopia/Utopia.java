@@ -1,12 +1,15 @@
 package com.makar.utopia;
 
 import com.makar.utopia.crate.CrowbarItem;
+import com.makar.utopia.crate.FallingCrateEntity;
 import com.makar.utopia.crate.IndustrialCrateBlock;
 import com.makar.utopia.network.MapNetwork;
 import com.makar.utopia.tablet.TabletItem;
 import com.mojang.logging.LogUtils;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvent;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
@@ -28,6 +31,12 @@ public final class Utopia {
     private static final DeferredRegister<Item> ITEMS = DeferredRegister.create(ForgeRegistries.ITEMS, MOD_ID);
     private static final DeferredRegister<SoundEvent> SOUNDS = DeferredRegister.create(ForgeRegistries.SOUND_EVENTS, MOD_ID);
 
+    private static final DeferredRegister<EntityType<?>> ENTITIES = DeferredRegister.create(ForgeRegistries.ENTITY_TYPES, MOD_ID);
+
+    public static final RegistryObject<EntityType<FallingCrateEntity>> FALLING_CRATE = ENTITIES.register("falling_crate",
+            () -> EntityType.Builder.<FallingCrateEntity>of(FallingCrateEntity::new, MobCategory.MISC)
+                    .sized(0.875f, 0.875f).clientTrackingRange(10).updateInterval(3).build("utopia:falling_crate"));
+
     public static final RegistryObject<Item> TABLET = ITEMS.register("tablet", TabletItem::new);
     public static final RegistryObject<SoundEvent> CRATE_OPEN_1 = registerSound("industrial_crate.open_1");
     public static final RegistryObject<SoundEvent> CRATE_OPEN_2 = registerSound("industrial_crate.open_2");
@@ -42,6 +51,7 @@ public final class Utopia {
         BLOCKS.register(bus);
         ITEMS.register(bus);
         SOUNDS.register(bus);
+        ENTITIES.register(bus);
         bus.addListener(this::addCreativeItems);
         MapNetwork.register();
     }

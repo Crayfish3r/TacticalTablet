@@ -2,6 +2,7 @@
   "item.utopia.tablet": "Utopia Tablet",
   "item.utopia.crowbar": "Crowbar",
   "block.utopia.industrial_crate": "Industrial Crate",
+  "entity.utopia.falling_crate": "Parachute Crate",
   "subtitles.utopia.industrial_crate.open": "Industrial crate latch opens",
   "tablet.utopia.map": "Map",
   "tablet.utopia.coordinates": "X %s / Y %s / Z %s",
