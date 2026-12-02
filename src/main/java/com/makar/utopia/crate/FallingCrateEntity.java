@@ -1,11 +1,17 @@
 package com.makar.utopia.crate;
 
 import com.makar.utopia.Utopia;
+import com.makar.utopia.crate.CrateDropConfig.Zone;
+import com.makar.utopia.crate.CrateDropIndex.Flight;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtUtils;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -14,6 +20,7 @@ import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
@@ -21,8 +28,13 @@ import net.minecraftforge.network.NetworkHooks;
 
 public final class FallingCrateEntity extends Entity {
     private static final Vec3 DESCENT = new Vec3(0, -0.12, 0);
-    private static final double RENDER_DISTANCE = 112.0;
+    // Leave room to see an automatic drop from the ground at its 120-block launch height.
+    private static final double RENDER_DISTANCE = 192.0;
+    private static final String AUTOMATIC_DROP = "UtopiaAutomaticDrop";
 
+    private boolean automatic;
+    private Flight flight;
+    private BlockState dropSupport;
     private Vec3 clientTarget;
     private float clientYaw;
     private int clientSteps;
@@ -44,15 +56,43 @@ public final class FallingCrateEntity extends Entity {
             return;
         }
 
+        if (automatic && (!(level() instanceof ServerLevel server) || !CrateDrops.followsPlan(server, this))) {
+            discard();
+            return;
+        }
         move(MoverType.SELF, DESCENT);
         if (onGround()) {
-            land();
+            if (!automatic) landManually();
+            else if (CrateDrops.finishLanding((ServerLevel) level(), this)) discard();
         } else if (getY() < level().getMinBuildHeight() - 16) {
             discard();
         }
     }
 
-    private void land() {
+    void planDrop(Flight flight, BlockState support) {
+        automatic = true;
+        this.flight = flight;
+        dropSupport = support;
+    }
+
+    boolean isAutomatic() {
+        return automatic;
+    }
+
+    Flight flight() {
+        return flight;
+    }
+
+    BlockState dropSupport() {
+        return dropSupport;
+    }
+
+    @Override
+    public boolean canChangeDimensions() {
+        return !automatic && super.canChangeDimensions();
+    }
+
+    private void landManually() {
         Level level = level();
         BlockPos pos = BlockPos.containing(getX(), Mth.ceil(getY() - 1.0E-5), getZ());
         var crate = Utopia.INDUSTRIAL_CRATE.get().defaultBlockState()
@@ -108,10 +148,28 @@ public final class FallingCrateEntity extends Entity {
 
     @Override
     protected void readAdditionalSaveData(CompoundTag tag) {
+        automatic = tag.contains(AUTOMATIC_DROP);
+        flight = null;
+        dropSupport = null;
+        if (!automatic) return;
+        CompoundTag plan = tag.getCompound(AUTOMATIC_DROP);
+        Zone zone = Zone.byId(plan.getString("Zone"));
+        if (zone != null && plan.contains("Target", Tag.TAG_LONG) && plan.contains("Support", Tag.TAG_COMPOUND)) {
+            flight = new Flight(zone, BlockPos.of(plan.getLong("Target")));
+            dropSupport = NbtUtils.readBlockState(BuiltInRegistries.BLOCK.asLookup(), plan.getCompound("Support"));
+        }
     }
 
     @Override
     protected void addAdditionalSaveData(CompoundTag tag) {
+        if (!automatic) return;
+        var plan = new CompoundTag();
+        if (flight != null && dropSupport != null) {
+            plan.putString("Zone", flight.zone().id);
+            plan.putLong("Target", flight.target().asLong());
+            plan.put("Support", NbtUtils.writeBlockState(dropSupport));
+        }
+        tag.put(AUTOMATIC_DROP, plan);
     }
 
     @Override

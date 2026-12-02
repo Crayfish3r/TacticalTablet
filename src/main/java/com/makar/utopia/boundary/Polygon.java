@@ -75,6 +75,24 @@ public record Polygon(List<Point> vertices) {
         return false;
     }
 
+    /** Tests a closed rectangle against the polygon, including edge crossings. */
+    public boolean intersectsRectangle(double minX, double minZ, double maxX, double maxZ) {
+        if (contains(minX, minZ) || contains(minX, maxZ) || contains(maxX, minZ) || contains(maxX, maxZ)) {
+            return true;
+        }
+        Point[] corners = {new Point(minX, minZ), new Point(maxX, minZ),
+                new Point(maxX, maxZ), new Point(minX, maxZ)};
+        for (int i = 0; i < vertices.size(); i++) {
+            Point a = vertices.get(i);
+            Point b = vertices.get((i + 1) % vertices.size());
+            if (a.x >= minX && a.x <= maxX && a.z >= minZ && a.z <= maxZ) return true;
+            for (int side = 0; side < corners.length; side++) {
+                if (segmentsIntersect(a, b, corners[side], corners[(side + 1) % corners.length])) return true;
+            }
+        }
+        return false;
+    }
+
     /** Checks the entire rectangle, including concave intrusions between its corners. */
     public boolean containsRectangle(double minX, double minZ, double maxX, double maxZ) {
         if (!contains(minX, minZ) || !contains(minX, maxZ) || !contains(maxX, minZ) || !contains(maxX, maxZ)) {

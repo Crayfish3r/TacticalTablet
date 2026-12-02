@@ -69,7 +69,33 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
 
     @Override
     public void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
-        if (state.getValue(LID) == Lid.OPENING) level.setBlock(pos, state.setValue(LID, Lid.OPEN), UPDATE_ALL);
+        if (state.getValue(LID) == Lid.OPENING && level.setBlock(pos, state.setValue(LID, Lid.OPEN), UPDATE_ALL)) {
+            // Future loot ejection starts here, after the server has opened the crate.
+        }
+    }
+
+    @Override
+    public void onPlace(BlockState state, Level level, BlockPos pos, BlockState previous, boolean moving) {
+        super.onPlace(state, level, pos, previous, moving);
+        if (!(level instanceof ServerLevel server) || !server.getServer().isSameThread()) return;
+        CrateDrops.blockChanged(server, pos, isClosed(state));
+        if (isOpen(state) != isOpen(previous)) OpenCrateTimers.changed(server, pos, isOpen(state));
+    }
+
+    @Override
+    public void onRemove(BlockState state, Level level, BlockPos pos, BlockState replacement, boolean moving) {
+        super.onRemove(state, level, pos, replacement, moving);
+        if (replacement.is(this) || !(level instanceof ServerLevel server) || !server.getServer().isSameThread()) return;
+        if (isClosed(state)) CrateDrops.blockChanged(server, pos, false);
+        if (isOpen(state)) OpenCrateTimers.changed(server, pos, false);
+    }
+
+    static boolean isClosed(BlockState state) {
+        return state.getBlock() instanceof IndustrialCrateBlock && state.getValue(LID) == Lid.CLOSED;
+    }
+
+    static boolean isOpen(BlockState state) {
+        return state.getBlock() instanceof IndustrialCrateBlock && state.getValue(LID) == Lid.OPEN;
     }
 
     @Override

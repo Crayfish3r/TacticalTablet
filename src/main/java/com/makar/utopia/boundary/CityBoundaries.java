@@ -1,6 +1,7 @@
 package com.makar.utopia.boundary;
 
 import com.makar.utopia.Utopia;
+import com.makar.utopia.crate.CrateDrops;
 import com.makar.utopia.network.MapNetwork;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.context.CommandContext;
@@ -102,6 +103,7 @@ public final class CityBoundaries {
         config = loaded;
         cityDimension = dimension;
         geometry = new MapNetwork.Geometry(loaded.dimension(), loaded.perimeter(), loaded.hill(), loaded.port(), loaded.districts());
+        CrateDrops.start(level, geometry);
         startedAt = System.nanoTime();
         offlineBudgetCycle = 0;
         Utopia.LOGGER.info("Utopia city boundaries loaded for {}", loaded.dimension());
