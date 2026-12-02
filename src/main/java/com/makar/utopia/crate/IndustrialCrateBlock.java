@@ -69,8 +69,10 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
 
     @Override
     public void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
-        if (state.getValue(LID) == Lid.OPENING && level.setBlock(pos, state.setValue(LID, Lid.OPEN), UPDATE_ALL)) {
-            // Future loot ejection starts here, after the server has opened the crate.
+        if (state.getValue(LID) != Lid.OPENING) return;
+        BlockState opened = state.setValue(LID, Lid.OPEN);
+        if (level.setBlock(pos, opened, UPDATE_ALL) && level.getBlockState(pos) == opened) {
+            CrateOpeningLoot.eject(level, pos, opened.getValue(FACING), random);
         }
     }
 

@@ -1,0 +1,25 @@
+{
+  "type": "minecraft:chest",
+  "pools": [
+    {
+      "rolls": 1,
+      "conditions": [{ "condition": "minecraft:random_chance", "chance": 0.5 }],
+      "entries": [{ "type": "minecraft:dynamic", "name": "utopia:crate_gun" }]
+    },
+    {
+      "rolls": 1,
+      "conditions": [{ "condition": "minecraft:random_chance", "chance": 0.6 }],
+      "entries": [{ "type": "minecraft:dynamic", "name": "utopia:crate_attachment" }]
+    },
+    {
+      "rolls": 1,
+      "conditions": [{ "condition": "minecraft:random_chance", "chance": 0.6 }],
+      "entries": [{ "type": "minecraft:dynamic", "name": "utopia:crate_ammo" }]
+    },
+    {
+      "rolls": 1,
+      "conditions": [{ "condition": "minecraft:random_chance", "chance": 0.15 }],
+      "entries": [{ "type": "minecraft:item", "name": "utopia:crowbar" }]
+    }
+  ]
+}
