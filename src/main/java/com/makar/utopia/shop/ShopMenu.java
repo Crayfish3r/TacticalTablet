@@ -1,6 +1,6 @@
 package com.makar.utopia.shop;
 
-import com.makar.utopia.Utopia;
+import com.makar.utopia.inventory.InventoryPlan;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
@@ -14,29 +14,40 @@ import java.util.UUID;
 
 public final class ShopMenu extends AbstractContainerMenu {
     public enum Result {
-        NONE, BOUGHT, SOLD, NO_MONEY, NO_SPACE, REMOVE_ATTACHMENTS, NO_VALUE, CHANGED, INVALID, SAVE_FAILED, BALANCE_LIMIT;
+        NONE, BOUGHT, SOLD, NO_MONEY, NO_SPACE, REMOVE_ATTACHMENTS, NO_VALUE, CHANGED, INVALID, SAVE_FAILED, BALANCE_LIMIT,
+        EMPTY_GEAR;
 
         public String key() {
             return "shop.utopia.result." + name().toLowerCase(java.util.Locale.ROOT);
         }
     }
 
+    public enum Category {
+        WEAPONS, ATTACHMENTS, AMMO, GEAR, FOOD;
+
+        public String key() {
+            return "shop.utopia.category." + name().toLowerCase(java.util.Locale.ROOT);
+        }
+    }
+
     public record Row(int slot, long revision, ItemStack icon, int count, long unitCents, boolean gun, Result restriction) { }
-    public record Snapshot(int menuId, UUID session, long reply, Result result, long cents, long buyCents,
-                           Result buyStatus, List<Row> rows) { }
+    public record Purchase(int id, Category category, ItemStack icon, int count, long cents, Result status) { }
+    public record Snapshot(int menuId, UUID session, long reply, Result result, long cents,
+                           List<Purchase> catalog, List<Row> rows) { }
     private record Offer(ItemStack original, ShopCatalog.Quote quote, Row row) { }
 
     private final UUID session;
     private final ShopTrader trader;
     private final ServerPlayer owner;
     private final long order;
+    private final List<ShopCatalog.Product> catalog;
     private final Offer[] offers = new Offer[Inventory.INVENTORY_SIZE];
     private long revision;
     private long lastRequest;
     private Result lastResult = Result.NONE;
     private long lastSyncTick = -1;
     private long lastBalance = -1;
-    private Result lastBuy = Result.INVALID;
+    private List<Result> lastBuy = List.of();
     private Snapshot view;
 
     public ShopMenu(int id, Inventory inventory, FriendlyByteBuf buffer) {
@@ -46,6 +57,7 @@ public final class ShopMenu extends AbstractContainerMenu {
     ShopMenu(int id, Inventory inventory, ShopTrader trader, UUID session, long order) {
         super(Shop.MENU.get(), id);
         this.owner = inventory.player instanceof ServerPlayer player ? player : null;
+        this.catalog = owner == null ? List.of() : ShopCatalog.purchases();
         this.trader = trader;
         this.session = session;
         this.order = order;
@@ -91,7 +103,7 @@ public final class ShopMenu extends AbstractContainerMenu {
             return;
         }
         lastRequest = request.id();
-        lastResult = request.buy() ? buy(request.amount()) : sell(request);
+        lastResult = request.buy() ? buy(request.slot(), request.amount()) : sell(request);
         refresh();
         if (lastResult == Result.BOUGHT || lastResult == Result.SOLD) {
             player.inventoryMenu.broadcastChanges();
@@ -100,13 +112,16 @@ public final class ShopMenu extends AbstractContainerMenu {
         send(lastRequest, lastResult);
     }
 
-    private Result buy(int amount) {
-        if (amount != 1) return Result.INVALID;
+    private Result buy(int productId, int amount) {
+        if (amount != 1 || productId < 0 || productId >= catalog.size()) return Result.INVALID;
+        var product = catalog.get(productId);
         long balance = PlayerWallet.balance(owner);
-        Result available = buyStatus(balance);
-        if (available != Result.NONE) return available;
-        int slot = owner.getInventory().getFreeSlot();
-        return PlayerWallet.commit(owner, slot, new ItemStack(Utopia.CROWBAR.get()), balance - ShopCatalog.CROWBAR_BUY)
+        if (balance < product.buyCents()) return Result.NO_MONEY;
+        ItemStack purchase = product.newStack();
+        if (purchase.isEmpty()) return Result.INVALID;
+        var plan = new InventoryPlan(owner.getInventory());
+        if (!plan.add(purchase)) return Result.NO_SPACE;
+        return PlayerWallet.commit(owner, plan.changes(), balance - product.buyCents())
                 ? Result.BOUGHT : Result.SAVE_FAILED;
     }
 
@@ -130,17 +145,20 @@ public final class ShopMenu extends AbstractContainerMenu {
         return PlayerWallet.commit(owner, slot, rest, newBalance) ? Result.SOLD : Result.SAVE_FAILED;
     }
 
-    private Result buyStatus(long cents) {
-        if (cents < ShopCatalog.CROWBAR_BUY) return Result.NO_MONEY;
-        if (owner.getInventory().getFreeSlot() < 0) return Result.NO_SPACE;
-        return Result.NONE;
+    private Result buyStatus(ShopCatalog.Product product, long cents) {
+        if (cents < product.buyCents()) return Result.NO_MONEY;
+        var inventory = owner.getInventory();
+        ItemStack stack = product.newStack();
+        if (stack.isEmpty()) return Result.INVALID;
+        if (inventory.getFreeSlot() >= 0 && stack.getCount() <= stack.getMaxStackSize()) return Result.NONE;
+        return new InventoryPlan(inventory).add(stack) ? Result.NONE : Result.NO_SPACE;
     }
 
     private boolean refresh() {
         lastSyncTick = owner.level().getGameTime();
         long cents = PlayerWallet.balance(owner);
-        Result buy = buyStatus(cents);
-        boolean changed = lastBalance != cents || lastBuy != buy;
+        List<Result> buy = catalog.stream().map(product -> buyStatus(product, cents)).toList();
+        boolean changed = lastBalance != cents || !lastBuy.equals(buy);
         lastBalance = cents;
         lastBuy = buy;
         for (int slot = 0; slot < offers.length; slot++) {
@@ -162,11 +180,17 @@ public final class ShopMenu extends AbstractContainerMenu {
     }
 
     private void send(long reply, Result result) {
+        List<Purchase> purchases = new ArrayList<>();
+        for (int id = 0; id < catalog.size(); id++) {
+            var product = catalog.get(id);
+            purchases.add(new Purchase(id, product.category(), product.newStack().copyWithCount(1),
+                    product.quantity(), product.buyCents(), lastBuy.get(id)));
+        }
         List<Row> rows = new ArrayList<>();
         for (Offer offer : offers) {
             if (offer != null) rows.add(offer.row);
         }
-        view = new Snapshot(containerId, session, reply, result, lastBalance, ShopCatalog.CROWBAR_BUY, lastBuy, List.copyOf(rows));
+        view = new Snapshot(containerId, session, reply, result, lastBalance, List.copyOf(purchases), List.copyOf(rows));
         ShopNetwork.send(owner, view);
     }
 }

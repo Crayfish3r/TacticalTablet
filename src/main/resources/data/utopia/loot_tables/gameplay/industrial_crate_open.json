@@ -3,23 +3,20 @@
   "pools": [
     {
       "rolls": 1,
-      "conditions": [{ "condition": "minecraft:random_chance", "chance": 0.5 }],
-      "entries": [{ "type": "minecraft:dynamic", "name": "utopia:crate_gun" }]
-    },
-    {
-      "rolls": 1,
-      "conditions": [{ "condition": "minecraft:random_chance", "chance": 0.6 }],
-      "entries": [{ "type": "minecraft:dynamic", "name": "utopia:crate_attachment" }]
-    },
-    {
-      "rolls": 1,
-      "conditions": [{ "condition": "minecraft:random_chance", "chance": 0.6 }],
-      "entries": [{ "type": "minecraft:dynamic", "name": "utopia:crate_ammo" }]
-    },
-    {
-      "rolls": 1,
-      "conditions": [{ "condition": "minecraft:random_chance", "chance": 0.15 }],
-      "entries": [{ "type": "minecraft:item", "name": "utopia:crowbar" }]
+      "entries": [
+        { "type": "minecraft:item", "name": "minecraft:gunpowder", "weight": 415 },
+        { "type": "minecraft:dynamic", "name": "utopia:crate_ammo", "weight": 350 },
+        { "type": "minecraft:dynamic", "name": "utopia:crate_attachment", "weight": 100 },
+        { "type": "minecraft:item", "name": "utopia:crowbar", "weight": 40 },
+        { "type": "minecraft:dynamic", "name": "fracturepoint:woven_kevlar", "weight": 40 },
+        { "type": "minecraft:dynamic", "name": "utopia:crate_worn_kevlar_plate", "weight": 30 },
+        { "type": "minecraft:dynamic", "name": "packengine:fracturepoint_kevlar_plate_level_iiia", "weight": 4 },
+        { "type": "minecraft:dynamic", "name": "packengine:fracturepoint_ratnik_6sh72", "weight": 1 },
+        { "type": "minecraft:dynamic", "name": "packengine:fracturepoint_propital", "weight": 3 },
+        { "type": "minecraft:dynamic", "name": "packengine:fracturepoint_cure", "weight": 2 },
+        { "type": "minecraft:dynamic", "name": "utopia:crate_pistol", "weight": 10 },
+        { "type": "minecraft:dynamic", "name": "utopia:crate_shotgun", "weight": 5 }
+      ]
     }
   ]
 }

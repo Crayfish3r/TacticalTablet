@@ -3,6 +3,7 @@ package com.makar.utopia.boundary;
 import com.makar.utopia.Utopia;
 import com.makar.utopia.crate.CrateDrops;
 import com.makar.utopia.network.MapNetwork;
+import com.makar.utopia.survival.Supplies;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -17,7 +18,10 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.damagesource.DamageTypes;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.OwnableEntity;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
@@ -39,6 +43,7 @@ import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
+import java.nio.file.Files;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -48,14 +53,14 @@ import java.util.concurrent.TimeUnit;
 @Mod.EventBusSubscriber(modid = Utopia.MOD_ID)
 public final class CityBoundaries {
     private static final LevelResource SERVER_CONFIG_DIRECTORY = new LevelResource("serverconfig");
-    private static final String NEUTRAL_VISIT = "utopiaNeutralVisit";
+    private static final String PVP_VISIT = "utopiaPvpVisit";
+    private static final String PENDING_HILL_SPAWN = "utopiaPendingHillSpawn";
+    private static final int HILL_SPAWN_SEARCH_LIMIT = 48;
     private static final Map<UUID, Presence> PLAYERS = new HashMap<>();
-    private static final Map<UUID, ZoneTimers.Budgets> OFFLINE_BUDGETS = new HashMap<>();
     private static LesetskConfig config;
     private static ResourceKey<Level> cityDimension;
     private static MapNetwork.Geometry geometry;
     private static long startedAt;
-    private static long offlineBudgetCycle;
     private static boolean runningAdminDamage;
 
     private record AdminDamage(Command<CommandSourceStack> command) implements Command<CommandSourceStack> {
@@ -76,7 +81,6 @@ public final class CityBoundaries {
         private Vec3 lastSafe;
         private boolean tabletPending;
         private CityZone sentZone;
-        private long sentCycle;
         private boolean sentTimedExhausted;
 
         private Presence(ZoneTimers timers) {
@@ -109,7 +113,6 @@ public final class CityBoundaries {
         geometry = new MapNetwork.Geometry(loaded.dimension(), loaded.perimeter(), loaded.hill(), loaded.port(), loaded.districts());
         CrateDrops.start(level, geometry);
         startedAt = System.nanoTime();
-        offlineBudgetCycle = 0;
         Utopia.LOGGER.info("Utopia city boundaries loaded for {}", loaded.dimension());
     }
 
@@ -121,7 +124,7 @@ public final class CityBoundaries {
             Presence presence = PLAYERS.get(player.getUUID());
             if (presence != null) {
                 presence.timers.observe(now, zoneAt(player));
-                saveNeutral(player, presence.timers);
+                saveVisit(player, presence.timers);
             }
         }
     }
@@ -129,7 +132,6 @@ public final class CityBoundaries {
     @SubscribeEvent
     public static void stop(ServerStoppedEvent event) {
         PLAYERS.clear();
-        OFFLINE_BUDGETS.clear();
         config = null;
         cityDimension = null;
         geometry = null;
@@ -137,29 +139,34 @@ public final class CityBoundaries {
 
     @SubscribeEvent
     public static void login(PlayerEvent.PlayerLoggedInEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        if (!(event.getEntity() instanceof ServerPlayer player) || config == null) return;
+        if ((player.getPersistentData().getBoolean(PENDING_HILL_SPAWN) || firstJoin(player)) && !spawnOnHill(player)) return;
         long now = clock();
-        ZoneTimers.Budgets saved = OFFLINE_BUDGETS.remove(player.getUUID());
-        Presence presence = new Presence(new ZoneTimers(now,
-                saved != null ? saved : ZoneTimers.Budgets.FULL));
-        resumeNeutral(player, presence.timers);
+        Presence presence = new Presence(new ZoneTimers(now));
+        resumeVisit(player, presence.timers);
         PLAYERS.put(player.getUUID(), presence);
         if (!observeWithBoundary(player, presence, now)) return;
         presence.tabletPending = true;
         grantTablet(player, presence);
         MapNetwork.sendGeometry(player, geometry, status(presence.timers));
         markSent(presence);
-        notifyNeutral(player, presence.timers);
-        saveNeutral(player, presence.timers);
+        notifyPvp(player, presence.timers);
+        saveVisit(player, presence.timers);
     }
 
     @SubscribeEvent
     public static void respawn(PlayerEvent.PlayerRespawnEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        if (!(event.getEntity() instanceof ServerPlayer player) || config == null) return;
         Presence presence = PLAYERS.get(player.getUUID());
-        if (presence == null) return;
         long now = clock();
-        if (!event.isEndConquered()) presence.timers.observe(now, CityZone.OUTSIDE);
+        if (!event.isEndConquered()) {
+            if (presence != null) {
+                presence.lastSafe = null;
+                presence.timers.observe(now, CityZone.OUTSIDE);
+            }
+            if (!spawnOnHill(player)) return;
+        }
+        if (presence == null) return;
         if (!observeWithBoundary(player, presence, now)) return;
         presence.tabletPending = true;
         grantTablet(player, presence);
@@ -180,9 +187,7 @@ public final class CityBoundaries {
         if (presence == null) return;
         ZoneTimers timers = presence.timers;
         timers.observe(clock(), zoneAt(player));
-        ZoneTimers.Budgets budgets = timers.budgets();
-        if (!ZoneTimers.Budgets.FULL.equals(budgets)) OFFLINE_BUDGETS.put(player.getUUID(), budgets);
-        saveNeutral(player, timers);
+        saveVisit(player, timers);
     }
 
     @SubscribeEvent
@@ -192,11 +197,6 @@ public final class CityBoundaries {
         if (presence == null || !observeWithBoundary(player, presence, clock())) return;
         grantTablet(player, presence);
         synchronize(player, presence, false);
-    }
-
-    @SubscribeEvent
-    public static void serverTick(TickEvent.ServerTickEvent event) {
-        if (event.phase == TickEvent.Phase.END && config != null) clock();
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
@@ -210,7 +210,7 @@ public final class CityBoundaries {
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void damage(LivingAttackEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player) || config == null) return;
+        if (!(event.getEntity() instanceof ServerPlayer player) || config == null || player.isCreative()) return;
         Presence presence = PLAYERS.get(player.getUUID());
         CityZone zone = zoneAt(player);
         if (presence != null) {
@@ -220,14 +220,31 @@ public final class CityBoundaries {
         var source = event.getSource();
         if (runningAdminDamage || source.is(DamageTypes.GENERIC_KILL)) return;
 
-        boolean protectedHere = switch (zone) {
-            case OUTSIDE -> false;
-            case HILL -> !source.is(DamageTypes.STARVE)
-                    && !(source.is(DamageTypes.FALL) && source.getEntity() == null && source.getDirectEntity() == null);
-            case PORT, TISHINA -> presence == null || presence.timers.activeTimedRemaining() > 0;
-            case NEUTRAL -> presence == null || presence.timers.neutralRemaining() > 0;
-        };
-        if (protectedHere) event.setCanceled(true);
+        ServerPlayer attacker = playerOwner(source.getEntity());
+        if (attacker == null) attacker = playerOwner(source.getDirectEntity());
+        if (attacker != null && attacker.isCreative()) return;
+        if (attacker != null && attacker != player) {
+            if (pvpProtected(player, zone) || pvpProtected(attacker, zoneAt(attacker))) event.setCanceled(true);
+        } else if (zone.sanctuary() && attacker != player && !source.is(DamageTypes.STARVE)
+                && !source.is(DamageTypes.FALL) && !source.is(Supplies.ALCOHOL_OVERDOSE)) {
+            event.setCanceled(true);
+        }
+    }
+
+    private static ServerPlayer playerOwner(Entity entity) {
+        if (entity instanceof ServerPlayer player) return player;
+        if (entity instanceof Projectile projectile && projectile.getOwner() instanceof ServerPlayer player) return player;
+        if (entity instanceof OwnableEntity owned && owned.getOwner() instanceof ServerPlayer player) return player;
+        return null;
+    }
+
+    private static boolean pvpProtected(ServerPlayer player, CityZone zone) {
+        if (zone.sanctuary()) return true;
+        if (zone.gracePeriod() == 0) return false;
+        Presence presence = PLAYERS.get(player.getUUID());
+        if (presence == null) return true;
+        presence.timers.observe(clock(), zone);
+        return presence.timers.remaining() > 0;
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
@@ -245,13 +262,7 @@ public final class CityBoundaries {
     }
 
     private static long clock() {
-        long now = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
-        long cycle = ZoneTimers.cycle(now);
-        if (offlineBudgetCycle != cycle) {
-            OFFLINE_BUDGETS.clear();
-            offlineBudgetCycle = cycle;
-        }
-        return now;
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
     }
 
     private static boolean observeWithBoundary(ServerPlayer player, Presence presence, long now) {
@@ -263,36 +274,36 @@ public final class CityBoundaries {
         return true;
     }
 
-    private static void resumeNeutral(ServerPlayer player, ZoneTimers timers) {
+    private static void resumeVisit(ServerPlayer player, ZoneTimers timers) {
         CompoundTag data = player.getPersistentData();
-        CompoundTag visit = data.getCompound(NEUTRAL_VISIT);
+        CompoundTag visit = data.getCompound(PVP_VISIT);
+        CityZone current = zoneAt(player);
         if (cityDimension.location().toString().equals(visit.getString("Dimension"))
+                && current.name().equals(visit.getString("Zone")) && current.gracePeriod() != 0
                 && visit.contains("Remaining", Tag.TAG_INT)) {
-            timers.resumeNeutral(visit.getInt("Remaining"), visit.getBoolean("NoticePending"));
-        } else {
-            data.remove(NEUTRAL_VISIT);
+            timers.resume(current, visit.getInt("Remaining"), visit.getBoolean("NoticePending"));
         }
     }
 
-    private static void saveNeutral(ServerPlayer player, ZoneTimers timers) {
+    private static void saveVisit(ServerPlayer player, ZoneTimers timers) {
         CompoundTag data = player.getPersistentData();
-        if (timers.zone() != CityZone.NEUTRAL) {
-            data.remove(NEUTRAL_VISIT);
+        if (timers.zone().gracePeriod() == 0) {
+            data.remove(PVP_VISIT);
             return;
         }
-        // Keep one active visit in Forge's player data for normal saves, logout and server shutdown.
-        CompoundTag visit = data.getCompound(NEUTRAL_VISIT);
+        CompoundTag visit = data.getCompound(PVP_VISIT);
         if (visit.isEmpty()) {
             visit.putString("Dimension", cityDimension.location().toString());
-            data.put(NEUTRAL_VISIT, visit);
+            data.put(PVP_VISIT, visit);
         }
-        visit.putInt("Remaining", timers.neutralRemaining());
-        visit.putBoolean("NoticePending", timers.neutralNoticePending());
+        visit.putString("Zone", timers.zone().name());
+        visit.putInt("Remaining", timers.remaining());
+        visit.putBoolean("NoticePending", timers.noticePending());
     }
 
     private static boolean enforce(ServerPlayer player, Presence presence) {
         ServerLevel level = player.serverLevel();
-        if (!level.dimension().equals(cityDimension)) return true;
+        if (player.isCreative() || !level.dimension().equals(cityDimension)) return true;
         Vec3 position = player.position();
         if (insideCity(position)) {
             if (player.onGround() && !player.isPassenger() && !position.equals(presence.lastSafe)
@@ -322,17 +333,110 @@ public final class CityBoundaries {
         return true;
     }
 
-    private static Vec3 fallback(ServerLevel level, ServerPlayer player) {
+    private static boolean firstJoin(ServerPlayer player) {
+        var server = player.serverLevel().getServer();
+        if (server.isSingleplayerOwner(player.getGameProfile()) && server.getWorldData().getLoadedPlayerTag() != null) {
+            return false;
+        }
+        var directory = server.getWorldPath(LevelResource.PLAYER_DATA_DIR);
+        String file = player.getStringUUID() + ".dat";
+        return Files.notExists(directory.resolve(file)) && Files.notExists(directory.resolve(file + "_old"));
+    }
+
+    private static boolean spawnOnHill(ServerPlayer player) {
+        ServerLevel level = player.serverLevel().getServer().getLevel(cityDimension);
+        player.getPersistentData().putBoolean(PENDING_HILL_SPAWN, true);
+        Vec3 destination = hillSpawn(level, player);
+        if (destination == null) {
+            Utopia.LOGGER.error("No safe Utopia Hill spawn for {} in {}. Check the hill and returnPoint in {}.",
+                    player.getGameProfile().getName(), cityDimension.location(), LesetskConfig.FILE_NAME);
+            player.connection.disconnect(Component.translatable("disconnect.utopia.no_safe_hill_spawn"));
+            return false;
+        }
+
+        player.setDeltaMovement(Vec3.ZERO);
+        player.fallDistance = 0;
+        player.teleportTo(level, destination.x, destination.y, destination.z, player.getYRot(), player.getXRot());
+        if (player.serverLevel() != level || !insideHill(level, player.getX(), player.getZ())) {
+            Utopia.LOGGER.error("Could not teleport {} to the Utopia Hill spawn in {}.",
+                    player.getGameProfile().getName(), cityDimension.location());
+            player.connection.disconnect(Component.translatable("disconnect.utopia.no_safe_hill_spawn"));
+            return false;
+        }
+        player.connection.resetPosition();
+        player.getPersistentData().remove(PENDING_HILL_SPAWN);
+        return true;
+    }
+
+    private static Vec3 hillSpawn(ServerLevel level, ServerPlayer player) {
         LesetskConfig.ReturnPoint point = config.returnPoint();
-        BlockPos column = BlockPos.containing(point.x(), 0, point.z());
-        double y = point.y() != null ? point.y()
-                : level.getChunkAt(column).getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
-                        column.getX() & 15, column.getZ() & 15) + 1;
-        Vec3 configured = new Vec3(point.x(), y, point.z());
+        if (insideHill(level, point.x(), point.z())) {
+            Vec3 configured = configuredReturn(level, point);
+            if (isSafe(level, player, configured, true)) return configured;
+            Vec3 surface = hillSurface(level, player, point.x(), point.z());
+            if (surface != null) return surface;
+        }
+
+        Vec3 spawn = Vec3.atBottomCenterOf(level.getSharedSpawnPos());
+        if (insideHill(level, spawn.x, spawn.z) && isSafe(level, player, spawn, true)) return spawn;
+
+        Polygon hill = config.hill();
+        double minZ = hill.vertices().stream().mapToDouble(Polygon.Point::z).min().orElseThrow();
+        double maxZ = hill.vertices().stream().mapToDouble(Polygon.Point::z).max().orElseThrow();
+        double[] intersections = new double[hill.vertices().size()];
+        int[] quarters = {2, 1, 3};
+        int remaining = HILL_SPAWN_SEARCH_LIMIT;
+        // Sample interior spans from the middle outward, including separate spans of concave polygons.
+        for (int row = 0; row <= 16 && remaining > 0; row++) {
+            int offset = row % 2 == 0 ? row / 2 : -(row + 1) / 2;
+            double z = minZ + (maxZ - minZ) * (9 + offset) / 18;
+            int count = hill.scanline(z, intersections);
+            for (int span = 0; span < count && remaining > 0; span += 2) {
+                double startX = intersections[span];
+                double width = intersections[span + 1] - startX;
+                for (int quarter : quarters) {
+                    if (remaining == 0) break;
+                    double x = startX + width * quarter / 4;
+                    if (!insideHill(level, x, z)) continue;
+                    remaining--;
+                    Vec3 surface = hillSurface(level, player, x, z);
+                    if (surface != null) return surface;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean insideHill(ServerLevel level, double x, double z) {
+        return config.hill().contains(x, z) && level.getWorldBorder().isWithinBounds(x, z);
+    }
+
+    private static Vec3 hillSurface(ServerLevel level, ServerPlayer player, double x, double z) {
+        double y = surfaceY(level, x, z);
+        Vec3 surface = new Vec3(x, y, z);
+        if (isSafe(level, player, surface, true)) return surface;
+        // Heightmaps round up to a full block, which leaves space below the feet over bottom slabs.
+        Vec3 slab = surface.add(0, -0.5, 0);
+        return isSafe(level, player, slab, true) ? slab : null;
+    }
+
+    private static Vec3 fallback(ServerLevel level, ServerPlayer player) {
+        Vec3 configured = configuredReturn(level, config.returnPoint());
         if (isSafe(level, player, configured, true)) return configured;
 
         Vec3 spawn = Vec3.atBottomCenterOf(level.getSharedSpawnPos());
         return insideCity(spawn) && isSafe(level, player, spawn, true) ? spawn : null;
+    }
+
+    private static Vec3 configuredReturn(ServerLevel level, LesetskConfig.ReturnPoint point) {
+        double y = point.y() != null ? point.y() : surfaceY(level, point.x(), point.z());
+        return new Vec3(point.x(), y, point.z());
+    }
+
+    private static int surfaceY(ServerLevel level, double x, double z) {
+        BlockPos column = BlockPos.containing(x, 0, z);
+        return level.getChunkAt(column).getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                column.getX() & 15, column.getZ() & 15) + 1;
     }
 
     private static boolean isSafe(ServerLevel level, ServerPlayer player, Vec3 point, boolean loadChunks) {
@@ -373,34 +477,40 @@ public final class CityBoundaries {
         double z = player.getZ();
         if (config.hill().contains(x, z)) return CityZone.HILL;
         if (config.port() != null && config.port().contains(x, z)) return CityZone.PORT;
-        Polygon tishina = config.districts().get(MapDistrict.TISHINA);
-        if (tishina != null && tishina.contains(x, z)) return CityZone.TISHINA;
+        for (var entry : config.districts().entrySet()) {
+            if (!entry.getValue().contains(x, z)) continue;
+            return switch (entry.getKey()) {
+                case TISHINA -> CityZone.TISHINA;
+                case CAMP -> CityZone.CAMP;
+                case PIER, FACTORY -> CityZone.RED;
+                case BLACK_MARKET -> CityZone.NEUTRAL;
+            };
+        }
         return CityZone.NEUTRAL;
     }
 
     private static void synchronize(ServerPlayer player, Presence presence, boolean force) {
         ZoneTimers timers = presence.timers;
-        if (force || presence.sentZone != timers.zone() || presence.sentCycle != timers.cycle()
-                || presence.sentTimedExhausted != (timers.activeTimedRemaining() == 0)) {
+        if (force || presence.sentZone != timers.zone()
+                || presence.sentTimedExhausted != (timers.remaining() == 0)) {
             MapNetwork.sendStatus(player, status(timers));
             markSent(presence);
         }
-        notifyNeutral(player, timers);
-        saveNeutral(player, timers);
+        notifyPvp(player, timers);
+        saveVisit(player, timers);
     }
 
     private static void markSent(Presence presence) {
         presence.sentZone = presence.timers.zone();
-        presence.sentCycle = presence.timers.cycle();
-        presence.sentTimedExhausted = presence.timers.activeTimedRemaining() == 0;
+        presence.sentTimedExhausted = presence.timers.remaining() == 0;
     }
 
     private static MapNetwork.Status status(ZoneTimers timers) {
-        return new MapNetwork.Status(timers.zone(), timers.portRemaining(), timers.tishinaRemaining());
+        return new MapNetwork.Status(timers.zone(), timers.remaining(CityZone.PORT), timers.remaining(CityZone.TISHINA));
     }
 
-    private static void notifyNeutral(ServerPlayer player, ZoneTimers timers) {
-        if (timers.consumeNeutralNotice()) player.displayClientMessage(Component.translatable("message.utopia.damage_enabled"), true);
+    private static void notifyPvp(ServerPlayer player, ZoneTimers timers) {
+        if (timers.consumeNotice()) player.displayClientMessage(Component.translatable("message.utopia.damage_enabled"), true);
     }
 
     private static void grantTablet(ServerPlayer player, Presence presence) {

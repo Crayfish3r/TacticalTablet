@@ -231,6 +231,8 @@ final class TabletMapView implements AutoCloseable {
             case HILL -> HILL_LINE;
             case PORT -> PORT_LINE;
             case TISHINA -> MapDistrict.TISHINA.color();
+            case CAMP -> MapDistrict.CAMP.color();
+            case RED -> MapDistrict.PIER.color();
             default -> 0xffd9e5e3;
         };
         graphics.drawCenteredString(font, coordinates, 184, 8, coordinatesColor);

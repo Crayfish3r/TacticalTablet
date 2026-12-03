@@ -24,7 +24,7 @@ public final class MapNetwork {
     public static final int MAX_DIMENSION_LENGTH = 128;
     private static final int MAX_DISTRICT_ID_LENGTH = 32;
     private static final int MAX_DISTRICTS = MapDistrict.values().length;
-    private static final String VERSION = "4";
+    private static final String VERSION = "5";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(Utopia.MOD_ID, "map"), () -> VERSION, VERSION::equals, VERSION::equals);
 

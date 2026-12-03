@@ -16,6 +16,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.HashMap;
+import java.util.Map;
 
 /** The wallet and the changed inventory are published as one vanilla player save. */
 final class PlayerWallet {
@@ -50,16 +52,23 @@ final class PlayerWallet {
     }
 
     static boolean commit(ServerPlayer player, int slot, ItemStack replacement, long balance) {
+        return commit(player, Map.of(slot, replacement), balance);
+    }
+
+    static boolean commit(ServerPlayer player, Map<Integer, ItemStack> changes, long balance) {
         if (balance < 0) return false;
         var data = persisted(player);
         if (!data.contains(CENTS, Tag.TAG_LONG) || data.getLong(CENTS) < 0) return false;
         long originalBalance = data.getLong(CENTS);
         var inventory = player.getInventory();
-        ItemStack original = inventory.getItem(slot);
-        inventory.setItem(slot, replacement);
+        Map<Integer, ItemStack> original = new HashMap<>();
+        changes.forEach((slot, stack) -> {
+            original.put(slot, inventory.getItem(slot));
+            inventory.setItem(slot, stack);
+        });
         data.putLong(CENTS, balance);
         if (!save(player)) {
-            inventory.setItem(slot, original);
+            original.forEach(inventory::setItem);
             data.putLong(CENTS, originalBalance);
             return false;
         }

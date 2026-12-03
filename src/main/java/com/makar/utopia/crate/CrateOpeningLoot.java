@@ -1,6 +1,7 @@
 package com.makar.utopia.crate;
 
 import com.makar.utopia.Utopia;
+import com.makar.utopia.compat.FracturePointKevlar;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
@@ -22,42 +23,40 @@ import java.util.function.Consumer;
 final class CrateOpeningLoot {
     private static final ResourceLocation TABLE = utopia("gameplay/industrial_crate_open");
     private static final ResourceLocation GUN_DROP = utopia("crate_gun");
+    private static final ResourceLocation PISTOL_DROP = utopia("crate_pistol");
+    private static final ResourceLocation SHOTGUN_DROP = utopia("crate_shotgun");
     private static final ResourceLocation ATTACHMENT_DROP = utopia("crate_attachment");
     private static final ResourceLocation AMMO_DROP = utopia("crate_ammo");
-    private static final ResourceLocation CROWBAR = utopia("crowbar");
+    private static final ResourceLocation WORN_PLATE_DROP = utopia("crate_worn_kevlar_plate");
     private static final ResourceLocation GUN_ITEM = tacz("modern_kinetic_gun");
     private static final ResourceLocation ATTACHMENT_ITEM = tacz("attachment");
     private static final ResourceLocation AMMO_ITEM = tacz("ammo");
 
     private record Gun(String id, int ammo, String fireMode) { }
 
-    private static final List<Gun> GUNS = List.of(
+    private static final List<Gun> SHOTGUNS = List.of(
             new Gun("db_short", 2, "BURST"), new Gun("db_long", 2, "SEMI"),
-            new Gun("m870", 5, "SEMI"), new Gun("m1897", 4, "AUTO"),
+            new Gun("m870", 5, "SEMI"), new Gun("m1897", 4, "AUTO"));
+    private static final List<Gun> PISTOLS = List.of(
             new Gun("tec_9", 20, "AUTO"), new Gun("taurus943", 7, "SEMI"),
             new Gun("glock_17", 17, "SEMI"));
     private static final List<String> ATTACHMENTS = List.of(
             "sight_sro_dot", "sight_deltapoint_pistol", "sight_fastfire_pistol", "sight_rmr_dot",
             "light_extended_mag_1", "shotgun_extended_mag_1");
+    private static final List<String> AMMO = List.of("12g", "9mm", "45acp", "792x57", "762x39", "22wmr");
+    private static final List<ResourceLocation> OPTIONAL_ITEMS = List.of(
+            ResourceLocation.fromNamespaceAndPath("fracturepoint", "woven_kevlar"),
+            FracturePointKevlar.ITEM,
+            ResourceLocation.fromNamespaceAndPath("packengine", "fracturepoint_ratnik_6sh72"),
+            ResourceLocation.fromNamespaceAndPath("packengine", "fracturepoint_propital"),
+            ResourceLocation.fromNamespaceAndPath("packengine", "fracturepoint_cure"));
 
     private CrateOpeningLoot() { }
 
     static void eject(ServerLevel level, BlockPos pos, Direction facing, RandomSource random) {
-        var params = new LootParams.Builder(level)
-                .withParameter(LootContextParams.ORIGIN, Vec3.atCenterOf(pos))
-                .withDynamicDrop(GUN_DROP, sink -> add(sink, randomGun(random)))
-                .withDynamicDrop(ATTACHMENT_DROP, sink -> add(sink, randomAttachment(random)))
-                .withDynamicDrop(AMMO_DROP, sink -> add(sink, randomAmmo(random)))
-                .create(LootContextParamSets.CHEST);
-        var loot = level.getServer().getLootData().getLootTable(TABLE).getRandomItems(params);
-        if (loot.isEmpty()) {
-            ItemStack ammo = randomAmmo(random);
-            loot.add(ammo.isEmpty() ? stack(CROWBAR, 1) : ammo);
-        }
-
         Item gunItem = ForgeRegistries.ITEMS.getValue(GUN_ITEM);
         boolean gunEjected = false;
-        for (ItemStack reward : loot) {
+        for (ItemStack reward : roll(level, pos, random)) {
             if (reward.isEmpty()) continue;
             if (reward.getItem() == gunItem) {
                 if (gunEjected) continue;
@@ -66,6 +65,32 @@ final class CrateOpeningLoot {
             }
             ejectStack(level, pos, facing, random, reward);
         }
+    }
+
+    static List<ItemStack> roll(ServerLevel level, BlockPos pos, RandomSource random) {
+        var builder = new LootParams.Builder(level)
+                .withParameter(LootContextParams.ORIGIN, Vec3.atCenterOf(pos))
+                .withDynamicDrop(GUN_DROP, sink -> {
+                    // Retain the original dynamic entry for existing datapacks.
+                    List<Gun> pool = random.nextInt(PISTOLS.size() + SHOTGUNS.size()) < PISTOLS.size()
+                            ? PISTOLS : SHOTGUNS;
+                    add(sink, randomGun(random, pool));
+                })
+                .withDynamicDrop(PISTOL_DROP, sink -> add(sink, randomGun(random, PISTOLS)))
+                .withDynamicDrop(SHOTGUN_DROP, sink -> add(sink, randomGun(random, SHOTGUNS)))
+                .withDynamicDrop(ATTACHMENT_DROP, sink -> add(sink, randomAttachment(random)))
+                .withDynamicDrop(AMMO_DROP, sink -> add(sink, randomAmmo(random)))
+                .withDynamicDrop(WORN_PLATE_DROP, sink -> {
+                    ItemStack plate = stack(FracturePointKevlar.ITEM, 1);
+                    if (!plate.isEmpty()) FracturePointKevlar.addWear(plate, random);
+                    add(sink, plate);
+                });
+        for (ResourceLocation id : OPTIONAL_ITEMS) {
+            builder.withDynamicDrop(id, sink -> add(sink, stack(id, 1)));
+        }
+        var params = builder.create(LootContextParamSets.CHEST);
+        var loot = level.getServer().getLootData().getLootTable(TABLE).getRandomItems(params, random.nextLong());
+        return loot.isEmpty() ? List.of(new ItemStack(Items.GUNPOWDER)) : loot;
     }
 
     private static void ejectStack(ServerLevel level, BlockPos pos, Direction facing, RandomSource random, ItemStack stack) {
@@ -81,10 +106,10 @@ final class CrateOpeningLoot {
         }
     }
 
-    private static ItemStack randomGun(RandomSource random) {
+    private static ItemStack randomGun(RandomSource random, List<Gun> pool) {
         ItemStack stack = stack(GUN_ITEM, 1);
         if (stack.isEmpty()) return stack;
-        Gun gun = GUNS.get(random.nextInt(GUNS.size()));
+        Gun gun = pool.get(random.nextInt(pool.size()));
         var tag = stack.getOrCreateTag();
         tag.putString("GunId", tacz(gun.id).toString());
         tag.putString("GunFireMode", gun.fireMode);
@@ -103,8 +128,8 @@ final class CrateOpeningLoot {
     }
 
     private static ItemStack randomAmmo(RandomSource random) {
-        ItemStack stack = stack(AMMO_ITEM, random.nextIntBetweenInclusive(12, 36));
-        if (!stack.isEmpty()) stack.getOrCreateTag().putString("AmmoId", "tacz:12g");
+        ItemStack stack = stack(AMMO_ITEM, random.nextIntBetweenInclusive(1, 12));
+        if (!stack.isEmpty()) stack.getOrCreateTag().putString("AmmoId", tacz(AMMO.get(random.nextInt(AMMO.size()))).toString());
         return stack;
     }
 

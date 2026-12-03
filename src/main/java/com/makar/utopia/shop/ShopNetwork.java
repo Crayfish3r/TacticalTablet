@@ -18,7 +18,8 @@ import java.util.List;
 import java.util.UUID;
 
 public final class ShopNetwork {
-    private static final String VERSION = "1";
+    private static final String VERSION = "2";
+    private static final int MAX_PRODUCTS = 64;
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             ResourceLocation.fromNamespaceAndPath(Utopia.MOD_ID, "shop"), () -> VERSION, VERSION::equals, VERSION::equals);
 
@@ -68,8 +69,15 @@ public final class ShopNetwork {
         buffer.writeVarLong(snapshot.reply());
         buffer.writeEnum(snapshot.result());
         buffer.writeVarLong(snapshot.cents());
-        buffer.writeVarLong(snapshot.buyCents());
-        buffer.writeEnum(snapshot.buyStatus());
+        buffer.writeVarInt(snapshot.catalog().size());
+        for (var item : snapshot.catalog()) {
+            buffer.writeVarInt(item.id());
+            buffer.writeEnum(item.category());
+            buffer.writeItem(item.icon());
+            buffer.writeVarInt(item.count());
+            buffer.writeVarLong(item.cents());
+            buffer.writeEnum(item.status());
+        }
         buffer.writeVarInt(snapshot.rows().size());
         for (ShopMenu.Row row : snapshot.rows()) {
             buffer.writeVarInt(row.slot());
@@ -88,10 +96,20 @@ public final class ShopNetwork {
         long reply = buffer.readVarLong();
         var result = buffer.readEnum(ShopMenu.Result.class);
         long cents = buffer.readVarLong();
-        long buyCents = buffer.readVarLong();
-        var buyStatus = buffer.readEnum(ShopMenu.Result.class);
+        int productCount = buffer.readVarInt();
+        if (productCount < 0 || productCount > MAX_PRODUCTS || cents < 0) throw new IllegalArgumentException("Invalid shop catalog");
+        List<ShopMenu.Purchase> catalog = new ArrayList<>(productCount);
+        for (int i = 0; i < productCount; i++) {
+            int id = buffer.readVarInt();
+            var category = buffer.readEnum(ShopMenu.Category.class);
+            var icon = buffer.readItem();
+            int quantity = buffer.readVarInt();
+            long price = buffer.readVarLong();
+            if (id != i || quantity <= 0 || quantity > 64 || price <= 0) throw new IllegalArgumentException("Invalid shop product");
+            catalog.add(new ShopMenu.Purchase(id, category, icon, quantity, price, buffer.readEnum(ShopMenu.Result.class)));
+        }
         int count = buffer.readVarInt();
-        if (count < 0 || count > Inventory.INVENTORY_SIZE || cents < 0 || buyCents < 0) {
+        if (count < 0 || count > Inventory.INVENTORY_SIZE) {
             throw new IllegalArgumentException("Invalid shop snapshot");
         }
         List<ShopMenu.Row> rows = new ArrayList<>(count);
@@ -107,6 +125,6 @@ public final class ShopNetwork {
             rows.add(new ShopMenu.Row(slot, revision, icon, quantity, unit, buffer.readBoolean(),
                     buffer.readEnum(ShopMenu.Result.class)));
         }
-        return new ShopMenu.Snapshot(menuId, session, reply, result, cents, buyCents, buyStatus, List.copyOf(rows));
+        return new ShopMenu.Snapshot(menuId, session, reply, result, cents, List.copyOf(catalog), List.copyOf(rows));
     }
 }

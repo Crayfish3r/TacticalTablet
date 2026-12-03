@@ -6,6 +6,7 @@ import com.makar.utopia.crate.FallingCrateEntity;
 import com.makar.utopia.crate.IndustrialCrateBlock;
 import com.makar.utopia.network.MapNetwork;
 import com.makar.utopia.shop.Shop;
+import com.makar.utopia.survival.Supplies;
 import com.makar.utopia.tablet.TabletItem;
 import com.mojang.logging.LogUtils;
 import net.minecraft.resources.ResourceLocation;
@@ -57,6 +58,7 @@ public final class Utopia {
         SOUNDS.register(bus);
         ENTITIES.register(bus);
         Shop.register(context);
+        Supplies.register(bus);
         bus.addListener(this::addCreativeItems);
         MapNetwork.register();
     }
@@ -64,6 +66,13 @@ public final class Utopia {
     private void addCreativeItems(BuildCreativeModeTabContentsEvent event) {
         if (event.getTabKey() == CreativeModeTabs.FUNCTIONAL_BLOCKS) event.accept(INDUSTRIAL_CRATE_ITEM.get());
         if (event.getTabKey() == CreativeModeTabs.COMBAT) event.accept(CROWBAR.get());
+        if (event.getTabKey() == CreativeModeTabs.FOOD_AND_DRINKS) {
+            event.accept(Supplies.CANNED_SALO.get());
+            event.accept(Supplies.HARDTACK.get());
+            event.accept(Supplies.ENERGY_DRINK.get());
+            event.accept(Supplies.VODKA.get());
+            event.accept(Supplies.IRP.get());
+        }
     }
 
     private static RegistryObject<SoundEvent> registerSound(String name) {
