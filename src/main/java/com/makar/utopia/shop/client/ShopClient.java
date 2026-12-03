@@ -1,0 +1,52 @@
+package com.makar.utopia.shop.client;
+
+import com.makar.utopia.Utopia;
+import com.makar.utopia.shop.Shop;
+import com.makar.utopia.shop.ShopMenu;
+import com.makar.utopia.shop.ShopTrader;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.MenuScreens;
+import net.minecraft.client.model.PlayerModel;
+import net.minecraft.client.model.geom.ModelLayers;
+import net.minecraft.client.renderer.entity.EntityRendererProvider;
+import net.minecraft.client.renderer.entity.MobRenderer;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.EntityRenderersEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
+
+@Mod.EventBusSubscriber(modid = Utopia.MOD_ID, bus = Mod.EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+public final class ShopClient {
+    private ShopClient() { }
+
+    @SubscribeEvent
+    public static void menu(FMLClientSetupEvent event) {
+        event.enqueueWork(() -> MenuScreens.register(Shop.MENU.get(), ShopScreen::new));
+    }
+
+    @SubscribeEvent
+    public static void renderer(EntityRenderersEvent.RegisterRenderers event) {
+        event.registerEntityRenderer(Shop.TRADER.get(), Renderer::new);
+    }
+
+    public static void accept(ShopMenu.Snapshot snapshot) {
+        var player = Minecraft.getInstance().player;
+        if (player != null && player.containerMenu instanceof ShopMenu menu) menu.accept(snapshot);
+    }
+
+    private static final class Renderer extends MobRenderer<ShopTrader, PlayerModel<ShopTrader>> {
+        private static final ResourceLocation SKIN =
+                ResourceLocation.fromNamespaceAndPath(Utopia.MOD_ID, "textures/entity/hill_trader.png");
+
+        Renderer(EntityRendererProvider.Context context) {
+            super(context, new PlayerModel<>(context.bakeLayer(ModelLayers.PLAYER_SLIM), true), 0.45f);
+        }
+
+        @Override
+        public ResourceLocation getTextureLocation(ShopTrader trader) {
+            return SKIN;
+        }
+    }
+}

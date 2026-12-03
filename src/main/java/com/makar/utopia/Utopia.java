@@ -5,6 +5,7 @@ import com.makar.utopia.crate.CrateDropConfig;
 import com.makar.utopia.crate.FallingCrateEntity;
 import com.makar.utopia.crate.IndustrialCrateBlock;
 import com.makar.utopia.network.MapNetwork;
+import com.makar.utopia.shop.Shop;
 import com.makar.utopia.tablet.TabletItem;
 import com.mojang.logging.LogUtils;
 import net.minecraft.resources.ResourceLocation;
@@ -46,7 +47,7 @@ public final class Utopia {
             BLOCKS.register("industrial_crate", IndustrialCrateBlock::new);
     private static final RegistryObject<Item> INDUSTRIAL_CRATE_ITEM = ITEMS.register("industrial_crate",
             () -> new BlockItem(INDUSTRIAL_CRATE.get(), new Item.Properties()));
-    private static final RegistryObject<Item> CROWBAR = ITEMS.register("crowbar", CrowbarItem::new);
+    public static final RegistryObject<Item> CROWBAR = ITEMS.register("crowbar", CrowbarItem::new);
 
     public Utopia(FMLJavaModLoadingContext context) {
         var bus = context.getModEventBus();
@@ -55,6 +56,7 @@ public final class Utopia {
         ITEMS.register(bus);
         SOUNDS.register(bus);
         ENTITIES.register(bus);
+        Shop.register(context);
         bus.addListener(this::addCreativeItems);
         MapNetwork.register();
     }

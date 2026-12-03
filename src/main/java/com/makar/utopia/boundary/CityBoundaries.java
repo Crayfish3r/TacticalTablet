@@ -86,6 +86,10 @@ public final class CityBoundaries {
 
     private CityBoundaries() { }
 
+    public static boolean isLesetsk(ServerLevel level) {
+        return level.dimension().equals(cityDimension);
+    }
+
     @SubscribeEvent
     public static void start(ServerStartingEvent event) {
         LesetskConfig loaded = LesetskConfig.load(event.getServer().getWorldPath(SERVER_CONFIG_DIRECTORY));

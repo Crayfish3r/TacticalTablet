@@ -1,0 +1,98 @@
+package com.makar.utopia.shop;
+
+import com.makar.utopia.Utopia;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtUtils;
+import net.minecraft.nbt.Tag;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.storage.LevelResource;
+
+import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+
+/** The wallet and the changed inventory are published as one vanilla player save. */
+final class PlayerWallet {
+    private static final String CENTS = "UtopiaWalletCents";
+
+    private PlayerWallet() { }
+
+    private static CompoundTag persisted(ServerPlayer player) {
+        return player.getPersistentData().getCompound(Player.PERSISTED_NBT_TAG);
+    }
+
+    static long balance(ServerPlayer player) {
+        return persisted(player).getLong(CENTS);
+    }
+
+    static boolean initialize(ServerPlayer player) {
+        var forgeData = player.getPersistentData();
+        Tag previous = forgeData.get(Player.PERSISTED_NBT_TAG);
+        var data = persisted(player);
+        if (data.contains(CENTS)) {
+            if (data.contains(CENTS, Tag.TAG_LONG) && balance(player) >= 0) return true;
+            Utopia.LOGGER.warn("Invalid Utopia wallet for player {}", player.getUUID());
+            return false;
+        }
+        var updated = data.copy();
+        updated.putLong(CENTS, Shop.STARTING_CENTS.get());
+        forgeData.put(Player.PERSISTED_NBT_TAG, updated);
+        if (save(player)) return true;
+        if (previous == null) forgeData.remove(Player.PERSISTED_NBT_TAG);
+        else forgeData.put(Player.PERSISTED_NBT_TAG, previous);
+        return false;
+    }
+
+    static boolean commit(ServerPlayer player, int slot, ItemStack replacement, long balance) {
+        if (balance < 0) return false;
+        var data = persisted(player);
+        if (!data.contains(CENTS, Tag.TAG_LONG) || data.getLong(CENTS) < 0) return false;
+        long originalBalance = data.getLong(CENTS);
+        var inventory = player.getInventory();
+        ItemStack original = inventory.getItem(slot);
+        inventory.setItem(slot, replacement);
+        data.putLong(CENTS, balance);
+        if (!save(player)) {
+            inventory.setItem(slot, original);
+            data.putLong(CENTS, originalBalance);
+            return false;
+        }
+        inventory.setChanged();
+        return true;
+    }
+
+    private static boolean save(ServerPlayer player) {
+        Path dir = player.server.getWorldPath(LevelResource.PLAYER_DATA_DIR);
+        Path destination = dir.resolve(player.getStringUUID() + ".dat");
+        Path temporary = null;
+        try {
+            Files.createDirectories(dir);
+            temporary = Files.createTempFile(dir, player.getStringUUID() + "-", ".tmp");
+            var data = NbtUtils.addCurrentDataVersion(player.saveWithoutId(new CompoundTag()));
+            NbtIo.writeCompressed(data, temporary.toFile());
+            try (FileChannel output = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
+                output.force(true);
+            }
+            // Keep the previous save intact if the world filesystem cannot atomically replace it.
+            Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            return true;
+        } catch (IOException | RuntimeException exception) {
+            Utopia.LOGGER.error("Could not save Utopia trade for player {} to {}", player.getUUID(), destination, exception);
+            return false;
+        } finally {
+            if (temporary != null) {
+                try {
+                    Files.deleteIfExists(temporary);
+                } catch (IOException | RuntimeException exception) {
+                    Utopia.LOGGER.warn("Could not remove temporary player data at {}", temporary, exception);
+                }
+            }
+        }
+    }
+}
