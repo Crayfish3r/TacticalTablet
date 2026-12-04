@@ -1,5 +1,7 @@
 package com.makar.utopia;
 
+import com.makar.utopia.boundary.BanditConfig;
+import com.makar.utopia.boundary.BanditEncounters;
 import com.makar.utopia.crate.CrowbarItem;
 import com.makar.utopia.crate.CrateDropConfig;
 import com.makar.utopia.crate.FallingCrateEntity;
@@ -18,6 +20,7 @@ import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
 import net.minecraftforge.event.BuildCreativeModeTabContentsEvent;
+import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.config.ModConfig;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
@@ -53,6 +56,11 @@ public final class Utopia {
     public Utopia(FMLJavaModLoadingContext context) {
         var bus = context.getModEventBus();
         context.registerConfig(ModConfig.Type.SERVER, CrateDropConfig.SPEC, "utopia-crate-drops.toml");
+        context.registerConfig(ModConfig.Type.SERVER, BanditConfig.SPEC, "utopia-bandits.toml");
+        bus.addListener(BanditConfig::migrateRates);
+        if (ModList.get().isLoaded("tacticalnpcai")) {
+            BanditEncounters.register();
+        }
         BLOCKS.register(bus);
         ITEMS.register(bus);
         SOUNDS.register(bus);

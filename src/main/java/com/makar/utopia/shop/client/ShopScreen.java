@@ -23,7 +23,10 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
     private static final int TEXT = 0xffedf0e7;
     private static final int MUTED = 0xffaeb9a8;
     private static final int ERROR = 0xfff0a58b;
-    private static final int ROW_HEIGHT = 24;
+    private static final int MODE_Y = 24;
+    private static final int CATEGORY_Y = 47;
+    private static final int ROW_HEIGHT = 19;
+    private static final int MAX_VISIBLE_ROWS = 6;
     private boolean sell;
     private int scroll;
     private ShopMenu.Category category = ShopMenu.Category.GEAR;
@@ -46,6 +49,7 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         imageWidth = Math.min(336, width - 12);
         imageHeight = Math.min(236, height - 12);
         super.init();
+        if (view != null) clampScroll();
     }
 
     private static Component label(String key, Object... args) {
@@ -90,19 +94,20 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         graphics.fill(leftPos, topPos, leftPos + imageWidth, topPos + imageHeight, PANEL);
         graphics.renderOutline(leftPos, topPos, imageWidth, imageHeight, LINE);
         graphics.fill(leftPos + 1, topPos + 1, leftPos + imageWidth - 1, topPos + 3, ACCENT);
-        text(graphics, title, leftPos + 12, topPos + 13, imageWidth / 2 - 20, TEXT);
+        text(graphics, title, leftPos + 12, topPos + 10, imageWidth / 2 - 20, TEXT);
         Component balance = label("balance", view == null ? "…" : Shop.dollars(view.cents()));
-        right(graphics, balance, leftPos + imageWidth - 12, topPos + 13, imageWidth / 2, ACCENT);
-        button(graphics, label("buy"), leftPos + 12, topPos + 31, 78, !sell, true, mouseX, mouseY);
-        button(graphics, label("sell"), leftPos + 94, topPos + 31, 78, sell, true, mouseX, mouseY);
+        right(graphics, balance, leftPos + imageWidth - 12, topPos + 10, imageWidth / 2, ACCENT);
+        button(graphics, label("buy"), leftPos + 12, topPos + MODE_Y, 78, !sell, true, mouseX, mouseY);
+        button(graphics, label("sell"), leftPos + 94, topPos + MODE_Y, 78, sell, true, mouseX, mouseY);
         if (view != null) {
             if (sell) renderSales(graphics, mouseX, mouseY);
             else renderPurchase(graphics, mouseX, mouseY);
         }
-        Component status = pending > 0 ? label("pending") : feedback == ShopMenu.Result.NONE ? Component.empty()
-                : Component.translatable(feedback.key());
-        int color = feedback == ShopMenu.Result.BOUGHT || feedback == ShopMenu.Result.SOLD || pending > 0 ? ACCENT : ERROR;
-        text(graphics, status, leftPos + 12, topPos + imageHeight - 15, imageWidth - 24, color);
+        if (hasFeedback()) {
+            Component status = pending > 0 ? label("pending") : Component.translatable(feedback.key());
+            int color = feedback == ShopMenu.Result.BOUGHT || feedback == ShopMenu.Result.SOLD || pending > 0 ? ACCENT : ERROR;
+            text(graphics, status, leftPos + 12, bottomButtonY() - 13, imageWidth - 24, color);
+        }
     }
 
     @Override
@@ -114,7 +119,7 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         for (ShopMenu.Category tab : ShopMenu.Category.values()) {
             int left = categoryX(tab.ordinal(), w);
             int tabWidth = categoryX(tab.ordinal() + 1, w) - left - 2;
-            button(graphics, Component.translatable(tab.key()), x + left, topPos + 55, tabWidth, tab == category,
+            button(graphics, Component.translatable(tab.key()), x + left, topPos + CATEGORY_Y, tabWidth, tab == category,
                     true, mouseX, mouseY);
         }
         List<ShopMenu.Purchase> items = purchases();
@@ -127,10 +132,12 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         scrollbar(graphics, x + w, items.size());
         var selected = purchaseSelection();
         if (selected == null) return;
-        if (selected.status() != ShopMenu.Result.NONE) {
-            text(graphics, Component.translatable(selected.status().key()), x, bottomButtonY() - 13, w, ERROR);
-        } else if (selected.icon().is(Utopia.CROWBAR.get())) {
-            text(graphics, label("crowbar_use"), x, bottomButtonY() - 13, w, MUTED);
+        if (!hasFeedback()) {
+            if (selected.status() != ShopMenu.Result.NONE) {
+                text(graphics, Component.translatable(selected.status().key()), x, bottomButtonY() - 13, w, ERROR);
+            } else if (selected.icon().is(Utopia.CROWBAR.get())) {
+                text(graphics, label("crowbar_use"), x, bottomButtonY() - 13, w, MUTED);
+            }
         }
         button(graphics, label("buy_for", Shop.dollars(selected.cents())), x, bottomButtonY(), Math.min(w, 152),
                 false, canSubmit() && selected.status() == ShopMenu.Result.NONE, mouseX, mouseY);
@@ -150,7 +157,7 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         scrollbar(graphics, x + w, rows.size());
         ShopMenu.Row row = selection();
         if (row == null) return;
-        if (row.restriction() != ShopMenu.Result.NONE || row.gun()) {
+        if (!hasFeedback() && (row.restriction() != ShopMenu.Result.NONE || row.gun())) {
             boolean blocked = row.restriction() != ShopMenu.Result.NONE;
             text(graphics, blocked ? Component.translatable(row.restriction().key()) : label("gun_rounds"),
                     x, bottomButtonY() - 13, w, blocked ? ERROR : MUTED);
@@ -172,10 +179,10 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         boolean active = selected || inside(mouseX, mouseY, x, y, w, ROW_HEIGHT - 2);
         graphics.fill(x, y, x + w, y + ROW_HEIGHT - 2, active ? SELECTED : SURFACE);
         if (selected) graphics.fill(x, y, x + 2, y + ROW_HEIGHT - 2, ACCENT);
-        graphics.renderItem(icon, x + 5, y + 3);
-        text(graphics, icon.getHoverName(), x + 27, y + 7, w - 118, TEXT);
-        right(graphics, Component.literal("×" + count), x + w - 56, y + 7, 32, MUTED);
-        right(graphics, Component.literal(Shop.dollars(cents)), x + w - 5, y + 7, 50, ACCENT);
+        graphics.renderItem(icon, x + 5, y + 1);
+        text(graphics, icon.getHoverName(), x + 27, y + 5, w - 118, TEXT);
+        right(graphics, Component.literal("×" + count), x + w - 56, y + 5, 32, MUTED);
+        right(graphics, Component.literal(Shop.dollars(cents)), x + w - 5, y + 5, 50, ACCENT);
     }
 
     private void scrollbar(GuiGraphics graphics, int x, int count) {
@@ -223,13 +230,13 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         int x = leftPos + 12;
         int w = imageWidth - 24;
         int y = bottomButtonY();
-        if (inside(mouseX, mouseY, x, topPos + 31, 78, 20)) { if (sell) scroll = 0; sell = false; return true; }
-        if (inside(mouseX, mouseY, x + 82, topPos + 31, 78, 20)) { if (!sell) scroll = 0; sell = true; return true; }
+        if (inside(mouseX, mouseY, x, topPos + MODE_Y, 78, 20)) { if (sell) scroll = 0; sell = false; return true; }
+        if (inside(mouseX, mouseY, x + 82, topPos + MODE_Y, 78, 20)) { if (!sell) scroll = 0; sell = true; return true; }
         if (view == null || pending != 0) return true;
         if (!sell) {
             for (ShopMenu.Category tab : ShopMenu.Category.values()) {
                 int left = categoryX(tab.ordinal(), w);
-                if (inside(mouseX, mouseY, x + left, topPos + 55, categoryX(tab.ordinal() + 1, w) - left - 2, 20)) {
+                if (inside(mouseX, mouseY, x + left, topPos + CATEGORY_Y, categoryX(tab.ordinal() + 1, w) - left - 2, 20)) {
                     if (category != tab) {
                         category = tab;
                         scroll = 0;
@@ -327,9 +334,10 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         return before * width / total;
     }
 
-    private int listY() { return topPos + (sell ? 67 : 81); }
-    private int bottomButtonY() { return topPos + imageHeight - 44; }
-    private int visibleRows() { return Math.max(1, (bottomButtonY() - 16 - listY()) / ROW_HEIGHT); }
+    private boolean hasFeedback() { return pending > 0 || feedback != ShopMenu.Result.NONE; }
+    private int listY() { return topPos + (sell ? 60 : 70); }
+    private int bottomButtonY() { return topPos + imageHeight - 27; }
+    private int visibleRows() { return Mth.clamp((bottomButtonY() - 15 - listY()) / ROW_HEIGHT, 1, MAX_VISIBLE_ROWS); }
 
     private static boolean inside(double x, double y, int left, int top, int width, int height) {
         return x >= left && y >= top && x < left + width && y < top + height;

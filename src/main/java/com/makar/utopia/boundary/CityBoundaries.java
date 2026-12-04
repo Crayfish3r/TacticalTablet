@@ -470,11 +470,22 @@ public final class CityBoundaries {
     }
 
     private static CityZone zoneAt(ServerPlayer player) {
-        if (!player.isAlive() || !player.level().dimension().equals(cityDimension) || !insideCity(player.position())) {
+        return player.isAlive() ? zoneAt(player.serverLevel(), player.getX(), player.getZ()) : CityZone.OUTSIDE;
+    }
+
+    static boolean allowsBandits(ServerLevel level, double x, double z) {
+        return zoneAt(level, x, z) == CityZone.NEUTRAL;
+    }
+
+    static boolean isBlackMarket(double x, double z) {
+        Polygon market = config.districts().get(MapDistrict.BLACK_MARKET);
+        return market != null && market.contains(x, z);
+    }
+
+    private static CityZone zoneAt(ServerLevel level, double x, double z) {
+        if (!isLesetsk(level) || !config.perimeter().contains(x, z)) {
             return CityZone.OUTSIDE;
         }
-        double x = player.getX();
-        double z = player.getZ();
         if (config.hill().contains(x, z)) return CityZone.HILL;
         if (config.port() != null && config.port().contains(x, z)) return CityZone.PORT;
         for (var entry : config.districts().entrySet()) {

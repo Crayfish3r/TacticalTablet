@@ -1,8 +1,10 @@
 beforeProject { project ->
     project.pluginManager.withPlugin('java') {
-        project.sourceSets.main.java.srcDir(project.file('tools/testing/server-rules-src'))
+        def banditProbe = project.providers.gradleProperty('banditProbe').isPresent()
+        def probeSources = banditProbe ? 'tools/testing/bandits-src' : 'tools/testing/server-rules-src'
+        project.sourceSets.main.java.srcDir(project.file(probeSources))
         project.tasks.named('jar', Jar) {
-            archiveClassifier.set('server-rules-probe')
+            archiveClassifier.set(banditProbe ? 'bandit-probe' : 'server-rules-probe')
             destinationDirectory.set(project.file('dev-runs/server-rules'))
         }
     }

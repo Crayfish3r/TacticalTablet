@@ -17,7 +17,10 @@ import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.registries.ForgeRegistries;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 
 final class CrateOpeningLoot {
@@ -31,6 +34,8 @@ final class CrateOpeningLoot {
     private static final ResourceLocation GUN_ITEM = tacz("modern_kinetic_gun");
     private static final ResourceLocation ATTACHMENT_ITEM = tacz("attachment");
     private static final ResourceLocation AMMO_ITEM = tacz("ammo");
+    private static final int REWARD_TYPES = 3;
+    private static final int BONUS_ATTEMPTS = 8;
 
     private record Gun(String id, int ammo, String fireMode) { }
 
@@ -89,8 +94,30 @@ final class CrateOpeningLoot {
             builder.withDynamicDrop(id, sink -> add(sink, stack(id, 1)));
         }
         var params = builder.create(LootContextParamSets.CHEST);
-        var loot = level.getServer().getLootData().getLootTable(TABLE).getRandomItems(params, random.nextLong());
-        return loot.isEmpty() ? List.of(new ItemStack(Items.GUNPOWDER)) : loot;
+        var table = level.getServer().getLootData().getLootTable(TABLE);
+        var rewards = new ArrayList<>(table.getRandomItems(params, random.nextLong()));
+        if (rewards.isEmpty()) rewards.add(gunpowder(random));
+        var types = new HashSet<Item>();
+        rewards.forEach(stack -> types.add(stack.getItem()));
+        var ammo = ForgeRegistries.ITEMS.getValue(AMMO_ITEM);
+        Set<Item> supplies = ammo == null || ammo == Items.AIR ? Set.of(Items.GUNPOWDER) : Set.of(Items.GUNPOWDER, ammo);
+        // Gear and weapons can only come from the original roll.
+        for (int attempt = 0; attempt < BONUS_ATTEMPTS && types.size() < REWARD_TYPES
+                && !types.containsAll(supplies); attempt++) {
+            for (var reward : table.getRandomItems(params, random.nextLong())) {
+                if (!reward.isEmpty() && supplies.contains(reward.getItem()) && types.add(reward.getItem())) rewards.add(reward);
+                if (types.size() == REWARD_TYPES) break;
+            }
+        }
+        if (types.size() == 1) {
+            var extra = types.contains(Items.GUNPOWDER) ? randomAmmo(random) : gunpowder(random);
+            if (!extra.isEmpty()) rewards.add(extra);
+        }
+        return rewards;
+    }
+
+    private static ItemStack gunpowder(RandomSource random) {
+        return new ItemStack(Items.GUNPOWDER, random.nextIntBetweenInclusive(1, 32));
     }
 
     private static void ejectStack(ServerLevel level, BlockPos pos, Direction facing, RandomSource random, ItemStack stack) {

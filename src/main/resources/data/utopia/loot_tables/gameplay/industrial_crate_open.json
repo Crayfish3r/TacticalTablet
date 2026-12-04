@@ -4,7 +4,14 @@
     {
       "rolls": 1,
       "entries": [
-        { "type": "minecraft:item", "name": "minecraft:gunpowder", "weight": 415 },
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:gunpowder",
+          "weight": 415,
+          "functions": [
+            { "function": "minecraft:set_count", "count": { "type": "minecraft:uniform", "min": 1, "max": 32 } }
+          ]
+        },
         { "type": "minecraft:dynamic", "name": "utopia:crate_ammo", "weight": 350 },
         { "type": "minecraft:dynamic", "name": "utopia:crate_attachment", "weight": 100 },
         { "type": "minecraft:item", "name": "utopia:crowbar", "weight": 40 },

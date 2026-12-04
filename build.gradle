@@ -16,6 +16,7 @@ java {
 }
 
 def gameRunDirectory = providers.gradleProperty('gameRunDirectory').orElse('run-utopia')
+def tacticalNpcProject = file(providers.gradleProperty('tacticalNpcProject').orElse('../[TACZ] Military NPC/forge-addon').get())
 
 minecraft {
     mappings channel: 'official', version: minecraft_version
@@ -33,10 +34,16 @@ minecraft {
 
 repositories {
     mavenCentral()
+    flatDir {
+        dirs new File(tacticalNpcProject, 'build/libs'), new File(tacticalNpcProject, 'libs')
+        content { includeGroup 'utopia-integration' }
+    }
 }
 
 dependencies {
     minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+    compileOnly fg.deobf('utopia-integration:tacticalnpcai:0.2.0')
+    compileOnly fg.deobf('utopia-integration:tacz-forge:1.20.1-1.2.0-hotfix')
 }
 
 tasks.withType(JavaCompile).configureEach {
