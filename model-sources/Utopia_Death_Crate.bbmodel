@@ -1,0 +1,1159 @@
+{
+  "meta": {
+    "format_version": "5.0",
+    "model_format": "java_block",
+    "box_uv": false
+  },
+  "name": "Utopia Death Crate",
+  "model_identifier": "utopia:death_crate",
+  "visible_box": [
+    2,
+    2,
+    0
+  ],
+  "resolution": {
+    "width": 64,
+    "height": 64
+  },
+  "elements": [
+    {
+      "name": "Днище",
+      "type": "cube",
+      "uuid": "56da3dbd-b457-4000-9574-9c0fdceab40d",
+      "from": [
+        1,
+        0,
+        0
+      ],
+      "to": [
+        15,
+        1.25,
+        32
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            34,
+            43,
+            48,
+            45
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            0,
+            34,
+            32,
+            36
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            34,
+            43,
+            48,
+            45
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            0,
+            34,
+            32,
+            36
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            15,
+            0,
+            29,
+            32
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            15,
+            0,
+            29,
+            32
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Деревянные стенки",
+      "type": "cube",
+      "uuid": "54dcfdc4-ffd1-4b7b-9e40-844f2d702a6b",
+      "from": [
+        1.5,
+        1.25,
+        0.5
+      ],
+      "to": [
+        14.5,
+        9.5,
+        31.5
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            31,
+            20,
+            45,
+            28
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            31,
+            10,
+            63,
+            18
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            47,
+            20,
+            61,
+            28
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            31,
+            0,
+            63,
+            8
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            15,
+            0,
+            29,
+            32
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            15,
+            0,
+            29,
+            32
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Север · левый угол",
+      "type": "cube",
+      "uuid": "93138748-7316-4a46-8c77-b0c5212c1b09",
+      "from": [
+        1,
+        1.25,
+        0
+      ],
+      "to": [
+        2.5,
+        9.25,
+        1.5
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            50,
+            34,
+            52,
+            42
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            54,
+            34,
+            56,
+            42
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            50,
+            34,
+            52,
+            42
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            54,
+            34,
+            56,
+            42
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            34,
+            34,
+            48,
+            36
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            34,
+            34,
+            48,
+            36
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Север · правый угол",
+      "type": "cube",
+      "uuid": "406cb29a-2a14-44e0-adc8-ad2777d80c60",
+      "from": [
+        13.5,
+        1.25,
+        0
+      ],
+      "to": [
+        15,
+        9.25,
+        1.5
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            50,
+            34,
+            52,
+            42
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            54,
+            34,
+            56,
+            42
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            50,
+            34,
+            52,
+            42
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            54,
+            34,
+            56,
+            42
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            34,
+            34,
+            48,
+            36
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            34,
+            34,
+            48,
+            36
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Юг · левый угол",
+      "type": "cube",
+      "uuid": "2c6a2f6b-8bd8-465c-b422-cbf66569c481",
+      "from": [
+        1,
+        1.25,
+        30.5
+      ],
+      "to": [
+        2.5,
+        9.25,
+        32
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            50,
+            34,
+            52,
+            42
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            54,
+            34,
+            56,
+            42
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            50,
+            34,
+            52,
+            42
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            54,
+            34,
+            56,
+            42
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            34,
+            34,
+            48,
+            36
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            34,
+            34,
+            48,
+            36
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Юг · правый угол",
+      "type": "cube",
+      "uuid": "9ff013c3-20ae-431c-9338-d32ddd0fac35",
+      "from": [
+        13.5,
+        1.25,
+        30.5
+      ],
+      "to": [
+        15,
+        9.25,
+        32
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            50,
+            34,
+            52,
+            42
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            54,
+            34,
+            56,
+            42
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            50,
+            34,
+            52,
+            42
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            54,
+            34,
+            56,
+            42
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            34,
+            34,
+            48,
+            36
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            34,
+            34,
+            48,
+            36
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Северная торцевая планка",
+      "type": "cube",
+      "uuid": "e9c3f77c-3e8e-41f3-9ade-4a44e505784c",
+      "from": [
+        2.5,
+        4,
+        0.04
+      ],
+      "to": [
+        13.5,
+        5.5,
+        0.88
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            34,
+            40,
+            45,
+            42
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            34,
+            37,
+            48,
+            39
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            34,
+            40,
+            45,
+            42
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            34,
+            37,
+            48,
+            39
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            34,
+            34,
+            48,
+            36
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            34,
+            34,
+            48,
+            36
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Южная торцевая планка",
+      "type": "cube",
+      "uuid": "c95aac14-7b18-4923-968b-df918da60518",
+      "from": [
+        2.5,
+        4,
+        31.12
+      ],
+      "to": [
+        13.5,
+        5.5,
+        31.96
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            34,
+            40,
+            45,
+            42
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            34,
+            37,
+            48,
+            39
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            34,
+            40,
+            45,
+            42
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            34,
+            37,
+            48,
+            39
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            34,
+            34,
+            48,
+            36
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            34,
+            34,
+            48,
+            36
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Закрытая крышка",
+      "type": "cube",
+      "uuid": "427d2584-8123-420f-ac7e-2a609539260b",
+      "from": [
+        1.25,
+        9.5,
+        0.25
+      ],
+      "to": [
+        14.75,
+        10.25,
+        31.75
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            34,
+            46,
+            48,
+            47
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            0,
+            40,
+            32,
+            41
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            34,
+            46,
+            48,
+            47
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            0,
+            40,
+            32,
+            41
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            0,
+            0,
+            14,
+            32
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            15,
+            0,
+            29,
+            32
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Левая продольная планка",
+      "type": "cube",
+      "uuid": "8ca75d24-589e-4084-9fae-c7a9c0b0ca05",
+      "from": [
+        1,
+        9.25,
+        0
+      ],
+      "to": [
+        2.25,
+        11,
+        32
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            54,
+            34,
+            56,
+            42
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            31,
+            30,
+            63,
+            32
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            54,
+            34,
+            56,
+            42
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            31,
+            30,
+            63,
+            32
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            0,
+            37,
+            32,
+            39
+          ],
+          "rotation": 90,
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            0,
+            37,
+            32,
+            39
+          ],
+          "rotation": 90,
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Правая продольная планка",
+      "type": "cube",
+      "uuid": "eaeb7a1e-4e9f-4a54-9364-e6d9a0f03efb",
+      "from": [
+        13.75,
+        9.25,
+        0
+      ],
+      "to": [
+        15,
+        11,
+        32
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            54,
+            34,
+            56,
+            42
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            31,
+            30,
+            63,
+            32
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            54,
+            34,
+            56,
+            42
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            31,
+            30,
+            63,
+            32
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            0,
+            37,
+            32,
+            39
+          ],
+          "rotation": 90,
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            0,
+            37,
+            32,
+            39
+          ],
+          "rotation": 90,
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Северная поперечная планка",
+      "type": "cube",
+      "uuid": "40c2aaa4-69ca-425d-9d84-90a197af46d0",
+      "from": [
+        2.25,
+        9.25,
+        0
+      ],
+      "to": [
+        13.75,
+        11,
+        1.25
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            34,
+            37,
+            48,
+            39
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            54,
+            34,
+            56,
+            42
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            34,
+            37,
+            48,
+            39
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            54,
+            34,
+            56,
+            42
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            34,
+            34,
+            48,
+            36
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            34,
+            34,
+            48,
+            36
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Южная поперечная планка",
+      "type": "cube",
+      "uuid": "e56fe9aa-61b2-4e9c-a2b9-8eb3db5a4d28",
+      "from": [
+        2.25,
+        9.25,
+        30.75
+      ],
+      "to": [
+        13.75,
+        11,
+        32
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            34,
+            37,
+            48,
+            39
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            54,
+            34,
+            56,
+            42
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            34,
+            37,
+            48,
+            39
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            54,
+            34,
+            56,
+            42
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            34,
+            34,
+            48,
+            36
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            34,
+            34,
+            48,
+            36
+          ],
+          "texture": 0
+        }
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "Корпус",
+      "uuid": "b6a700b0-74be-4ed9-978a-226e5ed95cce",
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": 0,
+      "visibility": true,
+      "export": true,
+      "isOpen": true
+    },
+    {
+      "name": "Углы и торцы",
+      "uuid": "1a55a6c3-2627-42c3-b368-6bb75b4a54b4",
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": 0,
+      "visibility": true,
+      "export": true,
+      "isOpen": true
+    },
+    {
+      "name": "Крышка и верхний обод",
+      "uuid": "2d38ae49-8597-493c-a327-d87e7d8ea8ba",
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": 0,
+      "visibility": true,
+      "export": true,
+      "isOpen": true
+    }
+  ],
+  "outliner": [
+    {
+      "uuid": "b6a700b0-74be-4ed9-978a-226e5ed95cce",
+      "isOpen": true,
+      "children": [
+        "56da3dbd-b457-4000-9574-9c0fdceab40d",
+        "54dcfdc4-ffd1-4b7b-9e40-844f2d702a6b"
+      ]
+    },
+    {
+      "uuid": "1a55a6c3-2627-42c3-b368-6bb75b4a54b4",
+      "isOpen": true,
+      "children": [
+        "93138748-7316-4a46-8c77-b0c5212c1b09",
+        "406cb29a-2a14-44e0-adc8-ad2777d80c60",
+        "2c6a2f6b-8bd8-465c-b422-cbf66569c481",
+        "9ff013c3-20ae-431c-9338-d32ddd0fac35",
+        "e9c3f77c-3e8e-41f3-9ade-4a44e505784c",
+        "c95aac14-7b18-4923-968b-df918da60518"
+      ]
+    },
+    {
+      "uuid": "2d38ae49-8597-493c-a327-d87e7d8ea8ba",
+      "isOpen": true,
+      "children": [
+        "427d2584-8123-420f-ac7e-2a609539260b",
+        "8ca75d24-589e-4084-9fae-c7a9c0b0ca05",
+        "eaeb7a1e-4e9f-4a54-9364-e6d9a0f03efb",
+        "40c2aaa4-69ca-425d-9d84-90a197af46d0",
+        "e56fe9aa-61b2-4e9c-a2b9-8eb3db5a4d28"
+      ]
+    }
+  ],
+  "textures": [
+    {
+      "name": "death_crate.png",
+      "relative_path": "death_crate.png",
+      "folder": "block",
+      "namespace": "utopia",
+      "id": "0",
+      "width": 64,
+      "height": 64,
+      "uv_width": 64,
+      "uv_height": 64,
+      "particle": true,
+      "visible": true,
+      "internal": true,
+      "saved": true,
+      "uuid": "d48817a6-48e4-47da-9b2a-92804df373b7",
+      "source": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAE+ElEQVRo3t1avWsUURB/ka3Cwd3uSoikueQMHFpYGGzEIiBWlkGxF8E/QNL5L1imSRNsLYNFEKxMIUmRwoCEGJvDcHi7d3CktpjL7Nz7mDdvd+8Upzjuduf93ny9+di9hcO97WGWt5J4mOVKKaUUfKdXgAb5KBuO8WfSajA/11dXlFJnFz28S6GYhUG0vroSlVvp3XuQj5BBk97Ux2SglMZNF/4gH00U0IxNr2iuEBoMdkUPmEKABBo/XEzjJr2rcQKBDE4PmPFjJZcmSauh7WoVwsVg1c26+8QDrqD3EkaIqQnsWjq4vcoDcho37R4I1cS1KwS3y4RCWanESP1s3F1bHuSjCGyvcVt9ksZN3qL0yFJOjG/UxBtRVnCrSgFZyNzVpQ9Vo5+Nlerx/IysriX9bLyUNJJWQ6QAdUVQWCetBhSEEiYHd9HsZFUyUmwO1RDl0uPG5t5BR4KqYWUoPOA9uLwVtYIFzFaFgwKJj1tpCJUgmkb5QhtKNEk40yglTFNBIRSURuXZU113WbiwKGRymZjkg9/xDGTDcb3ZE4MzaTUmHhCWrRIeAH6h3NRRzBIMzkkdQPMzfoDr2rkMzUhCtb1pR9Ot/kOMx0sFegBFlDNPHWI0Px9R5hxjZfDmXF4yJnHRtVN1QEjm3toVPF6KRIKmT4nEilBadBUKaGfA7PAYa5laWT1Q+1gzpYCwoQgy2Jfj7/BzKZlqUftZofBS0oDeWJEJTvnCDKsBF0KS+oAdhNZFg8FAOJCeEr1ClQHiA0xLDAFnABOLdyw2Le3q5jVw87sLH5c7FcAOAj6HWe5NcGZ2QgW8aQfBvZVb669uYBVTIQdX2VxfnTA8rH24lUQhBEpqaYEnsOJSIu1GaeGTVG7MVxYF6PCqXZfbEpjBS3i+URMaUdc8/oxprlW1txJ4vq9NcNnPr9SPSyqrRv38SinVZWFNhYs0Kn8cFBRCwNldW+660eR2oYO1NqlJPdBK4vPzn17zmPK5dK7Y4SF+WB2gHXV3bZnWBPqJW3Y67aDMZlKcpszdo6/HnALm4/XQ7cFpVVog5XA70sLHd694dHMnK9FVfHzXi7/w/u1z13ptTQkP8PLVgh8xSmu3TE5XfJtpzcqpXYSfGHWoT6fTZvJkdHbR+/Tt9+O7N8uYlHS/JgEsZL3V9dtesHwwQNF39k+ePWzTuy7/TIVQFWLG8HJo1APKPZxEnU579+D0zYtHpjGQIJfBxThNtbsu2j04ffnkDsix8eA+z4yYrmrj9MDh3nYJC2m6MQKh5T4c/drauMU45PP51WZnEWxvegAUM4tmhBqXfA3hy9NIWxu36EYm/mZn0bup2dgWhQxXVk+XlEBcTDg089Dv1siBtRCKLvzItUxCrsabMqA5dvZPXj+9Z/LAdVcDn8ZNkN7FUFsW+ls08UDp4u9djh0O/NSKl/YkyjV5M/iRS0TrYwJeE+Zu8T8LpvZd9BQ7f1rxoyBuObOpc5X3NGXmAW9Q8e2X65a3n6PZXIIfMRt4A0bOLFES/4AShB95pw3GfuXY6sX/X+YBzX1BZpMYb3b4ET8KVn9+zwtRHf8fnQfk+LU9mau3BZTjR/LWTSIr/2J9FvjFGZjR35JmjV9kodB5IOjF+uzwowHbxvFU4sV67fj29wPCDUKZZ4E/73mgdvz5zQMzwp/fPDAj/HnPA7Xjz3seqB3/D/DDlbaFv+TSAAAAAElFTkSuQmCC"
+    }
+  ]
+}

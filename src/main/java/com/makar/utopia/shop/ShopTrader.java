@@ -2,6 +2,7 @@ package com.makar.utopia.shop;
 
 import com.makar.utopia.boundary.CityBoundaries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -25,7 +26,9 @@ import java.util.UUID;
 
 public final class ShopTrader extends PathfinderMob {
     private static final String STATION = "UtopiaShopStation";
+    private static final String FLOOR_Y = "UtopiaShopFloorY";
     private UUID station;
+    private Integer floorY;
     private int ambientDelay = 160;
     private long openedOrder;
 
@@ -45,8 +48,22 @@ public final class ShopTrader extends PathfinderMob {
         return id.equals(station);
     }
 
+    Shop.Station shop() {
+        if (getType() == Shop.MEDIC.get()) return Shop.Station.MEDICAL;
+        if (getType() == Shop.DARK_TRADER.get()) return Shop.Station.MARKET;
+        return Shop.Station.HILL;
+    }
+
+    int floorY() {
+        var shop = shop();
+        int base = shop.position.getY();
+        return floorY != null && Math.abs((long) floorY - base) <= shop.floorSearchRadius() ? floorY : base;
+    }
+
+    void setFloorY(int y) { floorY = y; }
+
     private boolean serves(Player player) {
-        return level() instanceof ServerLevel world && CityBoundaries.isLesetsk(world) && owns(Shop.station(world))
+        return level() instanceof ServerLevel world && CityBoundaries.isLesetsk(world) && owns(shop().identity(world))
                 && isAlive() && player.isAlive() && !player.isSpectator() && player.level() == world
                 && distanceToSqr(player) <= Shop.REACH * Shop.REACH;
     }
@@ -84,11 +101,12 @@ public final class ShopTrader extends PathfinderMob {
     @Override
     public void tick() {
         super.tick();
-        if (!(level() instanceof ServerLevel world) || !owns(Shop.station(world))) return;
+        var shop = shop();
+        if (!(level() instanceof ServerLevel world) || !owns(shop.identity(world))) return;
         setDeltaMovement(Vec3.ZERO);
-        double x = Shop.POSITION.getX() + 0.5;
-        double y = Shop.POSITION.getY();
-        double z = Shop.POSITION.getZ() + 0.5;
+        double x = shop.position.getX() + 0.5;
+        double y = floorY();
+        double z = shop.position.getZ() + 0.5;
         if (getX() != x || getY() != y || getZ() != z) setPos(x, y, z);
         Player target = world.players().stream().filter(this::serves)
                 .filter(p -> p.containerMenu instanceof ShopMenu menu && menu.trader() == this)
@@ -129,11 +147,13 @@ public final class ShopTrader extends PathfinderMob {
     public void addAdditionalSaveData(CompoundTag tag) {
         super.addAdditionalSaveData(tag);
         if (station != null) tag.putUUID(STATION, station);
+        if (floorY != null) tag.putInt(FLOOR_Y, floorY);
     }
 
     @Override
     public void readAdditionalSaveData(CompoundTag tag) {
         super.readAdditionalSaveData(tag);
         station = tag.hasUUID(STATION) ? tag.getUUID(STATION) : null;
+        floorY = tag.contains(FLOOR_Y, Tag.TAG_INT) ? tag.getInt(FLOOR_Y) : null;
     }
 }

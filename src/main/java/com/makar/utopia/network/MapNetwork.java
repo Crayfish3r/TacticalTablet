@@ -4,6 +4,7 @@ import com.makar.utopia.Utopia;
 import com.makar.utopia.boundary.CityZone;
 import com.makar.utopia.boundary.MapDistrict;
 import com.makar.utopia.boundary.Polygon;
+import com.makar.utopia.boundary.WaveSchedule;
 import com.makar.utopia.client.TabletMapState;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
@@ -24,7 +25,7 @@ public final class MapNetwork {
     public static final int MAX_DIMENSION_LENGTH = 128;
     private static final int MAX_DISTRICT_ID_LENGTH = 32;
     private static final int MAX_DISTRICTS = MapDistrict.values().length;
-    private static final String VERSION = "5";
+    private static final String VERSION = "6";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(Utopia.MOD_ID, "map"), () -> VERSION, VERSION::equals, VERSION::equals);
 
@@ -35,6 +36,8 @@ public final class MapNetwork {
         }
     }
     public record Status(CityZone zone, int portRemainingMillis, int tishinaRemainingMillis) { }
+    /** A negative value means that district is unavailable in this world. */
+    public record WaveTimers(int pierTicks, int factoryTicks) { }
 
     private record Snapshot(Geometry geometry, Status status) { }
 
@@ -53,6 +56,15 @@ public final class MapNetwork {
                 .consumerMainThread((packet, context) -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                         () -> () -> TabletMapState.setStatus(packet)))
                 .add();
+        CHANNEL.messageBuilder(WaveTimers.class, 2, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder((packet, buffer) -> {
+                    buffer.writeVarInt(packet.pierTicks());
+                    buffer.writeVarInt(packet.factoryTicks());
+                })
+                .decoder(buffer -> new WaveTimers(readWaveTicks(buffer), readWaveTicks(buffer)))
+                .consumerMainThread((packet, context) -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                        () -> () -> TabletMapState.setWaves(packet)))
+                .add();
     }
 
     public static void sendGeometry(ServerPlayer player, Geometry geometry, Status status) {
@@ -61,6 +73,16 @@ public final class MapNetwork {
 
     public static void sendStatus(ServerPlayer player, Status status) {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), status);
+    }
+
+    public static void sendWaves(ServerPlayer player, WaveTimers timers) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), timers);
+    }
+
+    private static int readWaveTicks(FriendlyByteBuf buffer) {
+        int ticks = buffer.readVarInt();
+        if (ticks < -1 || ticks > WaveSchedule.PERIOD_TICKS) throw new IllegalArgumentException("Invalid wave timer");
+        return ticks;
     }
 
     private static void encodeSnapshot(Snapshot packet, FriendlyByteBuf buffer) {

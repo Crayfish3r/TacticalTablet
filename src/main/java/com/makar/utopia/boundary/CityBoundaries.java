@@ -478,8 +478,12 @@ public final class CityBoundaries {
     }
 
     static boolean isBlackMarket(double x, double z) {
-        Polygon market = config.districts().get(MapDistrict.BLACK_MARKET);
+        Polygon market = district(MapDistrict.BLACK_MARKET);
         return market != null && market.contains(x, z);
+    }
+
+    static Polygon district(MapDistrict district) {
+        return config == null ? null : config.districts().get(district);
     }
 
     private static CityZone zoneAt(ServerLevel level, double x, double z) {

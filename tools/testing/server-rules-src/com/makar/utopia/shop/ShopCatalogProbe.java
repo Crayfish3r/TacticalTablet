@@ -19,6 +19,8 @@ public final class ShopCatalogProbe {
         boolean fracturePoint = ModList.get().isLoaded("fracturepoint");
         List<ShopCatalog.Product> purchases = ShopCatalog.purchases();
         check(purchases.size() < 64, "catalog fits network limit");
+        check(ShopCatalog.purchases(Shop.Station.MEDICAL).isEmpty(), "medic starts with empty stock");
+        var market = ShopCatalog.purchases(Shop.Station.MARKET);
         checkSale(new ItemStack(Items.GUNPOWDER), 10);
         check(purchases.stream().noneMatch(p -> p.newStack().is(Items.GUNPOWDER)), "gunpowder is sell-only");
         checkGear(purchases, "utopia:crowbar", 500, 300);
@@ -38,6 +40,14 @@ public final class ShopCatalogProbe {
             checkSale(aa12, 4800);
             checkOffer(purchases, aa12, 0);
             check(!ShopCatalog.icon(aa12).isEmpty(), "looted AA-12 has a sell icon");
+            var scar = market.stream().filter(p -> p.variant().equals("tacz:scar_l")).findFirst().orElseThrow().newStack();
+            var scarTag = scar.getOrCreateTag();
+            check(scarTag.getInt("GunCurrentAmmoCount") == 30 && scarTag.getBoolean("HasBulletInBarrel")
+                    && scarTag.getCompound("AttachmentGRIP").getCompound("tag").getBoolean("VirtualOemAttachment"),
+                    "SCAR retains the supplied loaded state and stock attachments");
+            checkSale(scar, 10800);
+            check(market.stream().filter(p -> p.category() == ShopMenu.Category.AMMO).count() == 4,
+                    "market ammo has its own tab");
         } else {
             check(purchases.stream().noneMatch(p -> p.category() == ShopMenu.Category.AMMO), "no unloaded TaCZ offers");
         }
@@ -51,6 +61,8 @@ public final class ShopCatalogProbe {
             FracturePointKevlar.addWear(worn, RandomSource.create(5));
             check(checkSale(worn, FracturePointKevlar.sellPrice(worn, 1600)) < 1600, "worn plate sells for less");
             check(ItemStack.isSameItemSameTags(worn, ShopCatalog.icon(worn)), "plate icon keeps native wear");
+            check(market.stream().filter(p -> p.category() == ShopMenu.Category.ATTACHMENTS
+                    && p.itemId().getPath().contains("_plate_level_")).count() == 2, "market plates are in Attachments");
         } else {
             check(purchases.stream().noneMatch(p -> p.itemId().getNamespace().equals("packengine")), "no unloaded gear offers");
         }

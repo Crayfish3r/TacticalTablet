@@ -1,6 +1,7 @@
 package com.makar.utopia.survival;
 
 import com.makar.utopia.Utopia;
+import com.makar.utopia.crate.DeathCrateEntity;
 import com.makar.utopia.shop.ShopTrader;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
@@ -88,12 +89,16 @@ public final class PlayerRules {
 
     @SubscribeEvent
     public static void interact(PlayerInteractEvent.EntityInteract event) {
-        if (!event.getEntity().isCreative() && !(event.getTarget() instanceof ShopTrader)) event.setCanceled(true);
+        if (!event.getEntity().isCreative() && !allowsInteraction(event.getTarget())) event.setCanceled(true);
     }
 
     @SubscribeEvent
     public static void interactAt(PlayerInteractEvent.EntityInteractSpecific event) {
-        if (!event.getEntity().isCreative() && !(event.getTarget() instanceof ShopTrader)) event.setCanceled(true);
+        if (!event.getEntity().isCreative() && !allowsInteraction(event.getTarget())) event.setCanceled(true);
+    }
+
+    private static boolean allowsInteraction(Entity entity) {
+        return entity instanceof ShopTrader || entity instanceof DeathCrateEntity;
     }
 
     @SubscribeEvent

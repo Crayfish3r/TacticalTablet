@@ -28,7 +28,9 @@ public final class ShopClient {
 
     @SubscribeEvent
     public static void renderer(EntityRenderersEvent.RegisterRenderers event) {
-        event.registerEntityRenderer(Shop.TRADER.get(), Renderer::new);
+        event.registerEntityRenderer(Shop.TRADER.get(), ctx -> new Renderer(ctx, "hill_trader", true));
+        event.registerEntityRenderer(Shop.MEDIC.get(), ctx -> new Renderer(ctx, "medic", false));
+        event.registerEntityRenderer(Shop.DARK_TRADER.get(), ctx -> new Renderer(ctx, "dark_trader", false));
     }
 
     public static void accept(ShopMenu.Snapshot snapshot) {
@@ -37,16 +39,16 @@ public final class ShopClient {
     }
 
     private static final class Renderer extends MobRenderer<ShopTrader, PlayerModel<ShopTrader>> {
-        private static final ResourceLocation SKIN =
-                ResourceLocation.fromNamespaceAndPath(Utopia.MOD_ID, "textures/entity/hill_trader.png");
+        private final ResourceLocation skin;
 
-        Renderer(EntityRendererProvider.Context context) {
-            super(context, new PlayerModel<>(context.bakeLayer(ModelLayers.PLAYER_SLIM), true), 0.45f);
+        Renderer(EntityRendererProvider.Context context, String name, boolean slim) {
+            super(context, new PlayerModel<>(context.bakeLayer(slim ? ModelLayers.PLAYER_SLIM : ModelLayers.PLAYER), slim), 0.45f);
+            skin = ResourceLocation.fromNamespaceAndPath(Utopia.MOD_ID, "textures/entity/" + name + ".png");
         }
 
         @Override
         public ResourceLocation getTextureLocation(ShopTrader trader) {
-            return SKIN;
+            return skin;
         }
     }
 }

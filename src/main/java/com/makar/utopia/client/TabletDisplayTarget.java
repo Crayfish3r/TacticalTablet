@@ -19,10 +19,11 @@ final class TabletDisplayTarget {
     private static TabletMapView.Frame renderedFrame;
     private TabletDisplayTarget() { }
 
-    static void update(TabletMapView map, TabletPrototypeModel.DisplaySurface display, MultiBufferSource worldBuffers,
+    static void update(TabletPrototypeScreen screen, TabletPrototypeModel.DisplaySurface display, MultiBufferSource worldBuffers,
                        float partialTick) {
+        var map = screen.map();
         int logicalHeight = TabletMapView.height(display);
-        TabletMapView.Frame frame = map.frame(partialTick, logicalHeight);
+        TabletMapView.Frame frame = map.frame(partialTick, logicalHeight, screen.mapPointer());
         if (frame == null) return;
         int limit = Math.min(MAX_TEXTURE_SIZE, RenderSystem.maxSupportedTextureSize());
         float aspect = display.height() / display.width();

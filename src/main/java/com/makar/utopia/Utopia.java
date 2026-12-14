@@ -4,8 +4,10 @@ import com.makar.utopia.boundary.BanditConfig;
 import com.makar.utopia.boundary.BanditEncounters;
 import com.makar.utopia.crate.CrowbarItem;
 import com.makar.utopia.crate.CrateDropConfig;
+import com.makar.utopia.crate.DeathCrateEntity;
 import com.makar.utopia.crate.FallingCrateEntity;
 import com.makar.utopia.crate.IndustrialCrateBlock;
+import com.makar.utopia.crate.PlayerDeathLoot;
 import com.makar.utopia.network.MapNetwork;
 import com.makar.utopia.shop.Shop;
 import com.makar.utopia.survival.Supplies;
@@ -19,6 +21,7 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraftforge.event.BuildCreativeModeTabContentsEvent;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.common.Mod;
@@ -43,6 +46,12 @@ public final class Utopia {
     public static final RegistryObject<EntityType<FallingCrateEntity>> FALLING_CRATE = ENTITIES.register("falling_crate",
             () -> EntityType.Builder.<FallingCrateEntity>of(FallingCrateEntity::new, MobCategory.MISC)
                     .sized(0.875f, 0.875f).clientTrackingRange(10).updateInterval(3).build("utopia:falling_crate"));
+    public static final RegistryObject<EntityType<DeathCrateEntity>> DEATH_CRATE = ENTITIES.register("death_crate",
+            () -> EntityType.Builder.<DeathCrateEntity>of(DeathCrateEntity::new, MobCategory.MISC)
+                    .sized(0.875f, 0.6875f).clientTrackingRange(8).updateInterval(20).build("utopia:death_crate"));
+    public static final RegistryObject<Block> DEATH_CRATE_MODEL = BLOCKS.register("death_crate",
+            () -> new Block(BlockBehaviour.Properties.of().noOcclusion().noLootTable().noCollission()));
+    public static final RegistryObject<Item> DOG_TAG = ITEMS.register("player_dog_tag", PlayerDeathLoot.DogTag::new);
 
     public static final RegistryObject<Item> TABLET = ITEMS.register("tablet", TabletItem::new);
     public static final RegistryObject<SoundEvent> CRATE_OPEN_1 = registerSound("industrial_crate.open_1");

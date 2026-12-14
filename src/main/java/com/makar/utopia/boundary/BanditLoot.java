@@ -27,8 +27,7 @@ final class BanditLoot {
             var gun = IGun.getIGunOrNull(weapon);
             int reserve = gun.getDummyAmmoAmount(weapon);
             // Return the same gun and loaded magazine, with ordinary player ammo handling.
-            weapon.getOrCreateTag().remove(GunItemDataAccessor.GUN_DUMMY_AMMO);
-            weapon.getOrCreateTag().remove(GunItemDataAccessor.GUN_MAX_DUMMY_AMMO);
+            clearNpcReserve(weapon);
             weapon.setCount(1);
             drops.add(weapon);
             if (reserve > 0) {
@@ -45,6 +44,13 @@ final class BanditLoot {
             }
         }
         return drops;
+    }
+
+    static void clearNpcReserve(ItemStack weapon) {
+        var tag = weapon.getTag();
+        if (tag == null) return;
+        tag.remove(GunItemDataAccessor.GUN_DUMMY_AMMO);
+        tag.remove(GunItemDataAccessor.GUN_MAX_DUMMY_AMMO);
     }
 
     static int ammoCount(int reserve, int maxStackSize) {

@@ -97,6 +97,7 @@ public final class BanditEncounters {
             return;
         }
         MinecraftForge.EVENT_BUS.register(BanditEncounters.class);
+        MinecraftForge.EVENT_BUS.register(RedZoneWaves.class);
     }
 
     @SubscribeEvent

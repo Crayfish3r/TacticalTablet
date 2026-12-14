@@ -28,8 +28,10 @@ import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.registries.RegistryObject;
 
 import java.nio.charset.StandardCharsets;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.OptionalInt;
 import java.util.UUID;
 
 public final class Shop {
@@ -50,10 +52,44 @@ public final class Shop {
     public static final RegistryObject<EntityType<ShopTrader>> TRADER = ENTITIES.register("hill_trader",
             () -> EntityType.Builder.of(ShopTrader::new, MobCategory.MISC).sized(0.6f, 1.8f)
                     .clientTrackingRange(8).updateInterval(2).build("utopia:hill_trader"));
+    public static final RegistryObject<EntityType<ShopTrader>> MEDIC = registerTrader("medic");
+    public static final RegistryObject<EntityType<ShopTrader>> DARK_TRADER = registerTrader("dark_trader");
     public static final RegistryObject<MenuType<ShopMenu>> MENU =
             MENUS.register("hill_shop", () -> IForgeMenuType.create(ShopMenu::new));
 
     private Shop() { }
+
+    public enum Station {
+        HILL("hill_shop", POSITION, TRADER),
+        MEDICAL("medic_shop", new BlockPos(53, 85, 21), MEDIC),
+        MARKET("black_market_shop", new BlockPos(-304, 63, -223), DARK_TRADER);
+
+        final String id;
+        final BlockPos position;
+        final RegistryObject<EntityType<ShopTrader>> trader;
+
+        Station(String id, BlockPos position, RegistryObject<EntityType<ShopTrader>> trader) {
+            this.id = id;
+            this.position = position;
+            this.trader = trader;
+        }
+
+        public BlockPos position() { return position; }
+
+        public String titleKey() { return trader.get().getDescriptionId(); }
+
+        int floorSearchRadius() { return this == MARKET ? 3 : 0; }
+
+        UUID identity(ServerLevel level) {
+            return UUID.nameUUIDFromBytes(("utopia:" + id + ":" + level.dimension().location() + ":" + position.asLong())
+                    .getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static RegistryObject<EntityType<ShopTrader>> registerTrader(String id) {
+        return ENTITIES.register(id, () -> EntityType.Builder.of(ShopTrader::new, MobCategory.MISC)
+                .sized(0.6f, 1.8f).clientTrackingRange(8).updateInterval(2).build("utopia:" + id));
+    }
 
     public static void register(FMLJavaModLoadingContext context) {
         var bus = context.getModEventBus();
@@ -65,12 +101,11 @@ public final class Shop {
     }
 
     private static void attributes(EntityAttributeCreationEvent event) {
-        event.put(TRADER.get(), Mob.createMobAttributes().build());
+        for (Station station : Station.values()) event.put(station.trader.get(), Mob.createMobAttributes().build());
     }
 
     static UUID station(ServerLevel level) {
-        return UUID.nameUUIDFromBytes(("utopia:hill_shop:" + level.dimension().location() + ":" + POSITION.asLong())
-                .getBytes(StandardCharsets.UTF_8));
+        return Station.HILL.identity(level);
     }
 
     public static String dollars(long cents) {
@@ -82,7 +117,7 @@ public final class Shop {
     @Mod.EventBusSubscriber(modid = Utopia.MOD_ID)
     public static final class Placement {
         private static ServerLevel reportedLevel;
-        private static String reportedProblem;
+        private static final EnumMap<Station, String> REPORTED = new EnumMap<>(Station.class);
 
         private Placement() { }
 
@@ -90,12 +125,17 @@ public final class Shop {
         public static void tick(TickEvent.LevelTickEvent event) {
             if (event.phase != TickEvent.Phase.END || !(event.level instanceof ServerLevel level)
                     || !CityBoundaries.isLesetsk(level) || level.getGameTime() % 20 != 0) return;
-            ChunkPos pos = new ChunkPos(POSITION);
+            for (Station station : Station.values()) place(level, station);
+        }
+
+        private static void place(ServerLevel level, Station shop) {
+            BlockPos position = shop.position;
+            ChunkPos pos = new ChunkPos(position);
             var chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
             if (chunk == null || !chunk.getFullStatus().isOrAfter(FullChunkStatus.FULL)
                     || !level.areEntitiesLoaded(pos.toLong())) return;
 
-            UUID station = station(level);
+            UUID station = shop.identity(level);
             AABB column = new AABB(pos.getMinBlockX(), level.getMinBuildHeight(), pos.getMinBlockZ(),
                     pos.getMaxBlockX() + 1, level.getMaxBuildHeight(), pos.getMaxBlockZ() + 1);
             var owned = level.getEntitiesOfClass(ShopTrader.class, column, entity -> entity.owns(station));
@@ -106,36 +146,61 @@ public final class Shop {
                 for (ShopTrader duplicate : owned) {
                     if (duplicate != keeper) duplicate.discard();
                 }
-                reportedProblem = null;
+                if (shop == Station.MARKET && placementProblem(level, shop, position.atY(keeper.floorY())) != null) {
+                    var floor = floor(level, shop);
+                    if (floor.isPresent()) {
+                        keeper.setFloorY(floor.getAsInt());
+                        REPORTED.remove(shop);
+                    } else {
+                        report(level, shop, "no clear standing position within " + shop.floorSearchRadius() + " blocks vertically");
+                    }
+                } else {
+                    REPORTED.remove(shop);
+                }
                 return;
             }
             if (canonical != null) {
-                report(level, "station UUID is already in use");
+                report(level, shop, "station UUID is already in use");
                 return;
             }
-            String problem = placementProblem(level);
-            if (problem != null) {
-                report(level, problem);
+            var floor = floor(level, shop);
+            if (floor.isEmpty()) {
+                report(level, shop, placementProblem(level, shop, position)
+                        + (shop.floorSearchRadius() == 0 ? "" :
+                        ". No clear standing position within " + shop.floorSearchRadius() + " blocks vertically"));
                 return;
             }
-            ShopTrader trader = TRADER.get().create(level);
+            ShopTrader trader = shop.trader.get().create(level);
             if (trader == null) {
-                report(level, "could not create the trader");
+                report(level, shop, "could not create the trader");
                 return;
             }
             trader.claim(station);
-            trader.moveTo(POSITION.getX() + 0.5, POSITION.getY(), POSITION.getZ() + 0.5, 0, 0);
-            if (level.addFreshEntity(trader)) reportedProblem = null;
-            else report(level, "the world rejected the entity");
+            int y = floor.getAsInt();
+            trader.setFloorY(y);
+            trader.moveTo(position.getX() + 0.5, y, position.getZ() + 0.5, 0, 0);
+            if (level.addFreshEntity(trader)) {
+                REPORTED.remove(shop);
+                if (y != position.getY()) {
+                    Utopia.LOGGER.info("Utopia trader placed at {} in {}", position.atY(y).toShortString(),
+                            level.dimension().location());
+                }
+            } else report(level, shop, "the world rejected the entity");
         }
 
-        private static String placementProblem(ServerLevel level) {
-            if (level.isOutsideBuildHeight(POSITION) || !level.getWorldBorder().isWithinBounds(POSITION)) {
+        private static OptionalInt floor(ServerLevel level, Station shop) {
+            return TraderFloor.find(shop.position.getY(), shop.floorSearchRadius(),
+                    y -> placementProblem(level, shop, shop.position.atY(y)) == null);
+        }
+
+        private static String placementProblem(ServerLevel level, Station shop, BlockPos position) {
+            if (level.isOutsideBuildHeight(position) || !level.getWorldBorder().isWithinBounds(position)) {
                 return "outside the world bounds";
             }
-            BlockPos below = POSITION.below();
+            BlockPos below = position.below();
             if (!Block.canSupportCenter(level, below, Direction.UP)) return "missing solid support";
-            AABB body = TRADER.get().getDimensions().makeBoundingBox(POSITION.getX() + 0.5, POSITION.getY(), POSITION.getZ() + 0.5);
+            AABB body = shop.trader.get().getDimensions()
+                    .makeBoundingBox(position.getX() + 0.5, position.getY(), position.getZ() + 0.5);
             var floor = level.getBlockState(below).getCollisionShape(level, below, CollisionContext.empty())
                     .move(below.getX(), below.getY(), below.getZ());
             if (Shapes.collide(Direction.Axis.Y, body, List.of(floor), -0.01) < -1.0E-6) return "support does not reach foot level";
@@ -144,19 +209,21 @@ public final class Shop {
             return null;
         }
 
-        private static void report(ServerLevel level, String message) {
-            if (reportedLevel == level && message.equals(reportedProblem)) return;
-            reportedLevel = level;
-            reportedProblem = message;
+        private static void report(ServerLevel level, Station shop, String message) {
+            if (reportedLevel != level) {
+                REPORTED.clear();
+                reportedLevel = level;
+            }
+            if (message.equals(REPORTED.put(shop, message))) return;
             Utopia.LOGGER.warn("Utopia trader could not spawn in {} at {}: {}",
-                    level.dimension().location(), POSITION.toShortString(), message);
+                    level.dimension().location(), shop.position.toShortString(), message);
         }
 
         @SubscribeEvent
         public static void unloaded(net.minecraftforge.event.level.LevelEvent.Unload event) {
             if (event.getLevel() == reportedLevel) {
                 reportedLevel = null;
-                reportedProblem = null;
+                REPORTED.clear();
             }
         }
     }

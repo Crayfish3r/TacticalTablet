@@ -154,7 +154,7 @@ public final class TabletPrototypeRenderer extends BlockEntityWithoutLevelRender
         pose.mulPose(new Quaternionf().rotationZYX(rotation.z() * radians, rotation.y() * radians, rotation.x() * radians));
         TabletPrototypeScreen screen = animation != null && Minecraft.getInstance().screen instanceof TabletPrototypeScreen tablet
                 ? tablet : null;
-        if (screen != null) TabletDisplayTarget.update(screen.map(), model.display(), buffers, partialTick);
+        if (screen != null) TabletDisplayTarget.update(screen, model.display(), buffers, partialTick);
         VertexConsumer consumer = buffers.getBuffer(RenderType.entityCutoutNoCull(model.texture()));
         PoseStack.Pose transform = pose.last();
         for (TabletPrototypeModel.Vertex v : model.vertices()) {

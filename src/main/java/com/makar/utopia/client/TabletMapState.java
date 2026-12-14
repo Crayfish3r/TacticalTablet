@@ -10,6 +10,14 @@ import net.minecraft.client.multiplayer.ClientLevel;
 public final class TabletMapState {
     private static MapNetwork.Geometry geometry;
     private static Sample sample;
+    private static WaveSample waves;
+
+    record WaveSample(MapNetwork.WaveTimers timers, long receivedAt) {
+        int seconds(int ticks) {
+            long millis = ticks * 50L - (Util.getMillis() - receivedAt);
+            return ticks < 0 ? -1 : (int) ((Math.max(0, millis) + 999) / 1000);
+        }
+    }
 
     record Sample(ClientLevel level, MapNetwork.Status status, long receivedAt) {
         CityZone zone() { return status.zone(); }
@@ -39,6 +47,14 @@ public final class TabletMapState {
         sample = new Sample(Minecraft.getInstance().level, status, Util.getMillis());
     }
 
+    public static void setWaves(MapNetwork.WaveTimers timers) {
+        waves = new WaveSample(timers, Util.getMillis());
+    }
+
+    static WaveSample waves() {
+        return waves;
+    }
+
     static MapNetwork.Geometry geometry() {
         return geometry;
     }
@@ -55,5 +71,6 @@ public final class TabletMapState {
     static void clear() {
         geometry = null;
         sample = null;
+        waves = null;
     }
 }

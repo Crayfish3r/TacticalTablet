@@ -121,4 +121,10 @@ final class TabletPrototypeScreen extends Screen {
         return TabletPrototypeClient.isOpen() && displayProjection != null
                 ? displayProjection.pick(x, y, minecraft.getWindow()) : null;
     }
+
+    TabletDisplayProjection.Point mapPointer() {
+        var window = minecraft.getWindow();
+        return pick(minecraft.mouseHandler.xpos() * window.getGuiScaledWidth() / window.getScreenWidth(),
+                minecraft.mouseHandler.ypos() * window.getGuiScaledHeight() / window.getScreenHeight());
+    }
 }

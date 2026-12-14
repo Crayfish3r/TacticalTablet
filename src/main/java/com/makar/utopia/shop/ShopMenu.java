@@ -57,7 +57,7 @@ public final class ShopMenu extends AbstractContainerMenu {
     ShopMenu(int id, Inventory inventory, ShopTrader trader, UUID session, long order) {
         super(Shop.MENU.get(), id);
         this.owner = inventory.player instanceof ServerPlayer player ? player : null;
-        this.catalog = owner == null ? List.of() : ShopCatalog.purchases();
+        this.catalog = owner == null || trader == null ? List.of() : ShopCatalog.purchases(trader.shop());
         this.trader = trader;
         this.session = session;
         this.order = order;
@@ -126,6 +126,7 @@ public final class ShopMenu extends AbstractContainerMenu {
     }
 
     private Result sell(ShopNetwork.Request request) {
+        if (trader.shop() == Shop.Station.MEDICAL) return Result.INVALID;
         int slot = request.slot();
         int amount = request.amount();
         if (slot < 0 || slot >= offers.length || amount < 1) return Result.INVALID;
@@ -161,6 +162,7 @@ public final class ShopMenu extends AbstractContainerMenu {
         boolean changed = lastBalance != cents || !lastBuy.equals(buy);
         lastBalance = cents;
         lastBuy = buy;
+        if (trader.shop() == Shop.Station.MEDICAL) return changed;
         for (int slot = 0; slot < offers.length; slot++) {
             var stack = owner.getInventory().getItem(slot);
             var quote = ShopCatalog.quote(stack);
