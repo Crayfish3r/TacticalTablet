@@ -114,25 +114,11 @@ final class ShopCatalog {
             gear(FracturePointKevlar.ITEM.toString(), 3200, 1600),
             gear("packengine:fracturepoint_ratnik_6sh72", 4500, 2375),
             gear("packengine:fracturepoint_propital", 2200, 1000),
-            gear("packengine:fracturepoint_cure", 3000, 1400),
-            food("canned_salo", 400, 200),
-            food("hardtack", 75, 25),
-            food("energy_drink", 700, 300),
-            food("vodka", 600, 250),
-            food("irp", 2000, 1000));
+            gear("packengine:fracturepoint_cure", 3000, 1400));
 
-    private static final List<Product> MEDICAL = List.of(
-            medicine("israeli_bandage", 3, 300),
-            medicine("sterile_gauze", 6, 150),
-            medicine("sam_splint", 1, 350),
-            medicine("cast_tape", 1, 200),
-            medicine("dr_stitch_suture", 3, 450),
-            medicine("cat7_tourniquet", 3, 300),
-            medicine("nar_mfak_kit", 1, 800),
-            medicine("meclizine", 1, 250),
-            medicine("pfizer_ibuprofen", 1, 250),
-            medicine("skin_stapler", 1, 600),
-            medicine("saline_iv_500ml", 1, 400));
+    private static final List<Product> MEDICAL = supplies(SupplyPrices.MEDICINE, ShopMenu.Category.GEAR, "moderndamage:");
+    private static final List<Product> HILL_FOOD = supplies(SupplyPrices.HILL_FOOD, ShopMenu.Category.FOOD, "utopia:");
+    private static final List<Product> MARKET_FOOD = supplies(SupplyPrices.MARKET_FOOD, ShopMenu.Category.FOOD, "utopia:");
 
     private static final List<Product> BLACK_MARKET = List.of(
             gun("scar_l", new GunSetup("AUTO", 30, true,
@@ -178,7 +164,7 @@ final class ShopCatalog {
             attachment("grip_magpul_afg", 2500, 1350),
             attachment("grip_rk6", 2600, 1450));
 
-    private static final List<Product> SELLABLE = Stream.of(PRODUCTS, BLACK_MARKET, List.of(
+    private static final List<Product> SELLABLE = Stream.of(PRODUCTS, BLACK_MARKET, HILL_FOOD, List.of(
             gun("ak47", "AUTO", false, 0, 5500),
             gun("m16a4", "BURST", false, 0, 6500))).flatMap(List::stream).toList();
 
@@ -191,18 +177,26 @@ final class ShopCatalog {
     }
 
     static List<Product> purchases(Shop.Station station) {
-        List<Product> stock = switch (station) {
-            case HILL -> PRODUCTS;
-            case MEDICAL -> MEDICAL;
-            case MARKET -> BLACK_MARKET;
+        Stream<Product> stock = switch (station) {
+            case HILL -> Stream.concat(PRODUCTS.stream(), HILL_FOOD.stream());
+            case MEDICAL -> MEDICAL.stream();
+            case MARKET -> Stream.concat(BLACK_MARKET.stream(), MARKET_FOOD.stream());
         };
-        return stock.stream().filter(product -> product.buyCents > 0 && !product.newStack().isEmpty()).toList();
+        return stock.filter(product -> product.buyCents > 0 && !product.newStack().isEmpty()).toList();
     }
 
     static Quote quote(ItemStack stack) {
+        return quote(Shop.Station.HILL, stack);
+    }
+
+    private static List<Product> accepted(Shop.Station station) {
+        return station == Shop.Station.MEDICAL ? MEDICAL : SELLABLE;
+    }
+
+    static Quote quote(Shop.Station station, ItemStack stack) {
         if (stack.isEmpty()) return null;
         ResourceLocation item = ForgeRegistries.ITEMS.getKey(stack.getItem());
-        for (Product product : SELLABLE) {
+        for (Product product : accepted(station)) {
             if (!product.matches(stack, item)) continue;
             long cents = product.sellCents;
             boolean gun = product.category == ShopMenu.Category.WEAPONS;
@@ -210,8 +204,7 @@ final class ShopCatalog {
             if (FracturePointKevlar.ITEM.equals(item)) {
                 cents = FracturePointKevlar.sellPrice(stack, cents);
             } else if (stack.getMaxDamage() > 0 && !gun) {
-                int remaining = Math.max(0, stack.getMaxDamage() - Math.max(0, stack.getDamageValue()));
-                cents = cents * remaining / stack.getMaxDamage();
+                cents = SupplyPrices.wornPrice(cents, stack.getMaxDamage(), stack.getDamageValue());
             }
             if (gun && hasInstalledAttachment(stack.getTag(), product.gun().oem())) {
                 restriction = ShopMenu.Result.REMOVE_ATTACHMENTS;
@@ -252,10 +245,14 @@ final class ShopCatalog {
         return !stack.serializeNBT().getCompound("ForgeCaps").getCompound("fracturepoint:storage").isEmpty();
     }
 
-    /** Retain display fields without sending unrelated player-supplied NBT. */
     static ItemStack icon(ItemStack stack) {
+        return icon(Shop.Station.HILL, stack);
+    }
+
+    /** Retain display fields without sending unrelated player-supplied NBT. */
+    static ItemStack icon(Shop.Station station, ItemStack stack) {
         ResourceLocation item = ForgeRegistries.ITEMS.getKey(stack.getItem());
-        for (Product product : SELLABLE) {
+        for (Product product : accepted(station)) {
             if (!product.matches(stack, item)) continue;
             var icon = new ItemStack(stack.getItem());
             if (stack.getMaxDamage() > 0) icon.setDamageValue(stack.getDamageValue());
@@ -299,12 +296,9 @@ final class ShopCatalog {
         return product(ShopMenu.Category.GEAR, item, "", null, 1, buy, sell);
     }
 
-    private static Product food(String item, long buy, long sell) {
-        return product(ShopMenu.Category.FOOD, "utopia:" + item, "", null, 1, buy, sell);
-    }
-
-    private static Product medicine(String item, int quantity, long buy) {
-        return product(ShopMenu.Category.GEAR, "moderndamage:" + item, "", null, quantity, buy, 0);
+    private static List<Product> supplies(List<SupplyPrices.Offer> offers, ShopMenu.Category category, String prefix) {
+        return offers.stream().map(o -> product(category, prefix + o.id(), "", null,
+                o.quantity(), o.price(), o.buyback())).toList();
     }
 
     private static Product product(ShopMenu.Category category, String item, String variant, GunSetup setup,

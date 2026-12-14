@@ -3,6 +3,7 @@ package com.makar.utopia.survival;
 import com.makar.utopia.Utopia;
 import com.makar.utopia.crate.DeathCrateEntity;
 import com.makar.utopia.shop.ShopTrader;
+import com.makar.utopia.shop.DocumentItem;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
@@ -79,7 +80,7 @@ public final class PlayerRules {
 
     private static boolean intendedUse(ItemStack stack) {
         if (stack.isEdible() || stack.getItem() instanceof Equipable || stack.is(Utopia.TABLET.get())
-                || Supplies.canUse(stack)) return true;
+                || stack.getItem() instanceof DocumentItem || Supplies.canUse(stack)) return true;
         var id = ForgeRegistries.ITEMS.getKey(stack.getItem());
         return id != null && switch (id.getNamespace()) {
             case "tacz", "fracturepoint", "packengine", "moderndamage", "parcool" -> true;

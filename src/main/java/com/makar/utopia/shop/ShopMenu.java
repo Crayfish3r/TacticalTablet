@@ -50,9 +50,15 @@ public final class ShopMenu extends AbstractContainerMenu {
     private int reputation = -1;
     private List<Result> lastBuy = List.of();
     private Snapshot view;
+    private Conversation conversation;
+    private Conversation.Page page;
+    private int entityId;
+    private boolean quickTrade;
 
     public ShopMenu(int id, Inventory inventory, FriendlyByteBuf buffer) {
         this(id, inventory, null, buffer.readUUID(), 0);
+        entityId = buffer.readVarInt();
+        quickTrade = buffer.readBoolean();
     }
 
     ShopMenu(int id, Inventory inventory, ShopTrader trader, UUID session, long order) {
@@ -65,6 +71,28 @@ public final class ShopMenu extends AbstractContainerMenu {
     }
 
     public UUID session() { return session; }
+    public int entityId() { return entityId; }
+    public boolean quickTrade() { return quickTrade; }
+    public Conversation.Page page() { return page; }
+
+    public void accept(Conversation.Page next) {
+        if (owner == null && session.equals(next.session()) && (page == null || page.revision() < next.revision()))
+            page = next;
+    }
+
+    void beginConversation(ServerPlayer player) {
+        if (!stillValid(player) || player != owner) return;
+        conversation = new Conversation(trader.shop());
+        conversation.show(player,session);
+    }
+
+    void choose(ServerPlayer player, Conversation.Selection request) {
+        if (conversation != null) conversation.choose(player,this,request);
+    }
+
+    void refreshConversation() {
+        if (conversation != null && stillValid(owner)) conversation.show(owner,session);
+    }
     public Snapshot view() { return view; }
     ShopTrader trader() { return trader; }
     long order() { return order; }
@@ -128,13 +156,12 @@ public final class ShopMenu extends AbstractContainerMenu {
     }
 
     private Result sell(ShopNetwork.Request request) {
-        if (trader.shop() == Shop.Station.MEDICAL) return Result.INVALID;
         int slot = request.slot();
         int amount = request.amount();
         if (slot < 0 || slot >= offers.length || amount < 1) return Result.INVALID;
         Offer offer = offers[slot];
         ItemStack current = owner.getInventory().getItem(slot);
-        var quote = ShopCatalog.quote(current);
+        var quote = ShopCatalog.quote(trader.shop(), current);
         if (offer == null || offer.row.revision != request.revision() || !ItemStack.matches(offer.original, current)
                 || !offer.quote.equals(quote) || amount > current.getCount()) return Result.CHANGED;
         if (quote.restriction() != Result.NONE) return quote.restriction();
@@ -166,10 +193,9 @@ public final class ShopMenu extends AbstractContainerMenu {
         boolean changed = previous != reputation || lastBalance != cents || !lastBuy.equals(buy);
         lastBalance = cents;
         lastBuy = buy;
-        if (trader.shop() == Shop.Station.MEDICAL) return changed;
         for (int slot = 0; slot < offers.length; slot++) {
             var stack = owner.getInventory().getItem(slot);
-            var quote = ShopCatalog.quote(stack);
+            var quote = ShopCatalog.quote(trader.shop(), stack);
             Offer old = offers[slot];
             if (quote == null) {
                 if (old != null) {
@@ -177,7 +203,8 @@ public final class ShopMenu extends AbstractContainerMenu {
                     changed = true;
                 }
             } else if (old == null || !quote.equals(old.quote) || !ItemStack.matches(stack, old.original)) {
-                var row = new Row(slot, ++revision, ShopCatalog.icon(stack), stack.getCount(), quote.cents(), quote.gun(), quote.restriction());
+                var row = new Row(slot, ++revision, ShopCatalog.icon(trader.shop(), stack),
+                        stack.getCount(), quote.cents(), quote.gun(), quote.restriction());
                 offers[slot] = new Offer(stack.copy(), quote, row);
                 changed = true;
             }

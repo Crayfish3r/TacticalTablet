@@ -87,9 +87,14 @@ public final class ShopTrader extends PathfinderMob {
         Contracts.talk(serverPlayer, shop());
         NetworkHooks.openScreen(serverPlayer, new SimpleMenuProvider(
                 (id, inventory, ignored) -> new ShopMenu(id, inventory, this, session, order),
-                getType().getDescription()), buffer -> buffer.writeUUID(session));
+                getType().getDescription()), buffer -> {
+                    buffer.writeUUID(session);
+                    buffer.writeVarInt(getId());
+                    buffer.writeBoolean(serverPlayer.isShiftKeyDown());
+                });
         if (serverPlayer.containerMenu instanceof ShopMenu opened && opened.session().equals(session)) {
             opened.sync();
+            opened.beginConversation(serverPlayer);
             playSound(SoundEvents.WANDERING_TRADER_TRADE, 0.8f, 1);
         }
         return InteractionResult.CONSUME;

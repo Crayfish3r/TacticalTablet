@@ -134,7 +134,10 @@ public final class Contracts {
             return false;
         }
         p.inventoryMenu.broadcastChanges();
-        if (p.containerMenu instanceof ShopMenu menu && menu.stillValid(p)) menu.sync();
+        if (p.containerMenu instanceof ShopMenu menu && menu.stillValid(p)) {
+            menu.sync();
+            menu.refreshConversation();
+        }
         sync(p,notice);
         return true;
     }
@@ -310,7 +313,7 @@ public final class Contracts {
                 run.remove(CARGO);
             }
             if (step.cargo() != null) {
-                var cargo = new ItemStack(Utopia.CONTRACT_CARGO.get());
+                var cargo = QuestItem.cargo(job.id());
                 var token = UUID.randomUUID();
                 cargo.setHoverName(Component.literal("§6" + step.cargo()));
                 cargo.getOrCreateTag().putUUID(CARGO,token);
@@ -344,7 +347,10 @@ public final class Contracts {
         var journal = PlayerWallet.journal(p).copy();
         String message = advance(p,journal,plan,Kind.BUY,product.itemId().toString(),product.quantity());
         boolean ok = PlayerWallet.commit(p,plan.changes(),balance,journal);
-        if (ok && !message.isEmpty()) sync(p,message);
+        if (ok && !message.isEmpty()) {
+            if (p.containerMenu instanceof ShopMenu menu) menu.refreshConversation();
+            sync(p,message);
+        }
         return ok;
     }
 

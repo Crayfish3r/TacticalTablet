@@ -2,6 +2,8 @@ package com.makar.utopia.shop.client;
 
 import com.makar.utopia.Utopia;
 import com.makar.utopia.shop.Shop;
+import com.makar.utopia.shop.Conversation;
+import com.makar.utopia.shop.DocumentItem;
 import com.makar.utopia.shop.ShopMenu;
 import com.makar.utopia.shop.ShopTrader;
 import net.minecraft.client.Minecraft;
@@ -36,6 +38,23 @@ public final class ShopClient {
     public static void accept(ShopMenu.Snapshot snapshot) {
         var player = Minecraft.getInstance().player;
         if (player != null && player.containerMenu instanceof ShopMenu menu) menu.accept(snapshot);
+    }
+
+    public static void accept(Conversation.Page page) {
+        var player = Minecraft.getInstance().player;
+        if (player != null && player.containerMenu instanceof ShopMenu menu) menu.accept(page);
+    }
+
+    public static void accept(Conversation.Reading reading) {
+        var mc = Minecraft.getInstance();
+        if (mc.player == null || !mc.player.isAlive()) return;
+        if (reading.session() != null) {
+            if (mc.screen instanceof ShopScreen screen && screen.getMenu().session().equals(reading.session()))
+                screen.read(reading);
+        } else if (mc.screen == null && (DocumentItem.matches(mc.player.getMainHandItem(), reading.id())
+                || DocumentItem.matches(mc.player.getOffhandItem(), reading.id()))) {
+            DocumentView.open(reading);
+        }
     }
 
     private static final class Renderer extends MobRenderer<ShopTrader, PlayerModel<ShopTrader>> {

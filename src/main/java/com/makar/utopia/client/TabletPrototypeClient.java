@@ -39,6 +39,9 @@ public final class TabletPrototypeClient {
         InteractionHand candidate = tablet(mc.player.getMainHandItem()) ? InteractionHand.MAIN_HAND
                 : tablet(mc.player.getOffhandItem()) ? InteractionHand.OFF_HAND : null;
         if (candidate == null) return;
+        if (mc.hitResult instanceof net.minecraft.world.phys.EntityHitResult hit
+                && hit.getEntity() instanceof com.makar.utopia.shop.ShopTrader) return;
+        if (mc.player.getMainHandItem().getItem() instanceof com.makar.utopia.shop.DocumentItem) return;
 
         event.setCanceled(true);
         event.setSwingHand(false);

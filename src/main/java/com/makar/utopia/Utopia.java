@@ -9,6 +9,7 @@ import com.makar.utopia.crate.FallingCrateEntity;
 import com.makar.utopia.crate.IndustrialCrateBlock;
 import com.makar.utopia.crate.PlayerDeathLoot;
 import com.makar.utopia.network.MapNetwork;
+import com.makar.utopia.shop.QuestItem;
 import com.makar.utopia.shop.Shop;
 import com.makar.utopia.survival.Supplies;
 import com.makar.utopia.tablet.TabletItem;
@@ -73,6 +74,7 @@ public final class Utopia {
             BanditEncounters.register();
         }
         BLOCKS.register(bus);
+        QuestItem.register(ITEMS);
         ITEMS.register(bus);
         SOUNDS.register(bus);
         ENTITIES.register(bus);
@@ -84,6 +86,9 @@ public final class Utopia {
     }
 
     private void addCreativeItems(BuildCreativeModeTabContentsEvent event) {
+        if (event.getTabKey() == CreativeModeTabs.INGREDIENTS) {
+            for (var quest : QuestItem.values()) event.accept(quest.item());
+        }
         if (event.getTabKey() == CreativeModeTabs.FUNCTIONAL_BLOCKS) event.accept(INDUSTRIAL_CRATE_ITEM.get());
         if (event.getTabKey() == CreativeModeTabs.COMBAT) event.accept(CROWBAR.get());
         if (event.getTabKey() == CreativeModeTabs.FOOD_AND_DRINKS) {

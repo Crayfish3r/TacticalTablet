@@ -46,6 +46,8 @@ public final class ContractConfig {
     @SubscribeEvent
     public static void register(RegisterCommandsEvent event) {
         var root = Commands.literal("utopia").requires(s -> s.hasPermission(2));
+        root.then(Commands.literal("story").then(Commands.literal("reload")
+                .executes(c -> StoryService.reload(c.getSource()))));
         var contracts = Commands.literal("contracts");
         contracts.then(Commands.literal("reload").executes(c -> {
             var server = c.getSource().getServer();

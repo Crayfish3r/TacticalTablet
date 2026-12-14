@@ -27,10 +27,37 @@ public final class ShopCatalogProbe {
                 var stack = medicine.newStack();
                 check(medicine.itemId().getNamespace().equals("moderndamage") && medicine.buyCents() > 0
                         && stack.getCount() == medicine.quantity() && !stack.isDamaged()
-                        && ShopCatalog.quote(stack) == null, "fresh buy-only medical bundle");
+                        && ShopCatalog.quote(stack) == null && ShopCatalog.quote(Shop.Station.MARKET, stack) == null,
+                        "fresh medical bundle accepted only by medic");
+                var price = ShopCatalog.quote(Shop.Station.MEDICAL, stack);
+                check(price != null && price.cents() == medicine.sellCents() && price.cents() > 0,
+                        "medic quotes per unit");
+                if (stack.getMaxDamage() > 0) {
+                    stack.setDamageValue(1);
+                    check(ShopCatalog.quote(Shop.Station.MEDICAL, stack).cents() < price.cents()
+                            && ShopCatalog.icon(Shop.Station.MEDICAL, stack).getDamageValue() == 1,
+                            "wear reduces the quote and survives icon sanitization");
+                }
             }
         } else check(medicines.isEmpty(), "no unknown medicine sold without MDC");
         var market = ShopCatalog.purchases(Shop.Station.MARKET);
+        check(market.size() <= 64 && market.stream().filter(p -> p.category() == ShopMenu.Category.FOOD).count() == 5,
+                "five market foods fit network limit");
+        check(ShopCatalog.quote(Shop.Station.MEDICAL, new ItemStack(Items.GUNPOWDER)) == null,
+                "medic refuses non-medical items");
+        for (var food : SupplyPrices.HILL_FOOD) {
+            var stack = stack("utopia:" + food.id());
+            checkOffer(purchases, stack, food.price());
+            checkOffer(market, stack, food.price() * 2L / food.quantity());
+            checkSale(stack, food.buyback());
+            check(ShopCatalog.quote(Shop.Station.MEDICAL, stack) == null, "medic refuses food");
+            check(purchases.stream().anyMatch(p -> p.newStack().is(stack.getItem())
+                    && p.newStack().getCount() == food.quantity()), "Hill food bundle size");
+        }
+        check(QuestItem.cargo("beyond").is(QuestItem.WAREHOUSE_INVOICE.item())
+                && QuestItem.cargo("missing").is(QuestItem.COURIER_TAG.item())
+                && QuestItem.cargo("ties").is(QuestItem.SEALED_ENVELOPE.item())
+                && QuestItem.cargo("custom").is(Utopia.CONTRACT_CARGO.get()), "quest item compatibility");
         checkSale(new ItemStack(Items.GUNPOWDER), 10);
         check(purchases.stream().noneMatch(p -> p.newStack().is(Items.GUNPOWDER)), "gunpowder is sell-only");
         checkGear(purchases, "utopia:crowbar", 500, 300);

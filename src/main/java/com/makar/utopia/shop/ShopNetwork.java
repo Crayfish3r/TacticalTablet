@@ -18,7 +18,7 @@ import java.util.List;
 import java.util.UUID;
 
 public final class ShopNetwork {
-    private static final String VERSION = "2";
+    private static final String VERSION = "3";
     private static final int MAX_PRODUCTS = 64;
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             ResourceLocation.fromNamespaceAndPath(Utopia.MOD_ID, "shop"), () -> VERSION, VERSION::equals, VERSION::equals);
@@ -38,6 +38,69 @@ public final class ShopNetwork {
                 .encoder(ShopNetwork::encodeSnapshot).decoder(ShopNetwork::decodeSnapshot)
                 .consumerMainThread((packet, context) -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                         () -> () -> ShopClient.accept(packet))).add();
+        CHANNEL.messageBuilder(Conversation.Selection.class, 2, NetworkDirection.PLAY_TO_SERVER)
+                .encoder((r,b) -> {
+                    b.writeVarInt(r.menu()).writeUUID(r.session()).writeVarInt(r.revision());
+                    b.writeByte(r.answer());
+                }).decoder(b -> new Conversation.Selection(b.readVarInt(),b.readUUID(),b.readVarInt(),b.readByte()))
+                .consumerMainThread((r,c) -> {
+                    var player = c.get().getSender();
+                    if (player != null && player.containerMenu instanceof ShopMenu menu) menu.choose(player,r);
+                }).add();
+        CHANNEL.messageBuilder(Conversation.Page.class, 3, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(ShopNetwork::writePage).decoder(ShopNetwork::readPage)
+                .consumerMainThread((r,c) -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                        () -> () -> ShopClient.accept(r))).add();
+        CHANNEL.messageBuilder(Conversation.Reading.class, 4, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(ShopNetwork::writeDocument).decoder(ShopNetwork::readDocument)
+                .consumerMainThread((r,c) -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                        () -> () -> ShopClient.accept(r))).add();
+    }
+
+    public static void choose(Conversation.Selection request) { CHANNEL.sendToServer(request); }
+
+    static void sendStory(ServerPlayer player, Conversation.Page page) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),page);
+    }
+
+    static void sendStory(ServerPlayer player, Conversation.Reading reading) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),reading);
+    }
+
+    private static void writePage(Conversation.Page page, FriendlyByteBuf b) {
+        b.writeUUID(page.session()).writeVarInt(page.revision());
+        b.writeUtf(page.name(),32).writeUtf(page.role(),48).writeUtf(page.text(),600);
+        b.writeBoolean(page.root());
+        b.writeVarInt(page.answers().size());
+        for (var a : page.answers()) b.writeUtf(a.label(),64).writeUtf(a.lock(),32).writeBoolean(a.document());
+    }
+
+    private static Conversation.Page readPage(FriendlyByteBuf b) {
+        UUID session = b.readUUID();
+        int revision = b.readVarInt();
+        String name = b.readUtf(32), role = b.readUtf(48), text = b.readUtf(600);
+        boolean root = b.readBoolean();
+        int size = b.readVarInt();
+        if (size < 0 || size > 5) throw new IllegalArgumentException("Invalid answer count");
+        var answers = new ArrayList<Conversation.Answer>();
+        for (int i=0; i<size; i++) answers.add(new Conversation.Answer(b.readUtf(64),b.readUtf(32),b.readBoolean()));
+        return new Conversation.Page(session,revision,name,role,text,List.copyOf(answers),root);
+    }
+
+    private static void writeDocument(Conversation.Reading reading, FriendlyByteBuf b) {
+        b.writeBoolean(reading.session()!=null);
+        if (reading.session()!=null) b.writeUUID(reading.session());
+        var d = reading.document();
+        b.writeUtf(reading.id(),40).writeUtf(d.title(),64).writeUtf(d.source(),80).writeUtf(d.stamp(),24)
+                .writeUtf(d.body(),4096).writeUtf(d.sign(),80);
+    }
+
+    private static Conversation.Reading readDocument(FriendlyByteBuf b) {
+        UUID session = b.readBoolean() ? b.readUUID() : null;
+        String id = b.readUtf(40);
+        if (!StoryBook.READABLE.contains(id)) throw new IllegalArgumentException("Unknown document");
+        return new Conversation.Reading(session,id,new StoryBook.Document(b.readUtf(64), b.readUtf(80),
+                b.readUtf(24), b.readUtf(4096), b.readUtf(80)));
     }
 
     public static void request(Request request) {
