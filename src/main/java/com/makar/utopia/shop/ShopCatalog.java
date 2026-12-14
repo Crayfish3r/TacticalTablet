@@ -189,6 +189,17 @@ final class ShopCatalog {
         return quote(Shop.Station.HILL, stack);
     }
 
+    static List<Product> special(Shop.Station station) {
+        var extra=switch(station) {
+            case HILL -> product(ShopMenu.Category.FOOD,"utopia:canned_salo","",null,3,550,150);
+            case MEDICAL -> product(ShopMenu.Category.GEAR,"moderndamage:israeli_bandage","",null,6,550,50);
+            case MARKET -> gear("utopia:crowbar",550,300);
+        };
+        var list=new java.util.ArrayList<>(purchases(station));
+        if (!extra.newStack().isEmpty()) list.add(extra);
+        return List.copyOf(list);
+    }
+
     private static List<Product> accepted(Shop.Station station) {
         return station == Shop.Station.MEDICAL ? MEDICAL : SELLABLE;
     }

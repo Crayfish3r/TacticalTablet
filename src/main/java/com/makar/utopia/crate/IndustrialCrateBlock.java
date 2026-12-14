@@ -68,6 +68,15 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
         return true;
     }
 
+    public static net.minecraft.world.item.ItemStack trainingSample(ServerLevel level,BlockPos pos) {
+        var random=level.getRandom();
+        for (int attempt=0;attempt<3;attempt++) {
+            for (var item:CrateOpeningLoot.roll(level,pos,random))
+                if (item.is(net.minecraft.world.item.Items.GUNPOWDER)) return item.copyWithCount(1);
+        }
+        return new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.GUNPOWDER);
+    }
+
     @Override
     public void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
         if (state.getValue(LID) != Lid.OPENING) return;

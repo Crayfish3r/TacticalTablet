@@ -21,6 +21,32 @@ import java.util.List;
 public final class ContractConfig {
     private ContractConfig() {}
 
+    static java.util.Map<String,Delivery.Site> sites(MinecraftServer server) {
+        var path=server.getWorldPath(new LevelResource("serverconfig")).resolve("utopia/delivery.json");
+        try {
+            if (Files.notExists(path)) {
+                Files.createDirectories(path.getParent());
+                var tmp=Files.createTempFile(path.getParent(),"delivery-",".tmp");
+                try (var source=ContractConfig.class.getResourceAsStream("/defaults/utopia/delivery.json")) {
+                    if (source==null) throw new IOException("Missing default delivery sites");
+                    Files.copy(source,tmp,StandardCopyOption.REPLACE_EXISTING);
+                    Files.move(tmp,path,StandardCopyOption.ATOMIC_MOVE);
+                } finally { Files.deleteIfExists(tmp); }
+            }
+            if (Files.size(path)>8192) throw new IOException("File exceeds 8 KiB");
+            var data=com.google.gson.JsonParser.parseString(Files.readString(path)).getAsJsonObject();
+            var map=new java.util.HashMap<String,Delivery.Site>();
+            for (var key:List.of("training","shipment","reserve","personal")) {
+                var point=data.getAsJsonArray(key);
+                var site=new Delivery.Site(point.get(0).getAsInt(),point.get(1).getAsInt(),point.get(2).getAsInt());
+                if (Math.abs((long)site.x())>29999984 || Math.abs((long)site.z())>29999984
+                        || site.y() < -2032 || site.y()>2031 || map.containsValue(site)) throw new IOException(key);
+                map.put(key,site);
+            }
+            return java.util.Map.copyOf(map);
+        } catch (IOException|RuntimeException ex) { throw new IllegalStateException("Проверьте "+path,ex); }
+    }
+
     static ContractBook load(MinecraftServer server) {
         var file = server.getWorldPath(new LevelResource("serverconfig")).resolve("utopia/contracts.json");
         try {
@@ -37,7 +63,7 @@ public final class ContractConfig {
                 }
             }
             if (Files.size(file) > 512*1024) throw new IOException("File exceeds 512 KiB");
-            return ContractBook.parse(Files.readString(file));
+            return ContractBook.parse(Files.readString(file)).withPartners();
         } catch (IOException | RuntimeException ex) {
             throw new IllegalStateException("Ошибка чтения " + file,ex);
         }
@@ -52,7 +78,7 @@ public final class ContractConfig {
         contracts.then(Commands.literal("reload").executes(c -> {
             var server = c.getSource().getServer();
             try {
-                Contracts.reload(load(server),server.getPlayerList().getPlayers());
+                Contracts.reload(load(server),server.getPlayerList().getPlayers(),sites(server));
                 c.getSource().sendSuccess(() -> Component.literal("Контракты обновлены"),true);
                 return 1;
             } catch (RuntimeException ex) {
@@ -64,7 +90,7 @@ public final class ContractConfig {
         for (String action : List.of("give","reset")) {
             contracts.then(Commands.literal(action).then(Commands.argument("player",EntityArgument.player())
                     .then(Commands.argument("id",StringArgumentType.word())
-                    .suggests((c,b) -> SharedSuggestionProvider.suggest(Contracts.book.jobs().stream()
+                    .suggests((c,b) -> SharedSuggestionProvider.suggest(Contracts.book.jobs().stream().filter(j->!j.story())
                             .map(ContractBook.Job::id),b))
                     .executes(c -> {
                         if (!Contracts.admin(EntityArgument.getPlayer(c,"player"),

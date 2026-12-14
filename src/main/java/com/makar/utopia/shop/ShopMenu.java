@@ -40,7 +40,7 @@ public final class ShopMenu extends AbstractContainerMenu {
     private final ShopTrader trader;
     private final ServerPlayer owner;
     private final long order;
-    private final List<ShopCatalog.Product> catalog;
+    private List<ShopCatalog.Product> catalog;
     private final Offer[] offers = new Offer[Inventory.INVENTORY_SIZE];
     private long revision;
     private long lastRequest;
@@ -54,6 +54,7 @@ public final class ShopMenu extends AbstractContainerMenu {
     private Conversation.Page page;
     private int entityId;
     private boolean quickTrade;
+    private boolean special;
 
     public ShopMenu(int id, Inventory inventory, FriendlyByteBuf buffer) {
         this(id, inventory, null, buffer.readUUID(), 0);
@@ -83,6 +84,7 @@ public final class ShopMenu extends AbstractContainerMenu {
     void beginConversation(ServerPlayer player) {
         if (!stillValid(player) || player != owner) return;
         conversation = new Conversation(trader.shop());
+        if (!player.isShiftKeyDown()) conversation.greet(player);
         conversation.show(player,session);
     }
 
@@ -92,6 +94,9 @@ public final class ShopMenu extends AbstractContainerMenu {
 
     void refreshConversation() {
         if (conversation != null && stillValid(owner)) conversation.show(owner,session);
+    }
+    void resumeTalk() {
+        if (conversation!=null) conversation.resume();
     }
     public Snapshot view() { return view; }
     ShopTrader trader() { return trader; }
@@ -172,7 +177,7 @@ public final class ShopMenu extends AbstractContainerMenu {
             return Result.BALANCE_LIMIT;
         }
         ItemStack rest = amount == current.getCount() ? ItemStack.EMPTY : current.copyWithCount(current.getCount() - amount);
-        return PlayerWallet.commit(owner, slot, rest, newBalance) ? Result.SOLD : Result.SAVE_FAILED;
+        return Delivery.sale(owner,trader.shop(),slot,current,rest,newBalance) ? Result.SOLD : Result.SAVE_FAILED;
     }
 
     private Result buyStatus(ShopCatalog.Product product, long cents) {
@@ -185,6 +190,10 @@ public final class ShopMenu extends AbstractContainerMenu {
     }
 
     private boolean refresh() {
+        if (!special && Delivery.side(owner).equals(trader.shop().name())) {
+            catalog=ShopCatalog.special(trader.shop());
+            special=true;
+        }
         lastSyncTick = owner.level().getGameTime();
         long cents = PlayerWallet.balance(owner);
         int previous = reputation;
@@ -203,7 +212,10 @@ public final class ShopMenu extends AbstractContainerMenu {
                     changed = true;
                 }
             } else if (old == null || !quote.equals(old.quote) || !ItemStack.matches(stack, old.original)) {
-                var row = new Row(slot, ++revision, ShopCatalog.icon(trader.shop(), stack),
+                var icon=ShopCatalog.icon(trader.shop(), stack);
+                if (trader.shop()==Shop.Station.HILL && Delivery.portSale(owner,stack))
+                    icon.setHoverName(net.minecraft.network.chat.Component.literal("§6Порт • "+icon.getHoverName().getString()));
+                var row = new Row(slot, ++revision, icon,
                         stack.getCount(), quote.cents(), quote.gun(), quote.restriction());
                 offers[slot] = new Offer(stack.copy(), quote, row);
                 changed = true;

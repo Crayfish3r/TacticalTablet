@@ -18,7 +18,7 @@ import java.util.List;
 import java.util.UUID;
 
 public final class ShopNetwork {
-    private static final String VERSION = "3";
+    private static final String VERSION = "4";
     private static final int MAX_PRODUCTS = 64;
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             ResourceLocation.fromNamespaceAndPath(Utopia.MOD_ID, "shop"), () -> VERSION, VERSION::equals, VERSION::equals);
@@ -71,6 +71,7 @@ public final class ShopNetwork {
         b.writeUUID(page.session()).writeVarInt(page.revision());
         b.writeUtf(page.name(),32).writeUtf(page.role(),48).writeUtf(page.text(),600);
         b.writeBoolean(page.root());
+        b.writeEnum(page.view());
         b.writeVarInt(page.answers().size());
         for (var a : page.answers()) b.writeUtf(a.label(),64).writeUtf(a.lock(),32).writeBoolean(a.document());
     }
@@ -80,11 +81,12 @@ public final class ShopNetwork {
         int revision = b.readVarInt();
         String name = b.readUtf(32), role = b.readUtf(48), text = b.readUtf(600);
         boolean root = b.readBoolean();
+        var view=b.readEnum(Conversation.View.class);
         int size = b.readVarInt();
         if (size < 0 || size > 5) throw new IllegalArgumentException("Invalid answer count");
         var answers = new ArrayList<Conversation.Answer>();
         for (int i=0; i<size; i++) answers.add(new Conversation.Answer(b.readUtf(64),b.readUtf(32),b.readBoolean()));
-        return new Conversation.Page(session,revision,name,role,text,List.copyOf(answers),root);
+        return new Conversation.Page(session,revision,name,role,text,List.copyOf(answers),root,view);
     }
 
     private static void writeDocument(Conversation.Reading reading, FriendlyByteBuf b) {

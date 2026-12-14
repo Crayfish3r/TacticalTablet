@@ -109,8 +109,8 @@ public final class ContractPanel {
     void tablet(GuiGraphics g,int h) {
         if (tab!=0) {
             g.fill(0,0,384,h,BG);
-            long count=board==null ? 0 : board.cards().stream().filter(ContractPanel::active).count();
-            text(g,tab==1 ? "КОНТРАКТЫ    "+count+"/3" : "РЕПУТАЦИЯ",8,7,160,GOLD);
+            long count=board==null ? 0 : board.cards().stream().filter(c->active(c) && c.chapter()==0).count();
+            text(g,tab==1 ? "ПОРУЧЕНИЯ    "+count+"/3" : "РЕПУТАЦИЯ",8,7,160,GOLD);
             if (tab==1) draw(g,5,21,374,h-44);
             else reputation(g);
         } else {
@@ -170,7 +170,7 @@ public final class ContractPanel {
             int y=21+rows()*22*scroll/cards.size();
             g.fill(split()-3,y,split()-1,y+rows()*22*rows()/cards.size(),GOLD);
         }
-        if (c==null) text(g,filter==0 ? "Выберите задание во вкладке «Доступные»" : "Здесь пока пусто",9,36,w-18,MUTED);
+        if (c==null) text(g,filter==0 ? "Работу выдают лично. См. «Доступные»" : "Здесь пока пусто",9,36,w-18,MUTED);
         else details(g,c);
         if (Util.getMillis()<timeout) text(g,notice,3,h-10,w-5,GOLD);
         else if (c!=null) text(g,footer(c),3,h-10,w-5,MUTED);
@@ -180,7 +180,7 @@ public final class ContractPanel {
     private String footer(Card c) {
         if (c.status()==Status.DONE) return "Награда получена";
         if (c.status()==Status.READY) return "Сдача у торговца • "+NAMES[c.trader()];
-        if (c.chapter()>0) return "Добро пожаловать в Лесецк • Глава "+c.chapter();
+        if (c.chapter()>0) return "Цена выживания • Глава "+c.chapter();
         long left=Math.max(0,(c.expires()-board.now()-Util.getMillis()+received)/1000);
         return "До окончания  %02d:%02d:%02d".formatted(left/3600,left/60%60,left%60);
     }
@@ -207,7 +207,10 @@ public final class ContractPanel {
         if (lines.size()>visible) g.fill(width-3,51+detail*10*visible/lines.size(),width-1,
                 51+(detail+visible)*10*visible/lines.size(),MUTED);
         int y=height-32;
-        if (c.status()==Status.OFFER) button(g,x,y,w,c.chapter()>0 && trader<0 ? "У торговца • "+NAMES[c.trader()]:"Принять",true);
+        if (c.status()==Status.OFFER) {
+            if (trader<0 || c.chapter()>0) text(g,"Лично • "+NAMES[c.trader()],x,y+4,w,GOLD);
+            else button(g,x,y,w,"Принять",true);
+        }
         if (!active(c)) return;
         int n=buttons(c).size();
         for (int i=0;i<n;i++) button(g,x+i*w/n,y,w/n,buttons(c).get(i),i==0);
@@ -218,7 +221,7 @@ public final class ContractPanel {
         if (trader>=0 && c.status()==Status.READY) titles.add("Сдать");
         else titles.add(c.tracked()?"Снять":"Следить");
         if (trader<0 && c.radius()>0) titles.add("Карта");
-        if (c.chapter()==0) titles.add(c.id().equals(confirm) && Util.getMillis()<confirmUntil?"Точно?":"Отказ");
+        if (trader>=0 && c.chapter()==0) titles.add(c.id().equals(confirm) && Util.getMillis()<confirmUntil?"Точно?":"Отказ");
         return titles;
     }
 
@@ -252,7 +255,7 @@ public final class ContractPanel {
         var c=current(cards);
         if (c==null || x<split()+4 || y<height-32 || y>=height-14) return null;
         if (c.status()==Status.OFFER) {
-            if (c.chapter()>0 && trader<0) return null;
+            if (c.chapter()>0 || trader<0) return null;
             send(c,Action.TAKE);
             filter=scroll=detail=0; selected=c.id();
         } else if (active(c)) {

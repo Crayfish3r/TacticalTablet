@@ -109,11 +109,29 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs) {
         return null;
     }
 
+    // Outside the random draw to preserve the original nine daily offers.
+    static final Map<String,String> PARTNER = Map.of("delivery_hill","HILL","delivery_doc","MEDICAL","delivery_market","MARKET");
+
+    ContractBook withPartners() {
+        var all=new ArrayList<>(jobs);
+        for (String id:PARTNER.keySet()) require(find(id)==null,id);
+        all.add(new Job("delivery_hill","HILL","Запас на завтра","Для поставщиков Бодяна. Найдите груз в Порту.",
+                0,12,4,false,0,null,0,List.of(new Step(Kind.OPEN,"PORT",2,"Вскрыть ящики в Порту",null))));
+        all.add(new Job("delivery_doc","MEDICAL","Перевязочная","Для помощников Дока. Подойдут найденные в ящиках бандажи.",
+                0,14,5,false,0,null,0,List.of(new Step(Kind.ITEM,"moderndamage:israeli_bandage",2,"Принести найденные бандажи",null))));
+        all.add(new Job("delivery_market","MARKET","Обратная загрузка","Для курьеров Спектра. Принесите посылку со склада в Порту.",
+                0,28,6,false,0,null,0,List.of(new Step(Kind.VISIT,"warehouse",1,"Получить посылку на складе","Посылка для Спектра"),
+                new Step(Kind.ZONE,"MARKET",1,"Доставить на Чёрный рынок",null))));
+        var places=new HashMap<>(points);
+        places.putIfAbsent("warehouse",new Point(132,163,8));
+        return new ContractBook(Map.copyOf(places),List.copyOf(all));
+    }
+
     public List<Job> rotation(UUID player, long day) {
         var result = new ArrayList<Job>();
         for (String trader : TRADERS) {
             var pool = new ArrayList<Job>();
-            for (Job job : jobs) if (!job.story() && trader.equals(job.trader)) pool.add(job);
+            for (Job job : jobs) if (!job.story() && !PARTNER.containsKey(job.id()) && trader.equals(job.trader)) pool.add(job);
             Collections.shuffle(pool, new Random(player.getMostSignificantBits() ^ player.getLeastSignificantBits()
                     ^ (day * 0x9E3779B97F4A7C15L) ^ trader.hashCode()));
             result.addAll(pool.subList(0, 3));

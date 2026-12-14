@@ -66,7 +66,9 @@ final class CrateOpeningLoot {
     static void eject(ServerLevel level, BlockPos pos, Direction facing, RandomSource random) {
         Item gunItem = ForgeRegistries.ITEMS.getValue(GUN_ITEM);
         boolean gunEjected = false;
-        for (ItemStack reward : roll(level, pos, random)) {
+        var rewards=roll(level,pos,random);
+        Contracts.portLoot(level,pos,rewards);
+        for (ItemStack reward : rewards) {
             if (reward.isEmpty()) continue;
             if (reward.getItem() == gunItem) {
                 if (gunEjected) continue;

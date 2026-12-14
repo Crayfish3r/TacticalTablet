@@ -108,6 +108,16 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
     }
 
     private void updateView() {
+        var page=menu.page();
+        if (page!=null && page.revision()!=seenPage) {
+            seenPage=page.revision();
+            if (page.view()!=Conversation.View.STAY) {
+                talking=page.view()==Conversation.View.TALK;
+                journal=false;
+                sell=page.view()==Conversation.View.SELL;
+                scroll=0;
+            }
+        }
         ShopMenu.Snapshot incoming = menu.view();
         if (incoming == null || incoming == view) return;
         view = incoming;
@@ -122,6 +132,8 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         }
         clampScroll();
     }
+
+    private int seenPage;
 
     private ShopMenu.Row selection() {
         if (view == null) return null;
@@ -340,6 +352,8 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
             if (pending!=0) return true;
             int mode = (int)(mouseX-x)/tabWidth;
             talking = mode==3;
+            if (talking && menu.page()!=null)
+                ShopNetwork.choose(new Conversation.Selection(menu.containerId,menu.session(),menu.page().revision(),-2));
             journal = mode==2;
             if (mode<2) {
                 if (sell != (mode==1)) scroll=0;
