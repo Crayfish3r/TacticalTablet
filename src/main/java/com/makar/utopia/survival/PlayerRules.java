@@ -82,7 +82,7 @@ public final class PlayerRules {
                 || Supplies.canUse(stack)) return true;
         var id = ForgeRegistries.ITEMS.getKey(stack.getItem());
         return id != null && switch (id.getNamespace()) {
-            case "tacz", "fracturepoint", "packengine" -> true;
+            case "tacz", "fracturepoint", "packengine", "moderndamage", "parcool" -> true;
             default -> false;
         };
     }

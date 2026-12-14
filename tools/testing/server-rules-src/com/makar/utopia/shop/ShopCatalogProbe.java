@@ -19,7 +19,17 @@ public final class ShopCatalogProbe {
         boolean fracturePoint = ModList.get().isLoaded("fracturepoint");
         List<ShopCatalog.Product> purchases = ShopCatalog.purchases();
         check(purchases.size() < 64, "catalog fits network limit");
-        check(ShopCatalog.purchases(Shop.Station.MEDICAL).isEmpty(), "medic starts with empty stock");
+        var medicines = ShopCatalog.purchases(Shop.Station.MEDICAL);
+        if (ModList.get().isLoaded("moderndamage")) {
+            check(medicines.stream().map(ShopCatalog.Product::quantity).toList()
+                    .equals(List.of(3, 6, 1, 1, 3, 3, 1, 1, 1, 1, 1)), "medic bundle sizes");
+            for (var medicine : medicines) {
+                var stack = medicine.newStack();
+                check(medicine.itemId().getNamespace().equals("moderndamage") && medicine.buyCents() > 0
+                        && stack.getCount() == medicine.quantity() && !stack.isDamaged()
+                        && ShopCatalog.quote(stack) == null, "fresh buy-only medical bundle");
+            }
+        } else check(medicines.isEmpty(), "no unknown medicine sold without MDC");
         var market = ShopCatalog.purchases(Shop.Station.MARKET);
         checkSale(new ItemStack(Items.GUNPOWDER), 10);
         check(purchases.stream().noneMatch(p -> p.newStack().is(Items.GUNPOWDER)), "gunpowder is sell-only");

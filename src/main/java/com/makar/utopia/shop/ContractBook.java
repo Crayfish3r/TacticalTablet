@@ -1,0 +1,123 @@
+package com.makar.utopia.shop;
+
+import com.google.gson.Gson;
+import java.util.*;
+import java.util.regex.Pattern;
+
+/** Data-only rules, independent of Minecraft and its registries. */
+public record ContractBook(Map<String, Point> points, List<Job> jobs) {
+    public enum Kind { TABLET, TALK, BUY, VISIT, ZONE, OPEN, ITEM, TAGS, NIGHT, HAND, GIFT }
+    public record Point(int x, int z, int radius) {
+        public boolean contains(double px, double pz) {
+            return Math.hypot(px - x, pz - z) <= radius;
+        }
+    }
+    public record Step(Kind kind, String target, int count, String text, String cargo) {
+        public boolean delivery() { return kind == Kind.ITEM || kind == Kind.TAGS; }
+        public boolean matches(Kind event, String key) {
+            return kind == event && (target.equals(key) || target.equals("*") ||
+                    kind == Kind.OPEN && target.equals("RED") && (key.equals("PIER") || key.equals("FACTORY")));
+        }
+    }
+    public record Progress(int step, int count) {}
+    public record Job(String id, String trader, String title, String brief, int chapter, int dollars, int reputation,
+                      boolean oneLife, int minutes, String reward, int amount, List<Step> steps) {
+        public boolean story() { return chapter > 0; }
+        public Step step(int n) { return n < steps.size() ? steps.get(n) : null; }
+        public boolean expired(long acceptedDay, long until, long now) {
+            return !story() && acceptedDay != day(now) || until > 0 && now >= until;
+        }
+        public Progress advance(Progress before, Kind event, String key, int amount) {
+            Step current = step(before.step);
+            if (current == null || current.delivery() || !current.matches(event,key) || amount <= 0) return before;
+            return amount >= current.count - before.count
+                    ? new Progress(before.step+1,0) : new Progress(before.step,before.count+amount);
+        }
+    }
+
+    private static final Pattern ID = Pattern.compile("[a-z][a-z0-9_]{0,31}");
+    private static final Pattern ITEM = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");
+    public static final List<String> TRADERS = List.of("HILL", "MEDICAL", "MARKET");
+    public static final List<String> LEVELS = List.of("Незнакомец", "Знакомый", "Проверенный", "Доверенный", "Свой человек");
+    public static final List<Integer> THRESHOLDS = List.of(0,100,250,500,1000);
+    private static final int[] DISCOUNT = {0,3,5,8,12};
+
+    public static int level(int rep) {
+        int n = 0;
+        while (n < 4 && rep >= THRESHOLDS.get(n + 1)) n++;
+        return n;
+    }
+
+    public static int discount(int rep) { return DISCOUNT[level(rep)]; }
+    public static long price(long cents, int rep) {
+        return Math.max(1, (cents * (100 - discount(rep)) + 50) / 100);
+    }
+
+    public static long day(long millis) { return Math.floorDiv(millis + 7_200_000L, 86_400_000L); }
+
+    public static ContractBook parse(String json) {
+        var book = new Gson().fromJson(json, ContractBook.class);
+        require(book.jobs.size() <= 96 && book.points.size() <= 128, "catalog size");
+        book.points.forEach((id,p) -> require(ID.matcher(id).matches() && Math.abs((long)p.x) <= 29999984
+                && Math.abs((long)p.z) <= 29999984 && p.radius > 0 && p.radius <= 128, id));
+        var ids = new HashSet<String>();
+        var chapters = new HashSet<Integer>();
+        for (Job job : book.jobs) {
+            String id = job.id;
+            require(ID.matcher(id).matches() && ids.add(id) && TRADERS.contains(job.trader)
+                    && job.brief != null && !job.brief.isBlank() && job.brief.length() <= 180
+                    && job.dollars > 0 && job.dollars <= 100000 && job.reputation > 0 && job.reputation <= 1000
+                    && job.chapter >= 0 && (!job.story() || chapters.add(job.chapter))
+                    && job.minutes >= 0 && job.minutes <= 1440 && (!job.story() || job.minutes == 0)
+                    && !job.title.isBlank() && job.title.length() <= 48 && !job.steps.isEmpty() && job.steps.size() <= 8
+                    && (job.reward == null || ITEM.matcher(job.reward).matches() && job.amount > 0 && job.amount <= 64), id);
+            boolean carrying = false;
+            for (int i = 0; i < job.steps.size(); i++) {
+                Step s = job.steps.get(i);
+                require(s.count >= 1 && s.count <= 512 && !s.text.isBlank() && s.text.length() <= 80
+                        && s.target != null && (!s.delivery() || i == job.steps.size()-1)
+                        && switch (s.kind) {
+                            case TALK, HAND -> TRADERS.contains(s.target);
+                            case VISIT -> book.points.containsKey(s.target);
+                            case ZONE -> Set.of("PORT","HILL","MARKET","TISHINA","PIER","FACTORY","CAMP").contains(s.target);
+                            case OPEN -> Set.of("*","PORT","TISHINA","PIER","FACTORY","RED").contains(s.target);
+                            case BUY, ITEM -> ITEM.matcher(s.target).matches();
+                            default -> s.target.equals("*");
+                        }, id);
+                if (s.kind == Kind.HAND) {
+                    require(carrying && s.count == 1, id);
+                    carrying = false;
+                }
+                if (s.cargo != null) {
+                    require(!carrying && (s.kind == Kind.VISIT || s.kind == Kind.TALK)
+                            && !s.cargo.isBlank() && s.cargo.length() <= 48, id);
+                    carrying = true;
+                }
+            }
+        }
+        for (int i=1; i<=chapters.size(); i++) require(chapters.contains(i), "chapter " + i);
+        for (String t : TRADERS) require(book.jobs.stream().filter(j -> !j.story() && t.equals(j.trader)).count() >= 3, t);
+        return book;
+    }
+
+    private static void require(boolean valid, String field) {
+        if (!valid) throw new IllegalArgumentException("Invalid contract configuration: " + field);
+    }
+
+    public Job find(String id) {
+        for (Job job : jobs) if (job.id.equals(id)) return job;
+        return null;
+    }
+
+    public List<Job> rotation(UUID player, long day) {
+        var result = new ArrayList<Job>();
+        for (String trader : TRADERS) {
+            var pool = new ArrayList<Job>();
+            for (Job job : jobs) if (!job.story() && trader.equals(job.trader)) pool.add(job);
+            Collections.shuffle(pool, new Random(player.getMostSignificantBits() ^ player.getLeastSignificantBits()
+                    ^ (day * 0x9E3779B97F4A7C15L) ^ trader.hashCode()));
+            result.addAll(pool.subList(0, 3));
+        }
+        return result;
+    }
+}

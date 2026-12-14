@@ -1,6 +1,8 @@
 package com.makar.utopia.crate;
 
 import com.makar.utopia.Utopia;
+import com.makar.utopia.shop.Contracts;
+import com.makar.utopia.survival.Supplies;
 import com.makar.utopia.compat.FracturePointKevlar;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -58,6 +60,9 @@ final class CrateOpeningLoot {
 
     private CrateOpeningLoot() { }
 
+    private static final List<String> MEDICINE = List.of("sterile_gauze", "israeli_bandage",
+            "pfizer_ibuprofen", "saline_iv_500ml");
+
     static void eject(ServerLevel level, BlockPos pos, Direction facing, RandomSource random) {
         Item gunItem = ForgeRegistries.ITEMS.getValue(GUN_ITEM);
         boolean gunEjected = false;
@@ -68,7 +73,20 @@ final class CrateOpeningLoot {
                 gunEjected = true;
                 reward = reward.copyWithCount(1);
             }
+            if (reward.is(Items.GUNPOWDER) || reward.is(Utopia.CROWBAR.get())) Contracts.markFound(reward);
             ejectStack(level, pos, facing, random, reward);
+        }
+        int roll = random.nextInt(10);
+        ItemStack bonus = ItemStack.EMPTY;
+        if (roll < 2) bonus = new ItemStack(Supplies.HARDTACK.get(), random.nextIntBetweenInclusive(4,8));
+        else if (roll == 2) bonus = new ItemStack(Supplies.ENERGY_DRINK.get());
+        else if (roll < 6) {
+            int i = random.nextInt(MEDICINE.size());
+            bonus = stack(ResourceLocation.fromNamespaceAndPath("moderndamage",MEDICINE.get(i)),i == 0 ? 3 : 1);
+        }
+        if (!bonus.isEmpty()) {
+            Contracts.markFound(bonus);
+            ejectStack(level,pos,facing,random,bonus);
         }
     }
 

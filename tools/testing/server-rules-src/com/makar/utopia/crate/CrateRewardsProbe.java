@@ -133,7 +133,7 @@ public final class CrateRewardsProbe {
         check(level.getEntitiesOfClass(ItemEntity.class, area).isEmpty(), "loot waits for the lid");
         level.getBlockState(POS).tick(level, POS, level.random);
         int ejected = level.getEntitiesOfClass(ItemEntity.class, area).size();
-        check(ejected >= 1 && ejected <= 3, "opening ejects the rewards");
+        check(ejected >= 1 && ejected <= 4, "opening ejects rewards and at most one bonus supply");
         level.getBlockState(POS).tick(level, POS, level.random);
         check(level.getEntitiesOfClass(ItemEntity.class, area).size() == ejected, "repeat tick does not duplicate loot");
     }

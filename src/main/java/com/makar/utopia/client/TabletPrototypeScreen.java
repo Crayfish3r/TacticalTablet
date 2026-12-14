@@ -61,6 +61,7 @@ final class TabletPrototypeScreen extends Screen {
     public boolean mouseClicked(double x, double y, int button) {
         var point = pick(x, y);
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && point != null) {
+            if (map.panel.tabletClick((int)point.x(),(int)point.y(),displayHeight,map)) return true;
             if (TabletMapView.overRecenter(point)) {
                 map.recenter();
                 return true;
@@ -112,6 +113,10 @@ final class TabletPrototypeScreen extends Screen {
     @Override
     public boolean mouseScrolled(double x, double y, double delta) {
         var point = pick(x, y);
+        if (point != null && !map.panel.isMap()) {
+            map.panel.scroll(point.x()-5,delta);
+            return true;
+        }
         if (!TabletMapView.overMap(point, displayHeight)) return false;
         map.zoom(point, displayHeight, delta);
         return true;

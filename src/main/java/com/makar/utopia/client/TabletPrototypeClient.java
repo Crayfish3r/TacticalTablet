@@ -52,6 +52,7 @@ public final class TabletPrototypeClient {
         mc.options.setCameraType(CameraType.FIRST_PERSON);
         mc.options.hideGui = false;
         mc.setScreen(new TabletPrototypeScreen(level.dimension()));
+        com.makar.utopia.shop.ContractNetwork.request(com.makar.utopia.shop.ContractNetwork.Action.OPEN,"",0);
     }
 
     static void pressUse() { MOTION.pressUse(System.nanoTime()); }
@@ -112,6 +113,7 @@ public final class TabletPrototypeClient {
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
         TabletMapState.clear();
+        ContractPanel.clear();
         reset();
     }
 

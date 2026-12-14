@@ -121,6 +121,19 @@ final class ShopCatalog {
             food("vodka", 600, 250),
             food("irp", 2000, 1000));
 
+    private static final List<Product> MEDICAL = List.of(
+            medicine("israeli_bandage", 3, 300),
+            medicine("sterile_gauze", 6, 150),
+            medicine("sam_splint", 1, 350),
+            medicine("cast_tape", 1, 200),
+            medicine("dr_stitch_suture", 3, 450),
+            medicine("cat7_tourniquet", 3, 300),
+            medicine("nar_mfak_kit", 1, 800),
+            medicine("meclizine", 1, 250),
+            medicine("pfizer_ibuprofen", 1, 250),
+            medicine("skin_stapler", 1, 600),
+            medicine("saline_iv_500ml", 1, 400));
+
     private static final List<Product> BLACK_MARKET = List.of(
             gun("scar_l", new GunSetup("AUTO", 30, true,
                     Map.of("GRIP", "tacz:oem_grip_cover", "LASER", "tacz:oem_side_cover"), List.of()), 18000, 10800),
@@ -180,7 +193,7 @@ final class ShopCatalog {
     static List<Product> purchases(Shop.Station station) {
         List<Product> stock = switch (station) {
             case HILL -> PRODUCTS;
-            case MEDICAL -> List.of();
+            case MEDICAL -> MEDICAL;
             case MARKET -> BLACK_MARKET;
         };
         return stock.stream().filter(product -> product.buyCents > 0 && !product.newStack().isEmpty()).toList();
@@ -288,6 +301,10 @@ final class ShopCatalog {
 
     private static Product food(String item, long buy, long sell) {
         return product(ShopMenu.Category.FOOD, "utopia:" + item, "", null, 1, buy, sell);
+    }
+
+    private static Product medicine(String item, int quantity, long buy) {
+        return product(ShopMenu.Category.GEAR, "moderndamage:" + item, "", null, quantity, buy, 0);
     }
 
     private static Product product(ShopMenu.Category category, String item, String variant, GunSetup setup,

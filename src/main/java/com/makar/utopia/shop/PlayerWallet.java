@@ -56,10 +56,20 @@ final class PlayerWallet {
     }
 
     static boolean commit(ServerPlayer player, Map<Integer, ItemStack> changes, long balance) {
+        return commit(player, changes, balance, null);
+    }
+
+    static CompoundTag journal(ServerPlayer player) {
+        return persisted(player).getCompound("UtopiaContracts");
+    }
+
+    static boolean commit(ServerPlayer player, Map<Integer, ItemStack> changes, long balance, CompoundTag journal) {
         if (balance < 0) return false;
         var data = persisted(player);
         if (!data.contains(CENTS, Tag.TAG_LONG) || data.getLong(CENTS) < 0) return false;
         long originalBalance = data.getLong(CENTS);
+        Tag previous = data.get("UtopiaContracts");
+        if (journal != null) data.put("UtopiaContracts", journal);
         var inventory = player.getInventory();
         Map<Integer, ItemStack> original = new HashMap<>();
         changes.forEach((slot, stack) -> {
@@ -70,6 +80,8 @@ final class PlayerWallet {
         if (!save(player)) {
             original.forEach(inventory::setItem);
             data.putLong(CENTS, originalBalance);
+            if (previous == null) data.remove("UtopiaContracts");
+            else data.put("UtopiaContracts", previous);
             return false;
         }
         inventory.setChanged();

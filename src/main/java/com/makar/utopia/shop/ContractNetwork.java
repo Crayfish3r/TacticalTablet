@@ -1,0 +1,91 @@
+package com.makar.utopia.shop;
+
+import com.makar.utopia.client.ContractPanel;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.fml.DistExecutor;
+import net.minecraftforge.network.NetworkDirection;
+import net.minecraftforge.network.NetworkRegistry;
+import net.minecraftforge.network.PacketDistributor;
+import net.minecraftforge.network.simple.SimpleChannel;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public final class ContractNetwork {
+    private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
+            ResourceLocation.fromNamespaceAndPath("utopia","contracts"), () -> "1", "1"::equals, "1"::equals);
+
+    public enum Action { OPEN, TAKE, CANCEL, CLAIM, TRACK }
+    public enum Status { OFFER, ACTIVE, READY, DONE }
+    public record Request(Action action, String id, long revision) {}
+    public record Card(String id, int trader, String title, String brief, int chapter, Status status, int step,
+                       List<String> lines, String reward, long expires, boolean tracked, int x, int z, int radius) {}
+    public record Board(long revision, List<Integer> reps, List<Card> cards, String notice, long now) {}
+
+    private ContractNetwork() {}
+
+    public static void register() {
+        CHANNEL.messageBuilder(Request.class, 0, NetworkDirection.PLAY_TO_SERVER)
+                .encoder((r,b) -> { b.writeEnum(r.action); b.writeUtf(r.id,32); b.writeLong(r.revision); })
+                .decoder(b -> new Request(b.readEnum(Action.class), b.readUtf(32), b.readLong()))
+                .consumerMainThread((r,c) -> {
+                    var p = c.get().getSender();
+                    if (p != null) Contracts.request(p,r);
+                }).add();
+        CHANNEL.messageBuilder(Board.class, 1, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(ContractNetwork::write).decoder(ContractNetwork::read)
+                .consumerMainThread((b,c) -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                        () -> () -> ContractPanel.receive(b))).add();
+    }
+
+    public static void request(Action action, String id, long revision) {
+        CHANNEL.sendToServer(new Request(action,id,revision));
+    }
+
+    static void send(ServerPlayer player, Board data) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), data);
+    }
+
+    private static void write(Board data, FriendlyByteBuf b) {
+        b.writeLong(data.revision);
+        for (int rep : data.reps) b.writeVarInt(rep);
+        b.writeVarInt(data.cards.size());
+        for (Card c : data.cards) {
+            b.writeUtf(c.id,32).writeByte(c.trader);
+            b.writeUtf(c.title,48).writeUtf(c.brief,180).writeVarInt(c.chapter).writeEnum(c.status);
+            b.writeVarInt(c.step).writeVarInt(c.lines.size());
+            for (String line : c.lines) b.writeUtf(line,128);
+            b.writeUtf(c.reward,160).writeLong(c.expires);
+            b.writeBoolean(c.tracked);
+            b.writeInt(c.x).writeInt(c.z).writeInt(c.radius);
+        }
+        b.writeUtf(data.notice,160).writeLong(data.now);
+    }
+
+    private static Board read(FriendlyByteBuf b) {
+        long version = b.readLong();
+        var reps = List.of(b.readVarInt(),b.readVarInt(),b.readVarInt());
+        int count = b.readVarInt();
+        if (count < 0 || count > 96) throw new IllegalArgumentException("Invalid contract count");
+        var cards = new ArrayList<Card>();
+        for (int i=0; i<count; i++) {
+            String id = b.readUtf(32);
+            int trader = b.readUnsignedByte();
+            String title = b.readUtf(48);
+            String brief = b.readUtf(180);
+            int chapter = b.readVarInt();
+            Status status = b.readEnum(Status.class);
+            int step = b.readVarInt(), size = b.readVarInt();
+            if (size < 1 || size > 8 || trader >= 3 || step < 0 || step > size)
+                throw new IllegalArgumentException("Invalid contract card");
+            var lines = new ArrayList<String>();
+            for (int j=0; j<size; j++) lines.add(b.readUtf(128));
+            cards.add(new Card(id,trader,title,brief,chapter,status,step,List.copyOf(lines),b.readUtf(160),
+                    b.readLong(),b.readBoolean(),b.readInt(),b.readInt(),b.readInt()));
+        }
+        return new Board(version,reps,List.copyOf(cards),b.readUtf(160),b.readLong());
+    }
+}

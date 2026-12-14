@@ -59,6 +59,15 @@ public final class Supplies {
         return stack.getItem() instanceof Drink || stack.getItem() instanceof Ration;
     }
 
+    public static void grantRespawnKit(ServerPlayer player) {
+        var inventory = player.getInventory();
+        inventory.placeItemBackInInventory(new ItemStack(Utopia.CROWBAR.get()));
+        inventory.placeItemBackInInventory(new ItemStack(CANNED_SALO.get()));
+        inventory.placeItemBackInInventory(new ItemStack(VODKA.get()));
+        inventory.placeItemBackInInventory(new ItemStack(HARDTACK.get(), 4));
+        inventory.placeItemBackInInventory(new ItemStack(ENERGY_DRINK.get()));
+    }
+
     private static final class Ration extends Item {
         Ration() { super(new Item.Properties().stacksTo(16)); }
 

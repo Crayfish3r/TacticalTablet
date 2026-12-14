@@ -53,6 +53,7 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
         }
 
         crowbar.wearFromOpening(stack, serverPlayer, hand);
+        com.makar.utopia.shop.Contracts.openCrate(serverPlayer, pos);
         return InteractionResult.CONSUME;
     }
 

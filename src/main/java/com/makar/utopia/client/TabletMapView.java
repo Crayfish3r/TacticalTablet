@@ -56,6 +56,7 @@ final class TabletMapView implements AutoCloseable {
     private static final int SHOP_PIN_SIZE = 5;
 
     private final TabletTerrain terrain;
+    final ContractPanel panel = new ContractPanel(-1);
     private final double[] intersections = new double[Polygon.MAX_VERTICES];
     private double scale = 2;
     private double centerX;
@@ -69,7 +70,7 @@ final class TabletMapView implements AutoCloseable {
     record Frame(double centerX, double centerZ, double scale, Vec3 marker, Vec3 player, float yaw,
                  MapNetwork.Geometry geometry, CityZone zone, int portSeconds, int tishinaSeconds,
                  int pierSeconds, int factorySeconds, List<ShopPin> shops, ShopPin hoveredShop,
-                 long terrainRevision) { }
+                 long terrainRevision, long contractsRevision) { }
 
     private record ShopPin(Shop.Station station, int x, int y, int anchorX, int anchorY) { }
 
@@ -121,6 +122,11 @@ final class TabletMapView implements AutoCloseable {
 
     void recenter() {
         followPlayer = true;
+    }
+
+    void focus(int x,int z) {
+        setCenter(x,z);
+        scale=1.5;
     }
 
     private void setCenter(double x, double z) {
@@ -185,10 +191,16 @@ final class TabletMapView implements AutoCloseable {
                 waves == null ? -1 : waves.seconds(waves.timers().pierTicks()),
                 waves == null ? -1 : waves.seconds(waves.timers().factoryTicks()),
                 shops, hoveredShop(shops, pointer, height),
-                terrain == null ? 0 : terrain.revision());
+                terrain == null ? 0 : terrain.revision(),panel.frameKey());
     }
 
     void render(GuiGraphics graphics, Frame frame, int height, int textureWidth, int textureHeight) {
+        if (!panel.isMap()) {
+            RenderSystem.disableDepthTest();
+            RenderSystem.disableCull();
+            panel.tablet(graphics,height);
+            return;
+        }
         int bottom = height;
         Projection projection = new Projection(frame.centerX, frame.centerZ, mapCenterY(height), frame.scale);
         float markerX = projection.x(frame.marker.x);
@@ -235,6 +247,20 @@ final class TabletMapView implements AutoCloseable {
                     if (district == MapDistrict.TISHINA) tishinaTimerOnMap = timerOnMap;
                 }
                 for (var shop : frame.shops) drawShopPin(graphics, shop);
+                var target = ContractPanel.tracked();
+                if (target != null && target.radius() > 0) {
+                    int x = Math.round(projection.x(target.x())), y = Math.round(projection.y(target.z()));
+                    int r = Math.max(6,(int)Math.round(target.radius()*frame.scale));
+                    int color = target.status()==com.makar.utopia.shop.ContractNetwork.Status.READY ? HILL_LINE : 0xffffcc54;
+                    if (x >= -r && x < WIDTH+r && y >= -r && y < bottom+r) {
+                        for (int i=0;i<64;i++) {
+                            int dx=(int)Math.round(r*Math.cos(i*Math.PI/32));
+                            int dy=(int)Math.round(r*Math.sin(i*Math.PI/32));
+                            graphics.fill(x+dx,y+dy,x+dx+2,y+dy+2,color);
+                        }
+                        graphics.drawCenteredString(Minecraft.getInstance().font,"◆",x,y-4,color);
+                    }
+                }
                 if (frame.hoveredShop != null) drawShopName(graphics, frame.hoveredShop, bottom);
                 graphics.flush();
             }
@@ -268,6 +294,7 @@ final class TabletMapView implements AutoCloseable {
                 (RECENTER_LEFT + RECENTER_RIGHT) / 2, 8, 0xffe5f4f2);
         Component north = Component.translatable("tablet.utopia.north");
         graphics.drawString(font, north, WIDTH - 9 - font.width(north), 8, 0xffd9e5e3);
+        panel.tablet(graphics,height);
     }
 
     private static List<ShopPin> shopPins(Projection projection, int bottom) {

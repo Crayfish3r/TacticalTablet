@@ -10,6 +10,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
 import net.minecraftforge.event.TickEvent;
@@ -60,8 +61,6 @@ public final class BanditEncountersProbe {
         check(!CityBoundaries.allowsBandits(level, 50, 0), "Hill sanctuary");
         check(BanditConfig.NEUTRAL_CHANCE.get() == 0.15 && BanditConfig.MARKET_CHANCE.get() == 0.50,
                 "default frequencies");
-        check(BanditLoot.ammoCount(147, 32) == 32 && BanditLoot.ammoCount(11, 64) == 6
-                && BanditLoot.ammoCount(0, 64) == 0, "ammo portion and item stack cap");
         RandomSource random = RandomSource.create(221);
         int masks = 0;
         for (int i = 0; i < 10_000; i++) if (BanditLoot.rollBalaclava(random)) masks++;
@@ -97,7 +96,8 @@ public final class BanditEncountersProbe {
 
         var weapon = first.getMainHandItem();
         var gun = IGun.getIGunOrNull(weapon);
-        int reserve = gun.getDummyAmmoAmount(weapon);
+        check(first.ammoPolicy() == TacticalNpcEntity.AmmoPolicy.INFINITE && !first.needCheckAmmo(),
+                "encounters have unlimited reloads");
         var ammoId = com.tacz.guns.api.TimelessAPI.getCommonGunIndex(gun.getGunId(weapon))
                 .orElseThrow().getGunData().getAmmoId();
         var box = new AABB(BlockPos.containing(first.position())).inflate(2);
@@ -109,8 +109,10 @@ public final class BanditEncountersProbe {
                 "actual equipped gun drops with player ammo handling");
         var ammo = items.stream().filter(stack -> stack.getItem() instanceof IAmmo).toList();
         check(ammo.size() == 1 && ammo.get(0).getCount() <= ammo.get(0).getMaxStackSize()
-                && ammo.get(0).getCount() == BanditLoot.ammoCount(reserve, ammo.get(0).getMaxStackSize())
+                && ammo.get(0).getCount() >= 3 && ammo.get(0).getCount() <= 12
                 && ((IAmmo) ammo.get(0).getItem()).getAmmoId(ammo.get(0)).equals(ammoId), "one stack of matching ammo");
+        check(items.stream().anyMatch(stack -> stack.is(Items.GUNPOWDER) && stack.getCount() >= 1
+                && stack.getCount() <= 3), "powder always drops");
         var maskId = net.minecraft.resources.ResourceLocation.tryParse("packengine:fracturepoint_balaclava_eyes_mouth");
         check(net.minecraftforge.registries.ForgeRegistries.ITEMS.containsKey(maskId), "balaclava is present in the modpack");
 

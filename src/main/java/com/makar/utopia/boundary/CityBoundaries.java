@@ -55,6 +55,7 @@ public final class CityBoundaries {
     private static final LevelResource SERVER_CONFIG_DIRECTORY = new LevelResource("serverconfig");
     private static final String PVP_VISIT = "utopiaPvpVisit";
     private static final String PENDING_HILL_SPAWN = "utopiaPendingHillSpawn";
+    private static final String PENDING_DEATH_KIT = "utopiaPendingDeathKit";
     private static final int HILL_SPAWN_SEARCH_LIMIT = 48;
     private static final Map<UUID, Presence> PLAYERS = new HashMap<>();
     private static LesetskConfig config;
@@ -80,6 +81,7 @@ public final class CityBoundaries {
         private final ZoneTimers timers;
         private Vec3 lastSafe;
         private boolean tabletPending;
+        private int spawnRetry;
         private CityZone sentZone;
         private boolean sentTimedExhausted;
 
@@ -140,11 +142,16 @@ public final class CityBoundaries {
     @SubscribeEvent
     public static void login(PlayerEvent.PlayerLoggedInEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player) || config == null) return;
-        if ((player.getPersistentData().getBoolean(PENDING_HILL_SPAWN) || firstJoin(player)) && !spawnOnHill(player)) return;
         long now = clock();
         Presence presence = new Presence(new ZoneTimers(now));
-        resumeVisit(player, presence.timers);
         PLAYERS.put(player.getUUID(), presence);
+        if ((player.getPersistentData().getBoolean(PENDING_HILL_SPAWN) || firstJoin(player))
+                && !spawnOnHill(player, presence)) return;
+        beginVisit(player, presence, now);
+    }
+
+    private static void beginVisit(ServerPlayer player, Presence presence, long now) {
+        resumeVisit(player, presence.timers);
         if (!observeWithBoundary(player, presence, now)) return;
         presence.tabletPending = true;
         grantTablet(player, presence);
@@ -162,9 +169,14 @@ public final class CityBoundaries {
         if (!event.isEndConquered()) {
             if (presence != null) {
                 presence.lastSafe = null;
+                presence.spawnRetry = 0;
                 presence.timers.observe(now, CityZone.OUTSIDE);
             }
-            if (!spawnOnHill(player)) return;
+            // PlayerList fires this event before the connection switches to the new ServerPlayer.
+            // Keep the request on the new player so even a disconnect before tick one is recoverable.
+            player.getPersistentData().putBoolean(PENDING_HILL_SPAWN, true);
+            player.getPersistentData().putBoolean(PENDING_DEATH_KIT, true);
+            return;
         }
         if (presence == null) return;
         if (!observeWithBoundary(player, presence, now)) return;
@@ -176,6 +188,7 @@ public final class CityBoundaries {
     @SubscribeEvent
     public static void dimensionChanged(PlayerEvent.PlayerChangedDimensionEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        if (player.getPersistentData().getBoolean(PENDING_HILL_SPAWN)) return;
         Presence presence = PLAYERS.get(player.getUUID());
         if (presence != null && observeWithBoundary(player, presence, clock())) synchronize(player, presence, true);
     }
@@ -194,7 +207,17 @@ public final class CityBoundaries {
     public static void tick(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer player)) return;
         Presence presence = PLAYERS.get(player.getUUID());
-        if (presence == null || !observeWithBoundary(player, presence, clock())) return;
+        if (presence == null) return;
+        if (player.getPersistentData().getBoolean(PENDING_HILL_SPAWN)) {
+            if (!player.isAlive() || player.connection.player != player) return;
+            if (presence.spawnRetry > 0) {
+                presence.spawnRetry--;
+                return;
+            }
+            if (spawnOnHill(player, presence)) beginVisit(player, presence, clock());
+            return;
+        }
+        if (!observeWithBoundary(player, presence, clock())) return;
         grantTablet(player, presence);
         synchronize(player, presence, false);
     }
@@ -343,28 +366,28 @@ public final class CityBoundaries {
         return Files.notExists(directory.resolve(file)) && Files.notExists(directory.resolve(file + "_old"));
     }
 
-    private static boolean spawnOnHill(ServerPlayer player) {
+    private static boolean spawnOnHill(ServerPlayer player, Presence presence) {
         ServerLevel level = player.serverLevel().getServer().getLevel(cityDimension);
         player.getPersistentData().putBoolean(PENDING_HILL_SPAWN, true);
         Vec3 destination = hillSpawn(level, player);
-        if (destination == null) {
-            Utopia.LOGGER.error("No safe Utopia Hill spawn for {} in {}. Check the hill and returnPoint in {}.",
-                    player.getGameProfile().getName(), cityDimension.location(), LesetskConfig.FILE_NAME);
-            player.connection.disconnect(Component.translatable("disconnect.utopia.no_safe_hill_spawn"));
-            return false;
+        if (destination != null) {
+            player.setDeltaMovement(Vec3.ZERO);
+            player.fallDistance = 0;
+            player.teleportTo(level, destination.x, destination.y, destination.z, player.getYRot(), player.getXRot());
         }
-
-        player.setDeltaMovement(Vec3.ZERO);
-        player.fallDistance = 0;
-        player.teleportTo(level, destination.x, destination.y, destination.z, player.getYRot(), player.getXRot());
-        if (player.serverLevel() != level || !insideHill(level, player.getX(), player.getZ())) {
-            Utopia.LOGGER.error("Could not teleport {} to the Utopia Hill spawn in {}.",
-                    player.getGameProfile().getName(), cityDimension.location());
-            player.connection.disconnect(Component.translatable("disconnect.utopia.no_safe_hill_spawn"));
+        if (destination == null || player.serverLevel() != level || !insideHill(level, player.getX(), player.getZ())) {
+            presence.spawnRetry = 100;
+            Utopia.LOGGER.warn("Retrying Hill spawn for {} in 5s. Destination: {}. Check {}.",
+                    player.getGameProfile().getName(), destination, LesetskConfig.FILE_NAME);
             return false;
         }
         player.connection.resetPosition();
         player.getPersistentData().remove(PENDING_HILL_SPAWN);
+        presence.lastSafe = destination;
+        if (player.getPersistentData().getBoolean(PENDING_DEATH_KIT)) {
+            player.getPersistentData().remove(PENDING_DEATH_KIT);
+            Supplies.grantRespawnKit(player);
+        }
         return true;
     }
 
@@ -484,6 +507,16 @@ public final class CityBoundaries {
 
     static Polygon district(MapDistrict district) {
         return config == null ? null : config.districts().get(district);
+    }
+
+    public static String contractArea(ServerLevel level, double x, double z) {
+        CityZone area = zoneAt(level, x, z);
+        if (area == CityZone.NEUTRAL && isBlackMarket(x, z)) return "MARKET";
+        if (area == CityZone.RED) {
+            var pier = district(MapDistrict.PIER);
+            return pier != null && pier.contains(x, z) ? "PIER" : "FACTORY";
+        }
+        return area.name();
     }
 
     private static CityZone zoneAt(ServerLevel level, double x, double z) {

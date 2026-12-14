@@ -3,6 +3,7 @@ package com.makar.utopia.boundary;
 import com.makar.utopia.Utopia;
 import com.makar.utopia.crate.CrateRewardsProbe;
 import com.makar.utopia.shop.ShopCatalogProbe;
+import com.makar.utopia.survival.Supplies;
 import com.mojang.authlib.GameProfile;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.core.BlockPos;
@@ -78,12 +79,28 @@ public final class ServerRulesProbe {
         check(player.blockPosition().equals(FIRST_POSITION), "returning player kept their location");
         post(new PlayerEvent.PlayerRespawnEvent(player, true));
         check(player.blockPosition().equals(FIRST_POSITION), "End return kept its vanilla location");
+        check(player.getInventory().countItem(Utopia.CROWBAR.get()) == 0, "no kit on login or End return");
 
         player.teleportTo(level.getServer().getLevel(Level.NETHER), 0.5, 80, 0.5, 0, 0);
+        var oldPlayer = player(level, "OldConnection");
+        player.connection.player = oldPlayer;
         post(new PlayerEvent.PlayerRespawnEvent(player, false));
+        CityBoundaries.tick(new TickEvent.PlayerTickEvent(TickEvent.Phase.END, player));
+        check(player.serverLevel() != level && player.getInventory().countItem(Utopia.CROWBAR.get()) == 0,
+                "wait until the connection points to the new player");
+        player.connection.player = player;
+        CityBoundaries.tick(new TickEvent.PlayerTickEvent(TickEvent.Phase.END, player));
         check(player.serverLevel() == level, "death returned to the city dimension");
         checkHill(config, player, "death respawn");
+        CityBoundaries.tick(new TickEvent.PlayerTickEvent(TickEvent.Phase.END, player));
+        post(new PlayerEvent.PlayerLoggedOutEvent(player));
+        post(new PlayerEvent.PlayerLoggedInEvent(player));
+        var inventory = player.getInventory();
+        check(inventory.countItem(Utopia.CROWBAR.get()) == 1 && inventory.countItem(Supplies.CANNED_SALO.get()) == 1
+                && inventory.countItem(Supplies.HARDTACK.get()) == 4 && inventory.countItem(Supplies.VODKA.get()) == 1
+                && inventory.countItem(Supplies.ENERGY_DRINK.get()) == 1, "one death kit across ticks and reconnect");
 
+        com.makar.utopia.shop.ContractServerProbe.verify(player);
         interactions(level, player);
         var attacker = player(level, "RulesAttacker");
         move(attacker, HILL_CENTER);

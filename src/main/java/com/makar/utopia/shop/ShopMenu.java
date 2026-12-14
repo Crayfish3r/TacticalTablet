@@ -47,6 +47,7 @@ public final class ShopMenu extends AbstractContainerMenu {
     private Result lastResult = Result.NONE;
     private long lastSyncTick = -1;
     private long lastBalance = -1;
+    private int reputation = -1;
     private List<Result> lastBuy = List.of();
     private Snapshot view;
 
@@ -116,12 +117,13 @@ public final class ShopMenu extends AbstractContainerMenu {
         if (amount != 1 || productId < 0 || productId >= catalog.size()) return Result.INVALID;
         var product = catalog.get(productId);
         long balance = PlayerWallet.balance(owner);
-        if (balance < product.buyCents()) return Result.NO_MONEY;
+        long price = ContractBook.price(product.buyCents(), Contracts.reputation(owner, trader.shop()));
+        if (balance < price) return Result.NO_MONEY;
         ItemStack purchase = product.newStack();
         if (purchase.isEmpty()) return Result.INVALID;
         var plan = new InventoryPlan(owner.getInventory());
         if (!plan.add(purchase)) return Result.NO_SPACE;
-        return PlayerWallet.commit(owner, plan.changes(), balance - product.buyCents())
+        return Contracts.purchase(owner, trader.shop(), product, plan, balance - price)
                 ? Result.BOUGHT : Result.SAVE_FAILED;
     }
 
@@ -147,7 +149,7 @@ public final class ShopMenu extends AbstractContainerMenu {
     }
 
     private Result buyStatus(ShopCatalog.Product product, long cents) {
-        if (cents < product.buyCents()) return Result.NO_MONEY;
+        if (cents < ContractBook.price(product.buyCents(), reputation)) return Result.NO_MONEY;
         var inventory = owner.getInventory();
         ItemStack stack = product.newStack();
         if (stack.isEmpty()) return Result.INVALID;
@@ -158,8 +160,10 @@ public final class ShopMenu extends AbstractContainerMenu {
     private boolean refresh() {
         lastSyncTick = owner.level().getGameTime();
         long cents = PlayerWallet.balance(owner);
+        int previous = reputation;
+        reputation = Contracts.reputation(owner, trader.shop());
         List<Result> buy = catalog.stream().map(product -> buyStatus(product, cents)).toList();
-        boolean changed = lastBalance != cents || !lastBuy.equals(buy);
+        boolean changed = previous != reputation || lastBalance != cents || !lastBuy.equals(buy);
         lastBalance = cents;
         lastBuy = buy;
         if (trader.shop() == Shop.Station.MEDICAL) return changed;
@@ -186,7 +190,7 @@ public final class ShopMenu extends AbstractContainerMenu {
         for (int id = 0; id < catalog.size(); id++) {
             var product = catalog.get(id);
             purchases.add(new Purchase(id, product.category(), product.newStack().copyWithCount(1),
-                    product.quantity(), product.buyCents(), lastBuy.get(id)));
+                    product.quantity(), ContractBook.price(product.buyCents(), reputation), lastBuy.get(id)));
         }
         List<Row> rows = new ArrayList<>();
         for (Offer offer : offers) {

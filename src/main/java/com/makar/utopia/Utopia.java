@@ -52,6 +52,8 @@ public final class Utopia {
     public static final RegistryObject<Block> DEATH_CRATE_MODEL = BLOCKS.register("death_crate",
             () -> new Block(BlockBehaviour.Properties.of().noOcclusion().noLootTable().noCollission()));
     public static final RegistryObject<Item> DOG_TAG = ITEMS.register("player_dog_tag", PlayerDeathLoot.DogTag::new);
+    public static final RegistryObject<Item> CONTRACT_CARGO = ITEMS.register("contract_cargo",
+            () -> new Item(new Item.Properties().stacksTo(1)));
 
     public static final RegistryObject<Item> TABLET = ITEMS.register("tablet", TabletItem::new);
     public static final RegistryObject<SoundEvent> CRATE_OPEN_1 = registerSound("industrial_crate.open_1");
@@ -78,6 +80,7 @@ public final class Utopia {
         Supplies.register(bus);
         bus.addListener(this::addCreativeItems);
         MapNetwork.register();
+        com.makar.utopia.shop.ContractNetwork.register();
     }
 
     private void addCreativeItems(BuildCreativeModeTabContentsEvent event) {

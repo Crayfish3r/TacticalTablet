@@ -1,0 +1,193 @@
+{
+  "points": {
+    "warehouse": {"x":132,"z":163,"radius":8},
+    "invoice": {"x":125,"z":177,"radius":7},
+    "check1": {"x":64,"z":-133,"radius":14},
+    "check2": {"x":30,"z":-222,"radius":12},
+    "courier": {"x":22,"z":-285,"radius":6},
+    "badge": {"x":27,"z":-296,"radius":6},
+    "house1": {"x":-6,"z":-211,"radius":12},
+    "house2": {"x":55,"z":-243,"radius":14},
+    "house3": {"x":88,"z":-315,"radius":12},
+    "cache": {"x":-5,"z":-326,"radius":7},
+    "pharmacy": {"x":38,"z":-309,"radius":13},
+    "clinic": {"x":-147,"z":132,"radius":11},
+    "post": {"x":-197,"z":-76,"radius":12},
+    "pier": {"x":41,"z":-454,"radius":15},
+    "factory": {"x":-545,"z":-62,"radius":15},
+    "ledger": {"x":-274,"z":-198,"radius":9},
+    "port": {"x":95,"z":149,"radius":18},
+    "market": {"x":-279,"z":-209,"radius":20},
+    "hill": {"x":60,"z":22,"radius":10},
+    "tishina": {"x":43,"z":-252,"radius":22},
+    "camp": {"x":-145,"z":128,"radius":15}
+  },
+  "jobs": [
+    {"id":"welcome","trader":"HILL","title":"Новенький","dollars":20,"reputation":15,"chapter":1,"reward":"utopia:canned_salo","amount":1,
+     "brief":"Бодян хочет убедиться, что ты умеешь пользоваться планшетом и знаешь, где искать помощь.",
+     "steps":[
+       {"kind":"TABLET","target":"*","text":"Откройте планшет","count":1},
+       {"kind":"TALK","target":"HILL","text":"Поговорите с Бодяном","count":1},
+       {"kind":"TALK","target":"MEDICAL","text":"Посетите Медика","count":1},
+       {"kind":"BUY","target":"moderndamage:israeli_bandage","text":"Купите у Медика израильские бандажи","count":2},
+       {"kind":"TALK","target":"HILL","text":"Вернитесь к Бодяну","count":1}]},
+    {"id":"beyond","trader":"HILL","title":"За пределами Холма","dollars":35,"reputation":25,"chapter":2,"reward":"utopia:energy_drink","amount":2,
+     "brief":"На складе Порта осталась накладная. Бодян надеется узнать из неё маршрут последнего рейса.",
+     "steps":[
+       {"kind":"ZONE","target":"PORT","text":"Доберитесь до Порта","count":1},
+       {"kind":"VISIT","target":"warehouse","text":"Посетите склад в Порту","count":1},
+       {"kind":"VISIT","target":"invoice","text":"Найдите накладную у склада","count":1,"cargo":"Складская накладная"},
+       {"kind":"HAND","target":"HILL","text":"Доставьте накладную Бодяну","count":1}]},
+    {"id":"missing","trader":"HILL","title":"Пропавшая поставка","dollars":60,"reputation":30,"chapter":3,
+     "brief":"Курьер пропал по дороге в «Тишину». Пройди его маршрут и найди жетон.",
+     "steps":[
+       {"kind":"VISIT","target":"check1","text":"Контрольная точка 1","count":1},
+       {"kind":"VISIT","target":"check2","text":"Контрольная точка 2","count":1},
+       {"kind":"VISIT","target":"courier","text":"Найдите последнее место курьера","count":1},
+       {"kind":"VISIT","target":"badge","text":"Заберите личный жетон","count":1,"cargo":"Жетон пропавшего курьера"}]},
+    {"id":"ties","trader":"HILL","title":"Старые связи","dollars":75,"reputation":40,"chapter":4,
+     "brief":"Бодян узнал жетон. На Чёрном рынке его знакомый передаст тебе письмо.",
+     "steps":[
+       {"kind":"ZONE","target":"MARKET","text":"Найдите Чёрный рынок","count":1},
+       {"kind":"TALK","target":"MARKET","text":"Поговорите с торговцем и получите конверт","count":1,"cargo":"Запечатанный конверт"},
+       {"kind":"ZONE","target":"HILL","text":"Вернитесь на Холм с конвертом","count":1}]},
+    {"id":"first","trader":"HILL","title":"Первая вылазка","dollars":15,"reputation":5,
+     "brief":"Проверь, что осталось в городских поставках. Для вскрытия нужна монтировка.",
+     "steps":[
+       {"kind":"OPEN","target":"*","text":"Вскройте промышленные ящики","count":3}]},
+    {"id":"junk","trader":"HILL","title":"Полезный мусор","dollars":50,"reputation":8,
+     "brief":"Собери порох из городских ящиков и добычи NPC.",
+     "steps":[
+       {"kind":"ITEM","target":"minecraft:gunpowder","text":"Принесите найденный порох","count":64}]},
+    {"id":"snacks","trader":"HILL","title":"Вкусняшки","dollars":20,"reputation":5,
+     "brief":"У Бодяна закончился запас галет. Ищи их в промышленных ящиках.",
+     "steps":[
+       {"kind":"ITEM","target":"utopia:hardtack","text":"Принесите найденные галеты","count":20}]},
+    {"id":"pressure","trader":"HILL","title":"Гипертония","dollars":30,"reputation":8,
+     "brief":"Ночной смене нужны энергетики из городских поставок.",
+     "steps":[
+       {"kind":"ITEM","target":"utopia:energy_drink","text":"Принесите найденные энергетики","count":3}]},
+    {"id":"tools","trader":"HILL","title":"Рабочий инструмент","dollars":12,"reputation":5,
+     "brief":"Бодян принимает даже изношенный инструмент из ящиков.",
+     "steps":[
+       {"kind":"ITEM","target":"utopia:crowbar","text":"Принесите найденные монтировки","count":2}]},
+    {"id":"stocks","trader":"HILL","title":"Складские остатки","dollars":30,"reputation":10,
+     "brief":"В Порт пришла партия груза. Проверь ящики в пределах района.",
+     "steps":[
+       {"kind":"OPEN","target":"PORT","text":"Вскройте ящики в Порту","count":5}]},
+    {"id":"patrol","trader":"HILL","title":"Обход района","dollars":25,"reputation":10,
+     "brief":"В «Тишине» давно никого не видели. Обойди три здания по порядку.",
+     "steps":[
+       {"kind":"VISIT","target":"house1","text":"Посетите здание №1","count":1},
+       {"kind":"VISIT","target":"house2","text":"Посетите здание №2","count":1},
+       {"kind":"VISIT","target":"house3","text":"Посетите здание №3","count":1}]},
+    {"id":"parcel","trader":"HILL","title":"Доставка","dollars":12,"reputation":5,
+     "brief":"Возьми у Бодяна посылку и передай её Медику при встрече.",
+     "steps":[
+       {"kind":"TALK","target":"HILL","text":"Получите посылку у Бодяна","count":1,"cargo":"Посылка Медика"},
+       {"kind":"HAND","target":"MEDICAL","text":"Передайте посылку Медику","count":1}]},
+    {"id":"haul","trader":"HILL","title":"Большая ходка","dollars":60,"reputation":20,"oneLife":true,
+     "brief":"Проверь десять ящиков и вернись живым. Смерть сбрасывает счётчик.",
+     "steps":[
+       {"kind":"OPEN","target":"*","text":"Вскройте ящики за одну жизнь","count":10}]},
+    {"id":"quiet","trader":"HILL","title":"Тихий район","dollars":35,"reputation":12,
+     "brief":"У северной окраины ЖК остался тайник. Принеси содержимое Бодяну.",
+     "steps":[
+       {"kind":"VISIT","target":"cache","text":"Найдите тайник в ЖК «Тишина»","count":1,"cargo":"Содержимое тайника"}]},
+    {"id":"sterile_gauze","trader":"MEDICAL","title":"Перевязочные материалы","dollars":12,"reputation":5,
+     "brief":"Помоги пополнить запас перевязочных материалов из городских ящиков.",
+     "steps":[
+       {"kind":"ITEM","target":"moderndamage:sterile_gauze","text":"Найдите в ящиках и принесите стерильную марлю","count":6}]},
+    {"id":"israeli_bandage","trader":"MEDICAL","title":"Медицинский резерв","dollars":15,"reputation":8,
+     "brief":"Медик принимает только бандажи из найденных поставок.",
+     "steps":[
+       {"kind":"ITEM","target":"moderndamage:israeli_bandage","text":"Найдите в ящиках и принесите израильские бандажи","count":3}]},
+    {"id":"pfizer_ibuprofen","trader":"MEDICAL","title":"Дефицит медикаментов","dollars":20,"reputation":10,
+     "brief":"В поставках иногда встречается ибупрофен. Нужны две упаковки.",
+     "steps":[
+       {"kind":"ITEM","target":"moderndamage:pfizer_ibuprofen","text":"Найдите в ящиках и принесите ибупрофен","count":2}]},
+    {"id":"saline_iv_500ml","trader":"MEDICAL","title":"Последний запас","dollars":18,"reputation":8,
+     "brief":"Принеси Медику физраствор из промышленного ящика.",
+     "steps":[
+       {"kind":"ITEM","target":"moderndamage:saline_iv_500ml","text":"Найдите в ящиках и принесите физраствор","count":1}]},
+    {"id":"pharmacy","trader":"MEDICAL","title":"Старая аптека","dollars":25,"reputation":10,
+     "brief":"Проверь адрес бывшей аптеки в ЖК «Тишина».",
+     "steps":[
+       {"kind":"VISIT","target":"pharmacy","text":"Осмотрите аптеку в «Тишине»","count":1}]},
+    {"id":"friend","trader":"MEDICAL","title":"Напарник","dollars":15,"reputation":8,
+     "brief":"Другой игрок должен подобрать брошенный тобой препарат Modern Damage Control рядом с тобой.",
+     "steps":[
+       {"kind":"GIFT","target":"*","text":"Бросьте медикамент другому игроку для подбора","count":1}]},
+    {"id":"med_box","trader":"MEDICAL","title":"Медицинский груз","dollars":40,"reputation":15,
+     "brief":"От лазарета в Лагере осталась посылка. Доставь её Медику.",
+     "steps":[
+       {"kind":"VISIT","target":"clinic","text":"Заберите груз в Лагере","count":1,"cargo":"Медицинский груз"}]},
+    {"id":"patients","trader":"MEDICAL","title":"Обход пациентов","dollars":35,"reputation":12,
+     "brief":"Медик ждёт отчёт о трёх точках. Посети каждую по порядку.",
+     "steps":[
+       {"kind":"VISIT","target":"post","text":"Осмотрите медпост","count":1},
+       {"kind":"VISIT","target":"clinic","text":"Осмотрите лазарет","count":1},
+       {"kind":"VISIT","target":"pharmacy","text":"Осмотрите аптеку","count":1}]},
+    {"id":"express","trader":"MEDICAL","title":"Срочная доставка","dollars":45,"reputation":15,"minutes":10,
+     "brief":"На доставку и возвращение к Медику даётся десять минут.",
+     "steps":[
+       {"kind":"TALK","target":"MEDICAL","text":"Заберите срочную посылку","count":1,"cargo":"Срочная посылка"},
+       {"kind":"HAND","target":"MARKET","text":"Передайте груз на Чёрном рынке","count":1}]},
+    {"id":"valuable","trader":"MEDICAL","title":"Ценный груз","dollars":85,"reputation":25,
+     "brief":"На Причале оставили медицинский кейс. Верни его Медику.",
+     "steps":[
+       {"kind":"VISIT","target":"pier","text":"Найдите кейс на Причале","count":1,"cargo":"Медицинский кейс"}]},
+    {"id":"tags","trader":"MARKET","title":"Чужая собственность","dollars":75,"reputation":15,
+     "brief":"Нужны личные жетоны трёх разных игроков. Свой жетон не подойдёт.",
+     "steps":[
+       {"kind":"TAGS","target":"*","text":"Принесите жетоны разных игроков","count":3}]},
+    {"id":"restricted","trader":"MARKET","title":"Закрытая территория","dollars":60,"reputation":15,"oneLife":true,
+     "brief":"За один выход побывай в обеих красных зонах и вернись живым.",
+     "steps":[
+       {"kind":"ZONE","target":"PIER","text":"Доберитесь до Причала","count":1},
+       {"kind":"ZONE","target":"FACTORY","text":"Посетите Завод","count":1}]},
+    {"id":"case","trader":"MARKET","title":"Потерянный кейс","dollars":90,"reputation":20,
+     "brief":"Со склада Завода пропал кейс. Принеси его на Чёрный рынок.",
+     "steps":[
+       {"kind":"VISIT","target":"factory","text":"Найдите кейс на Заводе","count":1,"cargo":"Секретный кейс"}]},
+    {"id":"documents","trader":"MARKET","title":"Без свидетелей","dollars":85,"reputation":20,"oneLife":true,
+     "brief":"Забери документы на Причале и вернись через «Тишину» за одну жизнь.",
+     "steps":[
+       {"kind":"VISIT","target":"pier","text":"Заберите документы на Причале","count":1,"cargo":"Документы"},
+       {"kind":"ZONE","target":"TISHINA","text":"Выйдите в ЖК «Тишина»","count":1}]},
+    {"id":"road","trader":"MARKET","title":"Дорога домой","dollars":100,"reputation":25,
+     "brief":"Проверь склад Завода и доставь груз заказчику.",
+     "steps":[
+       {"kind":"VISIT","target":"factory","text":"Найдите груз на Заводе","count":1,"cargo":"Заводской груз"},
+       {"kind":"ZONE","target":"MARKET","text":"Дойдите до Чёрного рынка","count":1}]},
+    {"id":"debt","trader":"MARKET","title":"Старый долг","dollars":55,"reputation":15,
+     "brief":"В районе рынка потеряна расписка. Найди её и верни владельцу.",
+     "steps":[
+       {"kind":"VISIT","target":"ledger","text":"Найдите долговую расписку","count":1,"cargo":"Расписка"}]},
+    {"id":"special","trader":"MARKET","title":"Особая доставка","dollars":120,"reputation":30,
+     "brief":"Доставь посылку на Холм и отметься в Лагере по пути обратно.",
+     "steps":[
+       {"kind":"TALK","target":"MARKET","text":"Получите посылку","count":1,"cargo":"Ценный груз"},
+       {"kind":"HAND","target":"HILL","text":"Доставьте её Бодяну","count":1},
+       {"kind":"ZONE","target":"CAMP","text":"Отметьтесь в Лагере","count":1}]},
+    {"id":"night","trader":"MARKET","title":"Ночная смена","dollars":75,"reputation":15,
+     "brief":"Ночью выйди на Причал и проверь поставки.",
+     "steps":[
+       {"kind":"NIGHT","target":"*","text":"Дождитесь ночи на Причале","count":1},
+       {"kind":"OPEN","target":"PIER","text":"Вскройте два ящика на Причале","count":2}]},
+    {"id":"collector","trader":"MARKET","title":"Коллекционер","dollars":130,"reputation":30,
+     "brief":"Собери коллекцию по пяти отметкам. На последней получишь полный комплект.",
+     "steps":[
+       {"kind":"VISIT","target":"port","text":"Отыщите фрагмент коллекции №1","count":1},
+       {"kind":"VISIT","target":"clinic","text":"Отыщите фрагмент коллекции №2","count":1},
+       {"kind":"VISIT","target":"cache","text":"Отыщите фрагмент коллекции №3","count":1},
+       {"kind":"VISIT","target":"pier","text":"Отыщите фрагмент коллекции №4","count":1},
+       {"kind":"VISIT","target":"factory","text":"Отыщите фрагмент коллекции №5","count":1,"cargo":"Собранная коллекция"}]},
+    {"id":"last","trader":"MARKET","title":"Последний рейс","dollars":180,"reputation":40,"oneLife":true,
+     "brief":"Провези груз с Завода через Причал. Смерть обнуляет маршрут.",
+     "steps":[
+       {"kind":"VISIT","target":"factory","text":"Заберите груз на Заводе","count":1,"cargo":"Особый груз"},
+       {"kind":"ZONE","target":"PIER","text":"Отметьтесь на Причале","count":1},
+       {"kind":"ZONE","target":"MARKET","text":"Вернитесь живым","count":1}]}
+  ]
+}

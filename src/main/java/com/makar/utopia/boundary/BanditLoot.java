@@ -1,49 +1,69 @@
 package com.makar.utopia.boundary;
 
+import com.tacz.guns.api.TimelessAPI;
 import com.tacz.guns.api.item.IGun;
 import com.tacz.guns.api.item.builder.AmmoItemBuilder;
+import com.tacz.guns.api.item.builder.AttachmentItemBuilder;
 import com.tacz.guns.api.item.nbt.GunItemDataAccessor;
 import dev.zuma.tacticalnpc.api.TacticalNpcWorldApi;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.RandomSource;
-import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraftforge.event.entity.living.LivingDropsEvent;
 import net.minecraftforge.registries.ForgeRegistries;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
 final class BanditLoot {
     private static final ResourceLocation BALACLAVA = ResourceLocation.fromNamespaceAndPath(
             "packengine", "fracturepoint_balaclava_eyes_mouth");
+    private static final List<ResourceLocation> ACCESSORIES = List.of("sight_okp7", "sight_t1", "sight_rmr_dot",
+            "light_extended_mag_1", "shotgun_extended_mag_1", "grip_td", "sight_coyote").stream()
+            .map(id -> ResourceLocation.fromNamespaceAndPath("tacz", id)).toList();
 
     private BanditLoot() { }
 
-    static List<ItemStack> roll(LivingEntity npc, UUID encounter) {
-        var drops = new ArrayList<ItemStack>(3);
-        TacticalNpcWorldApi.equippedWeapon(npc, encounter).ifPresent(equipped -> {
-            ItemStack weapon = equipped.stack();
-            var gun = IGun.getIGunOrNull(weapon);
-            int reserve = gun.getDummyAmmoAmount(weapon);
-            // Return the same gun and loaded magazine, with ordinary player ammo handling.
+    static void drop(LivingDropsEvent event, UUID encounter, boolean bandit) {
+        var npc = event.getEntity();
+        var random = npc.getRandom();
+        // Both encounter types suppress native equipment drops. Do not copy NPC-only reserves.
+        var equipped = TacticalNpcWorldApi.equippedWeapon(npc, encounter);
+        ItemStack weapon = equipped.map(TacticalNpcWorldApi.EquippedWeapon::stack)
+                .orElseGet(() -> npc.getMainHandItem().copy());
+        if (IGun.getIGunOrNull(weapon) != null) {
             clearNpcReserve(weapon);
             weapon.setCount(1);
-            drops.add(weapon);
-            if (reserve > 0) {
-                ItemStack ammo = AmmoItemBuilder.create().setId(equipped.ammoId()).build();
-                ammo.setCount(ammoCount(reserve, ammo.getMaxStackSize()));
-                if (!ammo.isEmpty()) drops.add(ammo);
-            }
+            add(event, weapon);
+        }
+        equipped.ifPresent(snapshot -> {
+            ItemStack ammo = AmmoItemBuilder.create().setId(snapshot.ammoId()).build();
+            if (!ammo.isEmpty()) add(event, ammo.copyWithCount(Math.min(ammo.getMaxStackSize(),
+                    random.nextIntBetweenInclusive(3, 12))));
         });
-        if (rollBalaclava(npc.getRandom())) {
-            var mask = ForgeRegistries.ITEMS.getValue(BALACLAVA);
-            if (mask != null) {
-                var stack = new ItemStack(mask);
-                if (!stack.isEmpty()) drops.add(stack);
+        var powder = new ItemStack(Items.GUNPOWDER, random.nextIntBetweenInclusive(1, 3));
+        com.makar.utopia.shop.Contracts.markFound(powder);
+        add(event, powder);
+        if (random.nextInt(4) == 0) {
+            var id = ACCESSORIES.get(random.nextInt(ACCESSORIES.size()));
+            if (TimelessAPI.getCommonAttachmentIndex(id).isPresent()) {
+                add(event, AttachmentItemBuilder.create().setId(id).build());
             }
         }
-        return drops;
+        if (bandit && rollBalaclava(random)) {
+            var mask = ForgeRegistries.ITEMS.getValue(BALACLAVA);
+            if (mask != null) add(event, new ItemStack(mask));
+        }
+    }
+
+    private static void add(LivingDropsEvent event, ItemStack stack) {
+        if (stack.isEmpty()) return;
+        var npc = event.getEntity();
+        var drop = new ItemEntity(npc.level(), npc.getX(), npc.getY(), npc.getZ(), stack);
+        drop.setDefaultPickUpDelay();
+        event.getDrops().add(drop);
     }
 
     static void clearNpcReserve(ItemStack weapon) {
@@ -51,10 +71,6 @@ final class BanditLoot {
         if (tag == null) return;
         tag.remove(GunItemDataAccessor.GUN_DUMMY_AMMO);
         tag.remove(GunItemDataAccessor.GUN_MAX_DUMMY_AMMO);
-    }
-
-    static int ammoCount(int reserve, int maxStackSize) {
-        return Math.min(maxStackSize, reserve / 2 + reserve % 2);
     }
 
     static boolean rollBalaclava(RandomSource random) {

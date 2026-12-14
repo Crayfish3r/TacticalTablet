@@ -2,7 +2,6 @@ package com.makar.utopia.boundary;
 
 import com.makar.utopia.Utopia;
 import com.makar.utopia.network.MapNetwork;
-import com.tacz.guns.api.item.IGun;
 import com.tacz.guns.api.item.gun.FireMode;
 import dev.zuma.tacticalnpc.api.SpawnMemberSpec;
 import dev.zuma.tacticalnpc.api.TacticalNpcWorldApi;
@@ -42,17 +41,17 @@ public final class RedZoneWaves {
     private static RedZoneWaves active;
 
     private enum Arms {
-        AK47("ak47", FireMode.AUTO, 90),
-        M16("m16a4", FireMode.BURST, 90),
-        AWM("ai_awp", FireMode.SEMI, 24);
+        AK47("ak47", FireMode.AUTO),
+        M16("m16a4", FireMode.BURST),
+        AWM("ai_awp", FireMode.SEMI);
 
         final SpawnMemberSpec spec;
         final FireMode mode;
 
-        Arms(String gun, FireMode mode, int reserve) {
+        Arms(String gun, FireMode mode) {
             this.mode = mode;
             spec = new SpawnMemberSpec(ResourceLocation.fromNamespaceAndPath("tacz", gun),
-                    TacticalNpcEntity.AmmoPolicy.FINITE, reserve, OrderState.Kind.DEFEND_AREA, 48, NpcDifficulty.HARD);
+                    TacticalNpcEntity.AmmoPolicy.INFINITE, 0, OrderState.Kind.DEFEND_AREA, 48, NpcDifficulty.HARD);
         }
     }
 
@@ -130,7 +129,7 @@ public final class RedZoneWaves {
             Arms arms = Arms.values()[random.nextInt(Arms.values().length)];
             var result = TacticalNpcWorldApi.spawn(new WorldNpcSpawnRequest(level, origin, random.nextFloat() * 360, 0,
                     arms.spec, arms.mode, TEAM, SKINS[random.nextInt(SKINS.length)], zone.encounter,
-                    feet -> allowsSpawn(zone, feet), player -> canAttack(zone, player), false, false));
+                    feet -> allowsSpawn(zone, feet), player -> canAttack(zone, player), false, true));
             if (result.success()) {
                 zone.defenders.add(result.npcId());
                 zone.cadence.spawned();
@@ -159,10 +158,7 @@ public final class RedZoneWaves {
         if (run == null || npc.level() != run.level) return;
         for (Defence zone : run.zones.values()) {
             if (!zone.defenders.contains(npc.getUUID()) || !TacticalNpcWorldApi.isOwnedBy(npc, zone.encounter)) continue;
-            for (var drop : event.getDrops()) {
-                var stack = drop.getItem();
-                if (IGun.getIGunOrNull(stack) != null) BanditLoot.clearNpcReserve(stack);
-            }
+            BanditLoot.drop(event, zone.encounter, false);
             return;
         }
     }

@@ -13,8 +13,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.level.GameRules;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.common.util.FakePlayer;
@@ -55,17 +53,17 @@ public final class BanditEncounters {
     }
 
     enum Loadout {
-        GLOCK("glock_17", FireMode.SEMI, 32),
-        UZI("uzi", FireMode.AUTO, 48),
-        AA12("aa12", FireMode.SEMI, 16);
+        GLOCK("glock_17", FireMode.SEMI),
+        UZI("uzi", FireMode.AUTO),
+        AA12("aa12", FireMode.SEMI);
 
         final SpawnMemberSpec spec;
         final FireMode mode;
 
-        Loadout(String gun, FireMode mode, int reserve) {
+        Loadout(String gun, FireMode mode) {
             this.mode = mode;
             spec = new SpawnMemberSpec(ResourceLocation.fromNamespaceAndPath("tacz", gun),
-                    TacticalNpcEntity.AmmoPolicy.FINITE, reserve, OrderState.Kind.DEFEND_AREA, 40,
+                    TacticalNpcEntity.AmmoPolicy.INFINITE, 0, OrderState.Kind.DEFEND_AREA, 40,
                     NpcDifficulty.DEFAULT);
         }
     }
@@ -197,14 +195,8 @@ public final class BanditEncounters {
         var npc = event.getEntity();
         var run = active;
         if (run == null || npc.level() != run.level || !run.bandits.containsKey(npc.getUUID())
-                || !TacticalNpcWorldApi.isOwnedBy(npc, run.encounter)
-                || !run.level.getGameRules().getBoolean(GameRules.RULE_DOMOBLOOT)) return;
-        var position = npc.position();
-        for (var stack : BanditLoot.roll(npc, run.encounter)) {
-            var item = new ItemEntity(run.level, position.x, position.y, position.z, stack);
-            item.setDefaultPickUpDelay();
-            event.getDrops().add(item);
-        }
+                || !TacticalNpcWorldApi.isOwnedBy(npc, run.encounter)) return;
+        BanditLoot.drop(event, run.encounter, true);
     }
 
     @SubscribeEvent

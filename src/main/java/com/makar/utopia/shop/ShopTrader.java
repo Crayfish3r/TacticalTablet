@@ -84,6 +84,7 @@ public final class ShopTrader extends PathfinderMob {
         }
         UUID session = UUID.randomUUID();
         long order = ++openedOrder;
+        Contracts.talk(serverPlayer, shop());
         NetworkHooks.openScreen(serverPlayer, new SimpleMenuProvider(
                 (id, inventory, ignored) -> new ShopMenu(id, inventory, this, session, order),
                 getType().getDescription()), buffer -> buffer.writeUUID(session));
