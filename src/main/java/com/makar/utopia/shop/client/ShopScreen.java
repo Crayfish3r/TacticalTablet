@@ -130,6 +130,10 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
             selected = -1;
             if (pending == 0) feedback = ShopMenu.Result.CHANGED;
         }
+        if (purchaseId>=0 && purchaseSelection()==null) {
+            purchaseId=-1;
+            infoPage=0;
+        }
         clampScroll();
     }
 
@@ -242,7 +246,7 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
             return;
         }
         int pages = pages(item);
-        text(graphics, Component.literal("Остаток "+item.lots()+" • ").append(item.icon().getHoverName()), x + 6, y + 5, w - (pages > 1 ? 64 : 12), item.lots()==0?ERROR:ACCENT);
+        text(graphics, Component.literal("Остаток "+item.lots()+" • ").append(item.icon().getHoverName()), x + 6, y + 5, w - (pages > 1 ? 64 : 12), ACCENT);
         if (pages > 1) right(graphics, Component.literal((infoPage + 1) + "/" + pages + "  >"),
                 x + w - 6, y + 5, 52, ACCENT);
         var lines = description(item);

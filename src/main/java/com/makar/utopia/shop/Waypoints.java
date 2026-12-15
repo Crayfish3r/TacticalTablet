@@ -1,0 +1,156 @@
+package com.makar.utopia.shop;
+
+import com.makar.utopia.client.MapMarkers;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.fml.DistExecutor;
+import net.minecraftforge.network.NetworkDirection;
+import net.minecraftforge.network.PacketDistributor;
+import net.minecraftforge.network.simple.SimpleChannel;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/** Private, dimension-scoped map coordinates. A request never loads or queries a remote chunk. */
+public final class Waypoints {
+    private static final String KEY="mapPins";
+    private static final int LIMIT=32;
+    private static SimpleChannel channel;
+    public record Pin(int x,int y,int z,int color,String title,boolean visible) {
+        public Pin(int x,int z,int color,String title,boolean visible) { this(x,0,z,color,title,visible); }
+    }
+    private record Edit(String dimension,Pin pin,boolean delete) {}
+    private record View(String dimension,List<Pin> pins) {}
+    private Waypoints() {}
+
+    static void register(SimpleChannel wire) {
+        channel=wire;
+        wire.messageBuilder(Edit.class,3,NetworkDirection.PLAY_TO_SERVER)
+                .encoder((r,b)->{b.writeUtf(r.dimension,128);write(r.pin,b);b.writeBoolean(r.delete);})
+                .decoder(b->new Edit(b.readUtf(128),read(b),b.readBoolean()))
+                .consumerMainThread((r,c)->handle(c.get().getSender(),r)).add();
+        wire.messageBuilder(View.class,4,NetworkDirection.PLAY_TO_CLIENT)
+                .encoder((v,b)->{
+                    b.writeUtf(v.dimension,128);
+                    b.writeVarInt(v.pins.size());
+                    for (Pin pin:v.pins) write(pin,b);
+                }).decoder(b->{
+                    String dim=b.readUtf(128);
+                    int n=b.readVarInt();
+                    if (n<0 || n>LIMIT) throw new IllegalArgumentException("Invalid waypoint count");
+                    List<Pin> pins=new ArrayList<>(n);
+                    for (int i=0;i<n;i++) pins.add(read(b));
+                    return new View(dim,List.copyOf(pins));
+                }).consumerMainThread((v,c)->DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                        ()->()->MapMarkers.receive(v.dimension,v.pins))).add();
+    }
+
+    private static void write(Pin pin,FriendlyByteBuf b) {
+        b.writeInt(pin.x).writeInt(pin.y).writeInt(pin.z).writeInt(pin.color);
+        b.writeUtf(pin.title,32).writeBoolean(pin.visible);
+    }
+    private static Pin read(FriendlyByteBuf b) {
+        return new Pin(b.readInt(),b.readInt(),b.readInt(),b.readInt(),b.readUtf(32),b.readBoolean());
+    }
+    public static void edit(String dim,Pin pin,boolean delete) { channel.sendToServer(new Edit(dim,pin,delete)); }
+
+    // Resolve Y once, on the server. Editing a title or receiving another snapshot never moves the pin.
+    private static int height(ServerPlayer p,int x,int z) {
+        var level=p.serverLevel();
+        if (com.makar.utopia.boundary.CityBoundaries.isLesetsk(level)) {
+            var goal=FieldWork.markerHeight(p,x,z);
+            if (goal!=null) return goal;
+            var scene=com.makar.utopia.boundary.Incidents.markerHeight(level,x,z);
+            if (scene!=null) return scene;
+            for (var shop:Shop.Station.values()) {
+                var at=shop.position();
+                if (at.getX()==x && at.getZ()==z) return at.getY();
+            }
+        }
+        var chunk=level.getChunkSource().getChunkNow(x>>4,z>>4);
+        if (chunk!=null) {
+            int surface=chunk.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,x&15,z&15)+1;
+            if (surface>level.getMinBuildHeight()) return surface;
+        }
+        return com.makar.utopia.boundary.CityBoundaries.isLesetsk(level)?74:level.getSeaLevel();
+    }
+
+    static void sync(ServerPlayer p) {
+        String dim=p.level().dimension().location().toString();
+        List<Pin> pins=new ArrayList<>();
+        var saved=PlayerWallet.journal(p);
+        var original=saved.getList(KEY,Tag.TAG_COMPOUND);
+        var list=original.copy();
+        boolean migrated=false;
+        for (int i=0;i<list.size() && pins.size()<LIMIT;i++) {
+            var n=list.getCompound(i);
+            if (!dim.equals(n.getString("dim"))) continue;
+            if (!n.contains("y",Tag.TAG_INT)) {
+                n.putInt("y",height(p,n.getInt("x"),n.getInt("z")));
+                migrated=true;
+            }
+            pins.add(new Pin(n.getInt("x"),n.getInt("y"),n.getInt("z"),
+                    n.getInt("rgb"),n.getString("title"),n.getBoolean("visible")));
+        }
+        if (migrated) {
+            var journal=saved.copy();
+            if (!journal.contains("mapPinsBefore044")) journal.put("mapPinsBefore044",original.copy());
+            journal.put(KEY,list);
+            if (!PlayerWallet.initialize(p) || !PlayerWallet.commit(p,Map.of(),PlayerWallet.balance(p),journal)) {
+                p.sendSystemMessage(Component.literal("Не удалось сохранить высоты меток"));
+                return;
+            }
+        }
+        channel.send(PacketDistributor.PLAYER.with(()->p),new View(dim,pins));
+    }
+
+    private static void handle(ServerPlayer p, Edit request) {
+        if (p==null || !People.viewing(p) || p.containerMenu!=p.inventoryMenu || !p.isAlive() || p.isSpectator()
+                || !p.level().dimension().location().toString().equals(request.dimension)) return;
+        Pin pin=request.pin;
+        if (pin.title.isBlank() || pin.title.chars().anyMatch(c->Character.isISOControl(c) || c==167)
+                || Math.abs((long)pin.x)>29999984 || Math.abs((long)pin.z)>29999984) return;
+        long tick=p.server.overworld().getGameTime();
+        if (tick<p.getPersistentData().getLong("utopiaNextPin")) return;
+        p.getPersistentData().putLong("utopiaNextPin",tick+3);
+        if (!PlayerWallet.initialize(p)) return;
+        var journal=PlayerWallet.journal(p).copy();
+        ListTag list=journal.getList(KEY,Tag.TAG_COMPOUND);
+        CompoundTag previous=null;
+        for (int i=0;i<list.size();i++) {
+            var entry=list.getCompound(i);
+            if (entry.getInt("x")==pin.x && entry.getInt("z")==pin.z && request.dimension.equals(entry.getString("dim"))) {
+                previous=entry;
+                list.remove(i);
+                break;
+            }
+        }
+        if (previous==null && request.delete) return;
+        if (!request.delete) {
+            if (list.size()>=LIMIT) {
+                p.displayClientMessage(Component.literal("Лимит меток — 32"),true);
+                return;
+            }
+            var n=new CompoundTag();
+            n.putString("dim",request.dimension);
+            n.putInt("x",pin.x); n.putInt("z",pin.z);
+            n.putInt("y",previous!=null && previous.contains("y",Tag.TAG_INT)?previous.getInt("y"):height(p,pin.x,pin.z));
+            n.putInt("rgb",pin.color|0xff000000);
+            n.putString("title",pin.title.strip());
+            n.putBoolean("visible",pin.visible);
+            list.add(n);
+        }
+        journal.put(KEY,list);
+        if (PlayerWallet.commit(p,Map.of(),PlayerWallet.balance(p),journal)) {
+            sync(p);
+            if (!request.delete && pin.visible) FieldWork.sound(p,com.makar.utopia.Utopia.BEEP);
+        }
+        else p.sendSystemMessage(Component.literal("Не удалось сохранить метку"));
+    }
+}

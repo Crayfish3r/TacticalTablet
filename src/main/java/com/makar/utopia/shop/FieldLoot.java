@@ -2,6 +2,7 @@ package com.makar.utopia.shop;
 
 import com.google.gson.JsonParser;
 import com.makar.utopia.Utopia;
+import com.makar.utopia.survival.SupplyRules;
 import com.makar.utopia.survival.Supplies;
 import net.minecraft.nbt.TagParser;
 import net.minecraft.resources.ResourceLocation;
@@ -36,6 +37,24 @@ public final class FieldLoot {
         } catch (Exception ex) { throw new IllegalStateException("Invalid field-stock.json",ex); }
     }
 
+    public static List<ItemStack> incident(Shop.Station station,RandomSource random) {
+        var items=new ArrayList<ItemStack>();
+        var food=Supplies.loot(random,SupplyRules.Source.INCIDENT);
+        if (!food.isEmpty()) items.add(food);
+        var meds=pools.get("doc");
+        var gear=pools.get("field");
+        if (station==Shop.Station.MEDICAL && !meds.isEmpty()) {
+            for (int i=0;i<2;i++) items.add(meds.get(random.nextInt(meds.size())).copy());
+        } else {
+            if (station==Shop.Station.HILL) items.add(new ItemStack(Supplies.IRP.get()));
+            if (!gear.isEmpty() && random.nextInt(100)<(station==Shop.Station.HILL?25:15))
+                items.add(gear.get(random.nextInt(gear.size())).copy());
+            else if (!meds.isEmpty()) items.add(meds.get(random.nextInt(meds.size())).copy());
+        }
+        items.forEach(Contracts::markFound);
+        return items;
+    }
+
     static ItemStack preset(ShopCatalog.Product product) {
         if (product.category()!=ShopMenu.Category.WEAPONS) return ItemStack.EMPTY;
         for (var item:pools.getOrDefault("hill",List.of())) {
@@ -56,6 +75,10 @@ public final class FieldLoot {
         else rewards.add(new ItemStack(Supplies.ENERGY_DRINK.get(),2));
         if (limited) rewards.add(new ItemStack(Supplies.CANNED_SALO.get(),2));
         else rewards.add(new ItemStack(QuestItem.MASTER_KEY.item()));
+        if (limited) {
+            var food=Supplies.loot(random,SupplyRules.Source.LIMITED);
+            if (!food.isEmpty()) rewards.add(food);
+        }
         rewards.forEach(Contracts::markFound);
         return rewards;
     }

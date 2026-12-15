@@ -33,6 +33,25 @@ final class PlayerWallet {
         return persisted(player).getLong(CENTS);
     }
 
+    static boolean retireTablet(ServerPlayer player) {
+        var inv=player.getInventory();
+        var changes=new HashMap<Integer,ItemStack>();
+        var archive=new CompoundTag();
+        for (int i=0;i<inv.getContainerSize();i++) {
+            var stack=inv.getItem(i);
+            if (!stack.is(Utopia.TABLET.get())) continue;
+            archive.put(Integer.toString(i),stack.save(new CompoundTag()));
+            changes.put(i,ItemStack.EMPTY);
+        }
+        if (changes.isEmpty()) return true;
+        if (!initialize(player)) return false;
+        var journal=journal(player).copy();
+        if (!journal.contains("legacyTabletBackup")) journal.put("legacyTabletBackup",archive);
+        if (!commit(player,changes,balance(player),journal)) return false;
+        player.inventoryMenu.broadcastChanges();
+        return true;
+    }
+
     static boolean initialize(ServerPlayer player) {
         var forgeData = player.getPersistentData();
         Tag previous = forgeData.get(Player.PERSISTED_NBT_TAG);

@@ -6,7 +6,7 @@ import java.util.List;
 final class DeliveryRules {
     static final List<String> IDS = List.of("welcome","beyond","missing","ties");
     enum Stage {
-        INTRO, DOC, OFFER, PORT, RETURN, ROUTE, MARKET, PICKUP, CARRY, CACHE, END;
+        INTRO, DOC, OFFER, PORT, RETURN, ROUTE, MARKET, PICKUP, CARRY, RECOVER, CACHE, CACHE_OFFER, END;
         int chapter() {
             return switch (this) {
                 case INTRO, DOC -> 1;
@@ -15,8 +15,24 @@ final class DeliveryRules {
                 default -> 4;
             };
         }
-        String id() { return this == CACHE ? "personal_cache" : IDS.get(chapter()-1); }
-        boolean offer() { return this == INTRO || this == OFFER || this == ROUTE; }
+        String id() { return this == CACHE || this == CACHE_OFFER ? "personal_cache" : IDS.get(chapter()-1); }
+        boolean offer() { return this == INTRO || this == OFFER || this == ROUTE || this == RECOVER || this == CACHE_OFFER; }
+        boolean timed() { return !offer() && this!=END; }
+        int minutes() {
+            if (this==CACHE || this==CACHE_OFFER) return 30;
+            return chapter()*15;
+        }
+        String owner() { return id().equals("ties")?"MARKET":"HILL"; }
+        Stage restart() {
+            return switch (this) {
+                case DOC -> INTRO;
+                case PORT, RETURN -> OFFER;
+                case MARKET, PICKUP -> ROUTE;
+                case CARRY -> RECOVER;
+                case CACHE -> CACHE_OFFER;
+                default -> throw new IllegalStateException(name());
+            };
+        }
     }
 
     static Stage migrate(int completed, int active, int step) {

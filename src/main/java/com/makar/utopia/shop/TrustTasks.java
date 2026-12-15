@@ -57,8 +57,10 @@ final class TrustTasks {
                 default -> e.intro();
             };
             var steps=List.of(e.task(),"Личная встреча • "+name(e.to()));
+            String reward="+"+e.rep()+" реп. • "+name(e.to());
+            if (status==Status.OFFER) reward+=" • "+e.minutes()+" мин";
             out.add(new Card(e.id(),ContractBook.TRADERS.indexOf(owner),e.title(),summary,0,status,
-                    done?2:status==Status.READY?1:0,steps,"+"+e.rep()+" реп. • "+name(e.to()),0,
+                    done?2:status==Status.READY?1:0,steps,reward,status==Status.ACTIVE || status==Status.READY?data.getLong(UNTIL):0,
                     !done && e.id().equals(journal.getString("track")),point.x(),point.z(),point.radius()));
         }
     }
@@ -66,19 +68,29 @@ final class TrustTasks {
     static final String PRIVATE="Спасибо, что не стал расспрашивать. Я лет десять искал, кому верить. А теперь знаю, кому могу доверить ответ.";
     static Delivery.Scene scene(State state) {
         var e=state.episode();
+        var cancel=new Delivery.Option("cancel_trust","[Отказ] Прервать поручение (−2 реп.)");
         if (state.phase()==Phase.OFFER) return new Delivery.Scene(e.intro()+"\n\n"+e.task()+". Награда — +"+e.rep()+" реп. • "+name(e.to()),
                 List.of(new Delivery.Option("accept","[Взять] Договорились.")));
-        if (state.phase()==Phase.ACTIVE) return new Delivery.Scene(e.task()+". Когда получится, дай знать.",List.of());
+        if (state.phase()==Phase.ACTIVE) return new Delivery.Scene(e.task()+". Срок — "+e.minutes()+" мин.",List.of(cancel));
         var answers=new ArrayList<Delivery.Option>();
         answers.add(new Delivery.Option("finish",e.answer()));
         if (e.id().equals("trust_letter")) answers.add(new Delivery.Option("private","Я подожду за дверью. Это семейное."));
         answers.add(new Delivery.Option("read","Посмотреть документ"));
+        answers.add(cancel);
         return new Delivery.Scene(e.discovery(),answers);
     }
 
     static boolean choose(ServerPlayer p,String id,String station,String action) {
         var journal=PlayerWallet.journal(p).copy();
         var current=state(journal);
+        if (action.equals("cancel_trust")) {
+            if (!current.running() || !current.at(station) || !current.episode().id().equals(id)
+                    || expired(journal,System.currentTimeMillis())) return false;
+            var episode=current.episode();
+            restart(journal,episode);
+            return Contracts.save(p,journal,new InventoryPlan(p.getInventory()),PlayerWallet.balance(p),"Поручение отменено"
+                    +Contracts.penalty(journal,Shop.Station.valueOf(episode.from()),Contracts.CANCEL_REPUTATION));
+        }
         boolean accepted=action.equals("accept");
         boolean ok=switch(action) {
             case "accept" -> accept(journal,id,station);

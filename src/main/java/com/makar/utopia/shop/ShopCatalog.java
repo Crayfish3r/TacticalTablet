@@ -178,8 +178,15 @@ final class ShopCatalog {
             attachment("grip_magpul_afg", 2500, 1350),
             attachment("grip_rk6", 2600, 1450));
 
-    private static final List<Product> SELLABLE = Stream.of(PRODUCTS, BLACK_MARKET, HILL_FOOD, List.of(
+    private static final List<Product> SELLABLE = Stream.of(PRODUCTS, BLACK_MARKET, MARKET_FOOD, List.of(
             gun("m16a4", "BURST", false, 0, 6500))).flatMap(List::stream).toList();
+
+    private static List<Product> withTag(List<Product> products, String tag, long cents) {
+        return Stream.concat(products.stream(), Stream.of(gear("utopia:"+tag,0,cents))).toList();
+    }
+    private static final List<Product> HILL_SALES = withTag(SELLABLE,"north_tag",800);
+    private static final List<Product> DOC_SALES = withTag(MEDICAL,"looter_tag",400);
+    private static final List<Product> MARKET_SALES = withTag(SELLABLE,"raider_tag",500);
 
     record Quote(long cents, boolean gun, ShopMenu.Result restriction) { }
 
@@ -214,11 +221,15 @@ final class ShopCatalog {
     }
 
     private static List<Product> accepted(Shop.Station station) {
-        return station == Shop.Station.MEDICAL ? MEDICAL : SELLABLE;
+        return switch (station) {
+            case HILL -> HILL_SALES;
+            case MEDICAL -> DOC_SALES;
+            case MARKET -> MARKET_SALES;
+        };
     }
 
     static Quote quote(Shop.Station station, ItemStack stack) {
-        if (stack.isEmpty()) return null;
+        if (stack.isEmpty() || com.makar.utopia.survival.Supplies.halfBar(stack)) return null;
         ResourceLocation item = ForgeRegistries.ITEMS.getKey(stack.getItem());
         for (Product product : accepted(station)) {
             if (!product.matches(stack, item)) continue;

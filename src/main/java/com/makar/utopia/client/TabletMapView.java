@@ -56,6 +56,11 @@ final class TabletMapView implements AutoCloseable {
     private static final int SHOP_PIN_SIZE = 5;
 
     private final TabletTerrain terrain;
+    final MapMarkers markers=new MapMarkers();
+    private record Contact(int x,int z,int color,String title) {}
+    private List<Contact> contacts=List.of();
+    private Projection displayed;
+    final PeoplePanel people=new PeoplePanel();
     final ContractPanel panel = new ContractPanel(-1);
     private final double[] intersections = new double[Polygon.MAX_VERTICES];
     private double scale = 2;
@@ -70,7 +75,7 @@ final class TabletMapView implements AutoCloseable {
     record Frame(double centerX, double centerZ, double scale, Vec3 marker, Vec3 player, float yaw,
                  MapNetwork.Geometry geometry, CityZone zone, int portSeconds, int tishinaSeconds,
                  int pierSeconds, int factorySeconds, List<ShopPin> shops, ShopPin hoveredShop,
-                 long terrainRevision, long contractsRevision) { }
+                 MapNetwork.Incident incident, boolean overIncident, long peopleRevision,long markerRevision,List<Contact> contacts,long terrainRevision, long contractsRevision) { }
 
     private record ShopPin(Shop.Station station, int x, int y, int anchorX, int anchorY) { }
 
@@ -162,7 +167,32 @@ final class TabletMapView implements AutoCloseable {
         return Math.max(midpoint - travel, Math.min(midpoint + travel, center));
     }
 
+    void markerMenu(TabletDisplayProjection.Point cursor,int height) {
+        if (displayed==null) return;
+        markers.menu((int)cursor.x(),(int)cursor.y(),(int)Math.floor(displayed.worldX(cursor.x())),
+                (int)Math.floor(displayed.worldZ(cursor.y())),height);
+    }
+
     void tick(ClientLevel level, LocalPlayer player) {
+        if (player.tickCount%5==0 && panel.isMap() && !people.shown) {
+            var next=new ArrayList<Contact>();
+            for (var entity:level.entitiesForRendering()) {
+                if (entity==player || !entity.isAlive() || entity.isInvisibleTo(player)
+                        || Math.hypot(entity.getX()-player.getX(),entity.getZ()-player.getZ())>128) continue;
+                if (entity instanceof net.minecraft.world.entity.player.Player other && !other.isSpectator()) {
+                    if (PeoplePanel.rows().stream().noneMatch(r->r.visible() && r.id().equals(other.getUUID())))
+                        next.add(new Contact(other.getBlockX(),other.getBlockZ(),0xff8fc7ff,other.getGameProfile().getName()));
+                } else if (entity instanceof net.minecraft.world.entity.LivingEntity
+                        && !(entity instanceof com.makar.utopia.shop.ShopTrader)) {
+                    var type=net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getKey(entity.getType());
+                    if (entity instanceof net.minecraft.world.entity.monster.Enemy
+                            || type!=null && (type.getNamespace().contains("npc") || type.getPath().contains("npc")))
+                        next.add(new Contact(entity.getBlockX(),entity.getBlockZ(),0xffff674e,"NPC"));
+                }
+                if (next.size()>=96) break;
+            }
+            contacts=List.copyOf(next);
+        }
         if (terrain != null) {
             terrain.tick(level, followPlayer ? player.getX() : centerX, followPlayer ? player.getZ() : centerZ);
         }
@@ -191,18 +221,23 @@ final class TabletMapView implements AutoCloseable {
                 waves == null ? -1 : waves.seconds(waves.timers().pierTicks()),
                 waves == null ? -1 : waves.seconds(waves.timers().factoryTicks()),
                 shops, hoveredShop(shops, pointer, height),
-                terrain == null ? 0 : terrain.revision(),panel.frameKey());
+                geometry==null?null:TabletMapState.incident,
+                TabletMapState.incident!=null && overMap(pointer,height)
+                        && TabletMapState.incident.area().contains(projection.worldX(pointer.x()),projection.worldZ(pointer.y())),
+                PeoplePanel.revision(),MapMarkers.revision(),contacts, terrain == null ? 0 : terrain.revision(),panel.frameKey());
     }
 
     void render(GuiGraphics graphics, Frame frame, int height, int textureWidth, int textureHeight) {
-        if (!panel.isMap()) {
+        if (people.shown || !panel.isMap()) {
             RenderSystem.disableDepthTest();
             RenderSystem.disableCull();
-            panel.tablet(graphics,height);
+            if (people.shown) people.render(graphics,height); else panel.tablet(graphics,height);
             return;
         }
         int bottom = height;
         Projection projection = new Projection(frame.centerX, frame.centerZ, mapCenterY(height), frame.scale);
+        displayed=projection;
+        markers.resetHits();
         float markerX = projection.x(frame.marker.x);
         float markerY = projection.y(frame.marker.z);
         String portTimer = formatTimer(frame.portSeconds);
@@ -235,6 +270,7 @@ final class TabletMapView implements AutoCloseable {
                 }
                 for (var entry : frame.geometry.districts().entrySet()) {
                     var district = entry.getKey();
+                    if (frame.incident!=null && frame.incident.area().equals(entry.getValue())) continue;
                     Component name = Component.translatable("tablet.utopia.zone." + district.id());
                     String timer = switch (district) {
                         case TISHINA -> tishinaTimer;
@@ -246,17 +282,58 @@ final class TabletMapView implements AutoCloseable {
                             district.color(), projection, bottom, markerX, markerY, frame.shops);
                     if (district == MapDistrict.TISHINA) tishinaTimerOnMap = timerOnMap;
                 }
-                for (var shop : frame.shops) drawShopPin(graphics, shop);
-                var broadcast=ContractPanel.broadcast();
+                for (var friend:PeoplePanel.rows()) if (friend.visible()
+                        && Math.hypot(friend.x()-frame.marker.x,friend.z()-frame.marker.z)<=128) {
+                    int x=Math.round(projection.x(friend.x()+0.5)),y=Math.round(projection.y(friend.z()+0.5));
+                    markers.hit(x,y,friend.x(),friend.z(),friend.name(),0xff57faca,false);
+                    graphics.fill(x-3,y-3,x+4,y+4,0xff0d2026);
+                    graphics.fill(x-2,y-2,x+3,y+3,0xff57faca);
+                    graphics.drawCenteredString(Minecraft.getInstance().font,friend.name(),x,y-14,0xff57faca);
+                }
+            }
+            for (var contact:frame.contacts) {
+                int x=Math.round(projection.x(contact.x+.5)),y=Math.round(projection.y(contact.z+.5));
+                graphics.fill(x-2,y-2,x+3,y+3,0xff071214);
+                graphics.fill(x-1,y-1,x+2,y+2,contact.color);
+                markers.hit(x,y,contact.x,contact.z,contact.title,contact.color,false);
+            }
+            graphics.flush();
+        } finally {
+            RenderSystem.disableScissor();
+        }
+
+        var reveals=new ArrayList<TabletDisplayTarget.Reveal>();
+        var target=ContractPanel.tracked();
+        var broadcast=ContractPanel.broadcast();
+        if (frame.geometry!=null) {
+            for (var shop:frame.shops) reveals.add(new TabletDisplayTarget.Reveal(shop.anchorX,shop.anchorY));
+            if (frame.incident!=null) reveals.add(new TabletDisplayTarget.Reveal(projection.x(frame.incident.x()),projection.y(frame.incident.z())));
+            if (target!=null && target.radius()>0) reveals.add(new TabletDisplayTarget.Reveal(projection.x(target.x()),projection.y(target.z())));
+            if (broadcast!=null) reveals.add(new TabletDisplayTarget.Reveal(projection.x(broadcast.x()),projection.y(broadcast.z())));
+        }
+        for (var pin:MapMarkers.pins()) reveals.add(new TabletDisplayTarget.Reveal(projection.x(pin.x()+.5),projection.y(pin.z()+.5)));
+        TabletDisplayTarget.fog(markerX,markerY,(float)frame.scale,height,reveals);
+        RenderSystem.enableScissor(0,0,textureWidth,clipTop);
+        try {
+            if (frame.geometry!=null) {
+                for (var shop:frame.shops) {
+                    var pos=shop.station.position();
+                    markers.hit(shop.x,shop.y,pos.getX(),pos.getZ(),Component.translatable(shop.station.titleKey()).getString(),
+                            shopColor(shop.station),false);
+                    drawShopPin(graphics,shop);
+                }
                 if (broadcast!=null) {
                     int bx=Math.round(projection.x(broadcast.x())), by=Math.round(projection.y(broadcast.z()));
+                    markers.hit(bx,by-12,broadcast.x(),broadcast.z(),"Эфир",ContractPanel.color(broadcast),false);
                     graphics.drawCenteredString(Minecraft.getInstance().font,"◉ ЭФИР",bx,by-16,ContractPanel.color(broadcast));
                 }
-                var target = ContractPanel.tracked();
                 if (target != null && target.radius() > 0) {
                     int x = Math.round(projection.x(target.x())), y = Math.round(projection.y(target.z()));
                     int r = Math.max(6,(int)Math.round(target.radius()*frame.scale));
                     int color = ContractPanel.color(target);
+                    if (x<9 || x>WIDTH-9 || y<MAP_TOP+10 || y>height-56)
+                        bearing(graphics,x,y,height,color,target.title(),target.x(),target.z());
+                    markers.hit(x,y,target.x(),target.z(),target.title(),color,false);
                     if (x >= -r && x < WIDTH+r && y >= -r && y < bottom+r) {
                         for (int i=0;i<64;i++) {
                             int dx=(int)Math.round(r*Math.cos(i*Math.PI/32));
@@ -266,13 +343,44 @@ final class TabletMapView implements AutoCloseable {
                         graphics.drawCenteredString(Minecraft.getInstance().font,"◆",x,y-4,color);
                     }
                 }
+                if (frame.incident!=null) {
+                    var i=frame.incident;
+                    var font=Minecraft.getInstance().font;
+                    int x=Math.round(projection.x(i.x())), y=Math.round(projection.y(i.z()))-25;
+                    markers.hit(x,y+25,i.x(),i.z(),i.title(),0xffff9662,false);
+                    int half=Math.max(font.width(i.title()),font.width(i.status()))/2+5;
+                    if (frame.overIncident) {
+                        x=WIDTH/2;
+                        y=MAP_TOP+5;
+                        half=Math.max(half,font.width(i.detail())/2+5);
+                    }
+                    if (x>=0 && x<WIDTH && y>=MAP_TOP-25 && y<bottom) {
+                        x=Math.max(half,Math.min(WIDTH-half,x));
+                        y=Math.max(MAP_TOP+3,Math.min(bottom-23,y));
+                        markers.hit(x,y+9,i.x(),i.z(),i.title(),0xffff9662,false);
+                        graphics.fill(x-half,y-3,x+half,y+(frame.overIncident?32:21),0xe0221816);
+                        graphics.drawCenteredString(font,i.title(),x,y,0xffff9662);
+                        graphics.drawCenteredString(font,i.status(),x,y+11,0xffffffff);
+                        if (frame.overIncident) graphics.drawCenteredString(font,i.detail(),x,y+22,0xffffdab3);
+                    }
+                }
                 if (frame.hoveredShop != null) drawShopName(graphics, frame.hoveredShop, bottom);
-                graphics.flush();
             }
-        } finally {
-            RenderSystem.disableScissor();
-        }
-
+            var face=Minecraft.getInstance().font;
+            for (var pin:MapMarkers.pins()) {
+                int x=Math.round(projection.x(pin.x()+.5)),y=Math.round(projection.y(pin.z()+.5));
+                if (x<0 || x>WIDTH || y<MAP_TOP || y>bottom) continue;
+                markers.hit(x,y,pin.x(),pin.z(),pin.title(),pin.color(),true);
+                markers.hit(x,y-12,pin.x(),pin.z(),pin.title(),pin.color(),true);
+                graphics.drawCenteredString(face,"◆",x,y-4,pin.color());
+                String label=face.plainSubstrByWidth(pin.title(),110);
+                int hw=face.width(label)/2+4;
+                graphics.fill(x-hw,y-18,x+hw,y-6,0xda071116);
+                graphics.drawCenteredString(face,label,x,y-16,pin.color());
+            }
+            graphics.flush();
+        } finally { RenderSystem.disableScissor(); }
+        graphics.fill(0,0,WIDTH,MAP_TOP,BACKGROUND);
         var font = Minecraft.getInstance().font;
         Component title = Component.translatable("tablet.utopia.map");
         graphics.drawString(font, title, 9, 8, 0xfff0f6f4);
@@ -299,7 +407,27 @@ final class TabletMapView implements AutoCloseable {
                 (RECENTER_LEFT + RECENTER_RIGHT) / 2, 8, 0xffe5f4f2);
         Component north = Component.translatable("tablet.utopia.north");
         graphics.drawString(font, north, WIDTH - 9 - font.width(north), 8, 0xffd9e5e3);
+        if (PeoplePanel.loads>0) {
+            graphics.fill(244,height-60,380,height-44,0xee17282c);
+            graphics.drawCenteredString(font,"Бодян • груз "+PeoplePanel.loads+"/3",312,height-56,0xffffce7e);
+        }
+        graphics.fill(316,height-41,380,height-23,0xee1b424a);
+        graphics.drawCenteredString(font,"Игроки",348,height-36,0xff9cf3dd);
         panel.tablet(graphics,height);
+        markers.draw(graphics);
+    }
+
+    private void bearing(GuiGraphics g,int x,int y,int height,int color,String title,int wx,int wz) {
+        double cx=WIDTH/2.0, cy=(MAP_TOP+height-54)/2.0;
+        double dx=x-cx,dz=y-cy;
+        double k=Math.min((cx-11)/Math.max(1,Math.abs(dx)),(cy-MAP_TOP-11)/Math.max(1,Math.abs(dz)));
+        int ax=(int)Math.round(cx+k*dx),ay=(int)Math.round(cy+k*dz);
+        int sector=Math.floorMod((int)Math.round(Math.atan2(dz,dx)*4/Math.PI),8);
+        String glyph=List.of("→","↘","↓","↙","←","↖","↑","↗").get(sector);
+        g.fill(ax-8,ay-8,ax+9,ay+9,0xf0101a1e);
+        g.renderOutline(ax-8,ay-8,17,17,color);
+        g.drawCenteredString(Minecraft.getInstance().font,glyph,ax,ay-4,color);
+        markers.hit(ax,ay,wx,wz,title,color,false);
     }
 
     private static List<ShopPin> shopPins(Projection projection, int bottom) {
@@ -411,6 +539,8 @@ final class TabletMapView implements AutoCloseable {
         for (var entry : geometry.districts().entrySet()) {
             fillZone(builder, entry.getValue(), projection, bottom, zoneFill(entry.getKey().color()));
         }
+        var incident=TabletMapState.incident;
+        if (incident!=null) fillZone(builder,incident.area(),projection,bottom,0x88fa5224);
         BufferBuilder.RenderedBuffer fill = builder.endOrDiscardIfEmpty();
         if (fill != null) BufferUploader.drawWithShader(fill);
 
@@ -422,6 +552,7 @@ final class TabletMapView implements AutoCloseable {
         for (var entry : geometry.districts().entrySet()) {
             outline(builder, entry.getValue(), projection, ZONE_STROKE_WIDTH, zoneTint(entry.getKey().color()));
         }
+        if (incident!=null) outline(builder,incident.area(),projection,1.8f,0xffff732e);
         outline(builder, geometry.perimeter(), projection, PERIMETER_STROKE_WIDTH, PERIMETER_LINE);
         BufferUploader.drawWithShader(builder.end());
     }
@@ -456,6 +587,8 @@ final class TabletMapView implements AutoCloseable {
         int labelHeight = font.lineHeight * (timer == null ? 1 : 2);
         Label label = findLabel(polygon, projection, bottom, width, labelHeight, markerX, markerY, shops);
         if (label == null) return false;
+        markers.hit(label.x,label.y+4,(int)Math.floor(projection.worldX(label.x)),
+                (int)Math.floor(projection.worldZ(label.y+4)),name.getString(),color,false);
         graphics.drawCenteredString(font, name, label.x, label.y, color);
         if (timer != null) graphics.drawCenteredString(font, timer, label.x, label.y + font.lineHeight, color);
         return true;

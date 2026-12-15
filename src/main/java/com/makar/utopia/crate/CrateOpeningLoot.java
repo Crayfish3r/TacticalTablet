@@ -1,6 +1,7 @@
 package com.makar.utopia.crate;
 
 import com.makar.utopia.Utopia;
+import com.makar.utopia.survival.SupplyRules;
 import com.makar.utopia.shop.Contracts;
 import com.makar.utopia.survival.Supplies;
 import com.makar.utopia.compat.FracturePointKevlar;
@@ -77,6 +78,11 @@ final class CrateOpeningLoot {
             }
             if (reward.is(Items.GUNPOWDER) || reward.is(Utopia.CROWBAR.get())) Contracts.markFound(reward);
             ejectStack(level, pos, facing, random, reward);
+        }
+        var extra=Supplies.loot(random,SupplyRules.Source.CRATE);
+        if (!extra.isEmpty()) {
+            Contracts.markFound(extra);
+            ejectStack(level,pos,facing,random,extra);
         }
         int roll = random.nextInt(10);
         ItemStack bonus = ItemStack.EMPTY;

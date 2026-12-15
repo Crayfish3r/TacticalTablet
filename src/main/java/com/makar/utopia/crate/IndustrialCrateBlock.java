@@ -41,6 +41,11 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
     @Override
     public InteractionResult use(BlockState state, Level level, BlockPos pos, Player player,
                                  InteractionHand hand, BlockHitResult hit) {
+        if (state.is(Utopia.INCIDENT_CRATE.get()) && state.getValue(LID)==Lid.CLOSED && level instanceof ServerLevel server
+                && !com.makar.utopia.boundary.Incidents.unlocked(server,pos)) {
+            player.displayClientMessage(net.minecraft.network.chat.Component.literal("Ящик закрыт. Доступен после зачистки, пока идёт сбор добычи"),true);
+            return InteractionResult.CONSUME;
+        }
         var stack = player.getItemInHand(hand);
         if (state.is(Utopia.LIMITED.get())) {
             if (state.getValue(LID)!=Lid.CLOSED || player.isSpectator()) return InteractionResult.PASS;
@@ -99,6 +104,9 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
         if (level.setBlock(pos, opened, UPDATE_ALL) && level.getBlockState(pos) == opened) {
             if (state.is(Utopia.LIMITED.get())) {
                 for (var item:com.makar.utopia.shop.FieldLoot.roll(random,true)) Block.popResource(level,pos.above(),item);
+            } else if (state.is(Utopia.INCIDENT_CRATE.get())) {
+                for (var item:com.makar.utopia.boundary.Incidents.claim(level,pos))
+                    Block.popResource(level,pos.above(),item);
             } else CrateOpeningLoot.eject(level, pos, opened.getValue(FACING), random);
         }
     }
@@ -120,7 +128,7 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
     }
 
     static boolean isClosed(BlockState state) {
-        return state.getBlock() instanceof IndustrialCrateBlock && state.getValue(LID) == Lid.CLOSED;
+        return state.getBlock() instanceof IndustrialCrateBlock && !state.is(Utopia.INCIDENT_CRATE.get()) && state.getValue(LID) == Lid.CLOSED;
     }
 
     static boolean isOpen(BlockState state) {

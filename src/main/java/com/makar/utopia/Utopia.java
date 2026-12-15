@@ -52,6 +52,9 @@ public final class Utopia {
                     .sized(0.875f, 0.6875f).clientTrackingRange(8).updateInterval(20).build("utopia:death_crate"));
     public static final RegistryObject<Block> DEATH_CRATE_MODEL = BLOCKS.register("death_crate",
             () -> new Block(BlockBehaviour.Properties.of().noOcclusion().noLootTable().noCollission()));
+    public static final RegistryObject<Item> RAIDER_TAG = ITEMS.register("raider_tag", () -> new Item(new Item.Properties()));
+    public static final RegistryObject<Item> NORTH_TAG = ITEMS.register("north_tag", () -> new Item(new Item.Properties()));
+    public static final RegistryObject<Item> LOOTER_TAG = ITEMS.register("looter_tag", () -> new Item(new Item.Properties()));
     public static final RegistryObject<Item> DOG_TAG = ITEMS.register("player_dog_tag", PlayerDeathLoot.DogTag::new);
     public static final RegistryObject<Item> CONTRACT_CARGO = ITEMS.register("contract_cargo",
             () -> new Item(new Item.Properties().stacksTo(1)));
@@ -64,12 +67,17 @@ public final class Utopia {
             LOCKED=registerSound("field.locked"), SCAN=registerSound("field.scan"), BEEP=registerSound("field.beep");
     public static final RegistryObject<Block> ANTENNA=BLOCKS.register("portable_signal_antenna",
             com.makar.utopia.shop.FieldBlock::new);
+    public static final RegistryObject<Block> PLACED_ANTENNA=BLOCKS.register("placed_antenna",
+            com.makar.utopia.shop.FieldBlock::new);
     public static final RegistryObject<Block> CARGO=BLOCKS.register("special_cargo",
             com.makar.utopia.shop.FieldBlock.Cargo::new);
     public static final RegistryObject<Item> RECEIVER=ITEMS.register("portable_signal_antenna",
             () -> new Item(new Item.Properties().stacksTo(8)));
     public static final RegistryObject<Item> PACKAGE=ITEMS.register("special_cargo",
             () -> new Item(new Item.Properties().stacksTo(1)));
+    public static final RegistryObject<Block> PINE=BLOCKS.register("pine_supply_crate",com.makar.utopia.crate.PineCrate::new);
+    public static final RegistryObject<IndustrialCrateBlock> INCIDENT_CRATE =
+            BLOCKS.register("incident_crate", IndustrialCrateBlock::new);
     public static final RegistryObject<IndustrialCrateBlock> LIMITED=BLOCKS.register("limited_crate",IndustrialCrateBlock::new);
     private static final RegistryObject<Item> LIMITED_ITEM=ITEMS.register("limited_crate",
             () -> new BlockItem(LIMITED.get(),new Item.Properties()));
@@ -96,6 +104,7 @@ public final class Utopia {
         Supplies.register(bus);
         bus.addListener(this::addCreativeItems);
         MapNetwork.register();
+        com.makar.utopia.shop.People.register();
         com.makar.utopia.shop.ContractNetwork.register();
     }
 
@@ -112,6 +121,12 @@ public final class Utopia {
             event.accept(Supplies.HARDTACK.get());
             event.accept(Supplies.ENERGY_DRINK.get());
             event.accept(Supplies.VODKA.get());
+            event.accept(Supplies.SNIKERS.get());
+            event.accept(Supplies.MONSTER_ORIGINAL.get());
+            event.accept(Supplies.MONSTER_WHITE.get());
+            event.accept(Supplies.MONSTER_VR45.get());
+            event.accept(Supplies.BALTYCA_9.get());
+            event.accept(Supplies.JACK_DANIELS.get());
             event.accept(Supplies.IRP.get());
         }
     }

@@ -31,7 +31,7 @@ import java.util.UUID;
 
 public final class RedZoneWaves {
     private static final String TEAM = "utopia_red_guard";
-    private static final ResourceLocation[] SKINS = {
+    static final ResourceLocation[] SKINS = {
             ResourceLocation.fromNamespaceAndPath(Utopia.MOD_ID, "textures/entity/military_1.png"),
             ResourceLocation.fromNamespaceAndPath(Utopia.MOD_ID, "textures/entity/military_2.png")
     };
@@ -131,6 +131,8 @@ public final class RedZoneWaves {
                     arms.spec, arms.mode, TEAM, SKINS[random.nextInt(SKINS.length)], zone.encounter,
                     feet -> allowsSpawn(zone, feet), player -> canAttack(zone, player), false, true));
             if (result.success()) {
+                DeathCause.identify(level.getEntity(result.npcId()),zone==zones.get(MapDistrict.PIER)
+                        ?DeathCause.Role.PIER:DeathCause.Role.FACTORY);
                 zone.defenders.add(result.npcId());
                 zone.cadence.spawned();
             } else if (result.status() == WorldNpcSpawnResult.Status.INVALID_WEAPON && reportedWeapons.add(arms)) {

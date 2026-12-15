@@ -11,6 +11,11 @@ public final class TabletMapState {
     private static MapNetwork.Geometry geometry;
     private static Sample sample;
     private static WaveSample waves;
+    static MapNetwork.Incident incident;
+
+    public static void setIncident(MapNetwork.Incident packet) {
+        incident=packet.area()==null?null:packet;
+    }
 
     record WaveSample(MapNetwork.WaveTimers timers, long receivedAt) {
         int seconds(int ticks) {
@@ -40,6 +45,7 @@ public final class TabletMapState {
 
     public static void setGeometry(MapNetwork.Geometry next, MapNetwork.Status status) {
         geometry = next;
+        incident = null;
         setStatus(status);
     }
 
@@ -72,5 +78,6 @@ public final class TabletMapState {
         geometry = null;
         sample = null;
         waves = null;
+        incident = null;
     }
 }

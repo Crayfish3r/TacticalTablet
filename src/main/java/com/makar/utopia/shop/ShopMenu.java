@@ -247,9 +247,11 @@ public final class ShopMenu extends AbstractContainerMenu {
     private void send(long reply, Result result) {
         List<Purchase> purchases = new ArrayList<>();
         for (int id = 0; id < catalog.size(); id++) {
+            var price=prices.get(id);
+            if (price.lots()<=0) continue;
             var product = catalog.get(id);
             purchases.add(new Purchase(id, product.category(), product.newStack().copyWithCount(1),
-                    product.quantity(),prices.get(id).cents(),prices.get(id).lots(),lastBuy.get(id)));
+                    product.quantity(),price.cents(),price.lots(),lastBuy.get(id)));
         }
         List<Row> rows = new ArrayList<>();
         for (Offer offer : offers) {

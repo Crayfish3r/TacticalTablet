@@ -39,6 +39,9 @@ final class TabletPrototypeScreen extends Screen {
 
     @Override
     public void removed() {
+        if (minecraft.player!=null && minecraft.getConnection()!=null)
+            com.makar.utopia.shop.People.send(com.makar.utopia.shop.People.Action.CLOSE,minecraft.player.getUUID(),"");
+        PeoplePanel.closeRoster();
         map.close();
         TabletDisplayTarget.release();
         TabletPrototypeClient.resetState();
@@ -46,21 +49,47 @@ final class TabletPrototypeScreen extends Screen {
 
     @Override
     public boolean keyPressed(int key, int scan, int modifiers) {
-        if (key == GLFW.GLFW_KEY_ESCAPE) onClose();
-        else if (minecraft.options.keyUse.matches(key, scan)) TabletPrototypeClient.pressUse();
+        if (map.markers.open() && key!=GLFW.GLFW_KEY_TAB) { map.markers.key(key); return true; }
+        if (map.people.shown && map.people.key(key)) return true;
+        if (key==GLFW.GLFW_KEY_ESCAPE) onClose();
+        if (key==GLFW.GLFW_KEY_TAB) TabletPrototypeClient.pressUse();
         return true;
     }
 
     @Override
     public boolean keyReleased(int key, int scan, int modifiers) {
-        if (minecraft.options.keyUse.matches(key, scan)) TabletPrototypeClient.releaseUse();
+        if (key==GLFW.GLFW_KEY_TAB) TabletPrototypeClient.releaseUse();
+        return true;
+    }
+
+    @Override
+    public boolean charTyped(char c,int modifiers) {
+        if (map.markers.open()) map.markers.type(c);
+        else if (map.people.shown) map.people.type(c);
         return true;
     }
 
     @Override
     public boolean mouseClicked(double x, double y, int button) {
         var point = pick(x, y);
+        if (button==GLFW.GLFW_MOUSE_BUTTON_RIGHT && map.panel.isMap() && !map.people.shown
+                && TabletMapView.overMap(point,displayHeight) && point.y()<displayHeight-20) {
+            draggingMap=false;
+            map.markerMenu(point,displayHeight);
+            return true;
+        }
+        if (map.markers.open()) {
+            if (point!=null && button==GLFW.GLFW_MOUSE_BUTTON_LEFT) map.markers.click((int)point.x(),(int)point.y());
+            else map.markers.close();
+            return true;
+        }
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && point != null) {
+            if (!map.people.shown && map.panel.isMap() && point.x()>=316 && point.x()<380
+                    && point.y()>=displayHeight-41 && point.y()<displayHeight-23) {
+                map.people.toggle();
+                return true;
+            }
+            if (map.people.shown) { map.people.click((int)point.x(),(int)point.y(),displayHeight); return true; }
             if (map.panel.tabletClick((int)point.x(),(int)point.y(),displayHeight,map)) return true;
             if (TabletMapView.overRecenter(point)) {
                 map.recenter();
@@ -73,7 +102,6 @@ final class TabletPrototypeScreen extends Screen {
                 return true;
             }
         }
-        if (minecraft.options.keyUse.matchesMouse(button)) TabletPrototypeClient.pressUse();
         return true;
     }
 
@@ -100,19 +128,18 @@ final class TabletPrototypeScreen extends Screen {
 
     @Override
     public boolean mouseReleased(double x, double y, int button) {
-        boolean use = minecraft.options.keyUse.matchesMouse(button);
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && draggingMap) {
-            if (use && !movedDrag && TabletMapView.overMap(pick(x, y), displayHeight)) onClose();
             draggingMap = false;
             dragPoint = null;
         }
-        if (use) TabletPrototypeClient.releaseUse();
         return true;
     }
 
     @Override
     public boolean mouseScrolled(double x, double y, double delta) {
         var point = pick(x, y);
+        if (map.markers.open()) return true;
+        if (map.people.shown) { map.people.scroll(delta); return true; }
         if (point != null && !map.panel.isMap()) {
             map.panel.scroll(point.x()-5,delta);
             return true;

@@ -15,7 +15,7 @@ public final class SupplyPricesProbe {
         var hill = SupplyPrices.HILL_FOOD;
         var market = SupplyPrices.MARKET_FOOD;
         var meds = SupplyPrices.MEDICINE;
-        check(market.stream().map(SupplyPrices.Offer::price).toList().equals(List.of(400,75,700,600,2200)),
+        check(market.stream().map(SupplyPrices.Offer::price).toList().equals(List.of(400,75,700,600,300,800,900,1200,300,2400,2200)),
                 "market prices");
         check(meds.stream().map(SupplyPrices.Offer::buyback).toList()
                 .equals(List.of(50,10,175,100,75,50,400,125,125,300,200)), "medic per-unit buyback");

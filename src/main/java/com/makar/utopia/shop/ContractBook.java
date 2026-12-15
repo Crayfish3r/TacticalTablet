@@ -25,7 +25,16 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs) {
         public boolean story() { return chapter > 0; }
         public Step step(int n) { return n < steps.size() ? steps.get(n) : null; }
         public boolean expired(long acceptedDay, long until, long now) {
-            return !story() && acceptedDay != day(now) || until > 0 && now >= until;
+            return deadlinePassed(until,now);
+        }
+        public int duration() {
+            if (minutes > 0) return Math.max(15,Math.min(90,minutes));
+            return switch (QuestType.of(id)) {
+                case EASY -> 15;
+                case HARD -> 60;
+                case RARE -> 90;
+                default -> 35;
+            };
         }
         public Progress advance(Progress before, Kind event, String key, int amount) {
             Step current = step(before.step);
@@ -53,7 +62,13 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs) {
         return Math.max(1, (cents * (100 - discount(rep)) + 50) / 100);
     }
 
-    public static long day(long millis) { return Math.floorDiv(millis + 7_200_000L, 86_400_000L); }
+    static final long MINUTE=60_000L, ROTATION=180*MINUTE;
+    private static final long OFFSET=120*MINUTE;
+
+    public static long day(long millis) { return Math.floorDiv(millis + OFFSET, 86_400_000L); }
+    static long rotationAt(long millis) { return Math.floorDiv(millis + OFFSET,ROTATION); }
+    static long rotationEnd(long rotation) { return (rotation+1)*ROTATION-OFFSET; }
+    static boolean deadlinePassed(long until,long now) { return until>0 && now>=until; }
 
     public static ContractBook parse(String json) {
         var book = new Gson().fromJson(json, ContractBook.class);
@@ -109,7 +124,7 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs) {
         return null;
     }
 
-    // Outside the random draw to preserve the original nine daily offers.
+    // Outside the random draw to preserve the original nine board offers.
     static final Map<String,String> PARTNER = Map.of("delivery_hill","HILL","delivery_doc","MEDICAL","delivery_market","MARKET");
     static final Set<String> FIELD=Set.of("signal_hill","signal_market","cold_chain","signal_event");
     static final Set<String> SALVAGE=Set.of("relay_fuse","clinic_power");
@@ -146,7 +161,12 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs) {
     }
 
     private static Job field(String id,String trader,String title,int pay,int rep,String brief,String start) {
-        return new Job(id,trader,title,brief,0,pay,rep,false,id.equals("cold_chain")?18:0,null,0,
+        int minutes=switch (id) {
+            case "cold_chain" -> 18;
+            case "signal_market" -> 60;
+            default -> 45;
+        };
+        return new Job(id,trader,title,brief,0,pay,rep,false,minutes,null,0,
                 List.of(new Step(Kind.FIELD,"*",1,start,null),new Step(Kind.FIELD,"*",1,"Найти особый груз и нажать ПКМ",null)));
     }
 
@@ -162,13 +182,13 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs) {
                 0,17,6,false,0,null,0,List.of(new Step(Kind.ITEM,"utopia:industrial_battery",1,"Принести найденный аккумулятор",null))));
         all.add(field("signal_hill","HILL","Частота Бодяна",42,9,
                 "Частота $4. Купи антенну в снаряжении. Отдай груз или вскрой сам. Отмена без возврата.",
-                "ПКМ антенной на крыше «Тишины» • 18 с"));
+                "Установите антенну у метки • 18 с"));
         all.add(field("signal_market","MARKET","Частота Спектра",58,12,
-                "Частота $6. Антенна продаётся отдельно. Груз в красной зоне. Сдай или вскрой сам. Отмена без возврата.",
-                "ПКМ антенной на крыше «Тишины» • 18 с"));
-        all.add(field("cold_chain","MEDICAL","Холодовая цепь",38,10,
-                "Осмотри место перегрузки в Лагере. По маркировке найди термоконтейнер и довези его Доку за 18 минут.",
-                "Лагерь • Shift + ПКМ пустой рукой по блоку у метки"));
+                "Частота $6. Антенна продаётся отдельно. Тайник по сигналу. Сдай или вскрой сам. Отмена без возврата.",
+                "Установите антенну у метки • 18 с"));
+        all.add(field("cold_chain","MEDICAL","Частота Дока",38,10,
+                "Установи антенну у метки, забери термоконтейнер и довези его Доку за 18 минут.",
+                "Установите антенну у метки • 18 с"));
         all.add(field("signal_event","MARKET","Открытый эфир",65,13,
                 "Один груз для всех. Спектр выкупит закрытую партию. Можно вскрыть её самостоятельно.",
                 "Антенна на крыше «Тишины» • 18 с"));
@@ -185,14 +205,14 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs) {
         return new ContractBook(Map.copyOf(places),List.copyOf(all));
     }
 
-    public List<Job> rotation(UUID player, long day) {
+    public List<Job> rotation(UUID player, long period) {
         var result = new ArrayList<Job>();
         for (String trader : TRADERS) {
             var pool = new ArrayList<Job>();
             for (Job job : jobs) if (!job.story() && !FIELD.contains(job.id()) && !SALVAGE.contains(job.id())
                     && !PARTNER.containsKey(job.id()) && trader.equals(job.trader)) pool.add(job);
             Collections.shuffle(pool, new Random(player.getMostSignificantBits() ^ player.getLeastSignificantBits()
-                    ^ (day * 0x9E3779B97F4A7C15L) ^ trader.hashCode()));
+                    ^ (period * 0x9E3779B97F4A7C15L) ^ trader.hashCode()));
             result.addAll(pool.subList(0, 3));
         }
         return result;

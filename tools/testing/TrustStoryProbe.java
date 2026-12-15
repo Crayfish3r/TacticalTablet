@@ -20,7 +20,8 @@ public final class TrustStoryProbe {
         for (var c:cards) {
             check(c.id().length()<=32 && c.title().length()<=48 && c.brief().length()<=180
                     && c.lines().stream().allMatch(l->l.length()<=128),"packet bounds "+c.id());
-            check(c.radius()>0 && c.expires()==0 && c.step()<=c.lines().size(),"tracking "+c.id());
+            boolean running=c.status()==ContractNetwork.Status.ACTIVE || c.status()==ContractNetwork.Status.READY;
+            check(c.radius()>0 && (c.expires()>0)==running && c.step()<=c.lines().size(),"tracking "+c.id());
             check(QuestType.of(c.id())==QuestType.TRUST && !c.reward().contains("$"),"reward");
         }
         var state=state(journal);

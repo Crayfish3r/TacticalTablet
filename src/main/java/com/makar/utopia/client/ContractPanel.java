@@ -128,7 +128,8 @@ public final class ContractPanel {
     void tablet(GuiGraphics g,int h) {
         if (tab!=0) {
             g.fill(0,0,384,h,BG);
-            long count=board==null ? 0 : board.cards().stream().filter(c->active(c) && c.chapter()==0 && !personal(c) && !c.id().equals("broadcast")).count();
+            long count=board==null ? 0 : board.cards().stream().filter(c->active(c) && c.chapter()==0 && !personal(c)
+                    && QuestType.of(c.id())!=QuestType.EVENT).count();
             text(g,tab==1 ? "ПОРУЧЕНИЯ    "+count+"/3" : "РЕПУТАЦИЯ",8,7,160,GOLD);
             if (tab==1) draw(g,5,21,374,h-44);
             else reputation(g);
@@ -203,11 +204,14 @@ public final class ContractPanel {
 
     private String footer(Card c) {
         if (c.status()==Status.DONE) return "Завершено";
-        if (personal(c)) return "Без срока • через разговор";
-        if (c.status()==Status.READY) return "Сдача у торговца • "+NAMES[c.trader()];
-        if (c.chapter()>0) return "Цена выживания • Глава "+c.chapter();
+        if (c.expires()==0) return "Лично • "+NAMES[c.trader()];
         long left=Math.max(0,(c.expires()-board.now()-Util.getMillis()+received)/1000);
-        return "До окончания  %02d:%02d:%02d".formatted(left/3600,left/60%60,left%60);
+        String label=switch (c.status()) {
+            case OFFER -> "Обновление через";
+            case READY -> "Сдать за";
+            default -> "Осталось";
+        };
+        return label+"  %02d:%02d:%02d".formatted(left/3600,left/60%60,left%60);
     }
 
     private void details(GuiGraphics g,Card c) {
@@ -250,7 +254,8 @@ public final class ContractPanel {
         if (trader>=0 && c.status()==Status.READY) titles.add("Сдать");
         else titles.add(c.tracked()?"Снять":"Следить");
         if (trader<0 && c.radius()>0) titles.add("Карта");
-        if (trader>=0 && c.chapter()==0) titles.add(c.id().equals(confirm) && Util.getMillis()<confirmUntil?"Точно?":"Отказ");
+        if (trader>=0 && c.chapter()==0 && (QuestType.of(c.id())!=QuestType.EVENT || c.status()==Status.READY))
+            titles.add(c.id().equals(confirm) && Util.getMillis()<confirmUntil?"−2 реп.?":"Отказ");
         return titles;
     }
 

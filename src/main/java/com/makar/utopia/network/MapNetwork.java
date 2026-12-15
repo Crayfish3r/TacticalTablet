@@ -25,7 +25,7 @@ public final class MapNetwork {
     public static final int MAX_DIMENSION_LENGTH = 128;
     private static final int MAX_DISTRICT_ID_LENGTH = 32;
     private static final int MAX_DISTRICTS = MapDistrict.values().length;
-    private static final String VERSION = "6";
+    private static final String VERSION = "8";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(Utopia.MOD_ID, "map"), () -> VERSION, VERSION::equals, VERSION::equals);
 
@@ -39,11 +39,43 @@ public final class MapNetwork {
     /** A negative value means that district is unavailable in this world. */
     public record WaveTimers(int pierTicks, int factoryTicks) { }
 
+    public record Incident(Polygon area,String title,String status,String detail,int x,int z) {}
+    public static void sendIncident(ServerPlayer player,Incident info) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),info);
+    }
+
     private record Snapshot(Geometry geometry, Status status) { }
 
     private MapNetwork() { }
 
+    private record Arrival(boolean ready,String reason) {}
+    public static void died(ServerPlayer player,String reason) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(()->player),new Arrival(false,reason));
+    }
+    public static void arrived(ServerPlayer player) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(()->player),new Arrival(true,""));
+    }
+
     public static void register() {
+        CHANNEL.messageBuilder(Arrival.class,4,NetworkDirection.PLAY_TO_CLIENT)
+                .encoder((r,b)->{b.writeBoolean(r.ready);b.writeUtf(r.reason,96);})
+                .decoder(b->new Arrival(b.readBoolean(),b.readUtf(96)))
+                .consumerMainThread((r,c)->DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                        ()->()->com.makar.utopia.client.SpawnCurtain.receive(r.ready,r.reason))).add();
+        CHANNEL.messageBuilder(Incident.class,3,NetworkDirection.PLAY_TO_CLIENT)
+                .encoder((i,b) -> {
+                    b.writeBoolean(i.area!=null);
+                    if (i.area!=null) {
+                        writePolygon(b,i.area);
+                        b.writeUtf(i.title,64).writeUtf(i.status,80).writeUtf(i.detail,96);
+                        b.writeInt(i.x).writeInt(i.z);
+                    }
+                })
+                .decoder(b -> b.readBoolean()?new Incident(readPolygon(b),b.readUtf(64),b.readUtf(80),b.readUtf(96),b.readInt(),b.readInt())
+                        :new Incident(null,"","","",0,0))
+                .consumerMainThread((packet,context) -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                        () -> () -> TabletMapState.setIncident(packet)))
+                .add();
         CHANNEL.messageBuilder(Snapshot.class, 0, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(MapNetwork::encodeSnapshot)
                 .decoder(MapNetwork::decodeSnapshot)

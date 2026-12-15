@@ -17,10 +17,16 @@ final class SupplyPrices {
             new Offer("hardtack", 1, 75, 25),
             new Offer("energy_drink", 1, 700, 300),
             new Offer("vodka", 1, 600, 250),
+            new Offer("snikers", 1, 300, 100),
+            new Offer("monster_original", 1, 800, 300),
+            new Offer("monster_white", 1, 900, 350),
+            new Offer("monster_vr45", 1, 1200, 450),
+            new Offer("baltyca_9", 1, 300, 100),
+            new Offer("jack_daniels", 1, 2400, 750),
             // Contents cost $24 on the market. Sealed and unpacked buyback are equal.
             new Offer("irp", 1, 2200, 850));
 
-    static final List<Offer> HILL_FOOD = MARKET_FOOD.stream().map(Offer::halfPrice).toList();
+    static final List<Offer> HILL_FOOD = MARKET_FOOD.stream().filter(o -> !o.id.equals("jack_daniels")).map(Offer::halfPrice).toList();
 
     static final List<Offer> MEDICINE = List.of(
             new Offer("israeli_bandage", 3, 300, 50),

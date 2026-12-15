@@ -22,8 +22,6 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.OwnableEntity;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.projectile.Projectile;
-import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -57,6 +55,9 @@ public final class CityBoundaries {
     private static final String PENDING_HILL_SPAWN = "utopiaPendingHillSpawn";
     private static final String PENDING_DEATH_KIT = "utopiaPendingDeathKit";
     private static final int HILL_SPAWN_SEARCH_LIMIT = 48;
+    private static final java.util.List<BlockPos> SAFE_SPAWNS=java.util.List.of(
+            new BlockPos(35,84,29),new BlockPos(43,84,35),new BlockPos(42,84,19),
+            new BlockPos(46,84,45),new BlockPos(41,84,44),new BlockPos(41,84,41));
     private static final Map<UUID, Presence> PLAYERS = new HashMap<>();
     private static LesetskConfig config;
     private static ResourceKey<Level> cityDimension;
@@ -80,7 +81,7 @@ public final class CityBoundaries {
     private static final class Presence {
         private final ZoneTimers timers;
         private Vec3 lastSafe;
-        private boolean tabletPending;
+        private Vec3 reserved;
         private int spawnRetry;
         private CityZone sentZone;
         private boolean sentTimedExhausted;
@@ -110,6 +111,8 @@ public final class CityBoundaries {
                         + loaded.dimension() + ": " + spot.toShortString());
             }
         }
+        level.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_SHOWDEATHMESSAGES)
+                .set(false,event.getServer());
         config = loaded;
         cityDimension = dimension;
         geometry = new MapNetwork.Geometry(loaded.dimension(), loaded.perimeter(), loaded.hill(), loaded.port(), loaded.districts());
@@ -153,8 +156,7 @@ public final class CityBoundaries {
     private static void beginVisit(ServerPlayer player, Presence presence, long now) {
         resumeVisit(player, presence.timers);
         if (!observeWithBoundary(player, presence, now)) return;
-        presence.tabletPending = true;
-        grantTablet(player, presence);
+        MapNetwork.arrived(player);
         MapNetwork.sendGeometry(player, geometry, status(presence.timers));
         markSent(presence);
         notifyPvp(player, presence.timers);
@@ -180,8 +182,6 @@ public final class CityBoundaries {
         }
         if (presence == null) return;
         if (!observeWithBoundary(player, presence, now)) return;
-        presence.tabletPending = true;
-        grantTablet(player, presence);
         synchronize(player, presence, true);
     }
 
@@ -218,7 +218,6 @@ public final class CityBoundaries {
             return;
         }
         if (!observeWithBoundary(player, presence, clock())) return;
-        grantTablet(player, presence);
         synchronize(player, presence, false);
     }
 
@@ -227,6 +226,14 @@ public final class CityBoundaries {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         Presence presence = PLAYERS.get(player.getUUID());
         if (presence == null) return;
+        if (!player.server.isHardcore()) {
+            MapNetwork.died(player,DeathCause.describe(player,event.getSource()));
+            // Supply vanilla with the final destination before it constructs the replacement player.
+            var level=player.server.getLevel(cityDimension);
+            presence.reserved=preferredSpawn(level,player);
+            if (presence.reserved!=null)
+                player.setRespawnPosition(cityDimension,BlockPos.containing(presence.reserved),0,true,false);
+        }
         presence.timers.observe(clock(), CityZone.OUTSIDE);
         synchronize(player, presence, false);
     }
@@ -245,6 +252,10 @@ public final class CityBoundaries {
 
         ServerPlayer attacker = playerOwner(source.getEntity());
         if (attacker == null) attacker = playerOwner(source.getDirectEntity());
+        if (attacker!=null && com.makar.utopia.shop.People.friends(player,attacker)) {
+            event.setCanceled(true);
+            return;
+        }
         if (attacker != null && attacker.isCreative()) return;
         if (attacker != null && attacker != player) {
             if (pvpProtected(player, zone) || pvpProtected(attacker, zoneAt(attacker))) event.setCanceled(true);
@@ -263,7 +274,7 @@ public final class CityBoundaries {
 
     private static boolean pvpProtected(ServerPlayer player, CityZone zone) {
         if (zone.sanctuary()) return true;
-        if (zone.gracePeriod() == 0) return false;
+        if (zone.gracePeriod() == 0 || Incidents.inside(player.serverLevel(),player.getX(),player.getZ())) return false;
         Presence presence = PLAYERS.get(player.getUUID());
         if (presence == null) return true;
         presence.timers.observe(clock(), zone);
@@ -369,11 +380,18 @@ public final class CityBoundaries {
     private static boolean spawnOnHill(ServerPlayer player, Presence presence) {
         ServerLevel level = player.serverLevel().getServer().getLevel(cityDimension);
         player.getPersistentData().putBoolean(PENDING_HILL_SPAWN, true);
-        Vec3 destination = hillSpawn(level, player);
+        Vec3 destination=presence.reserved;
+        presence.reserved=null;
+        if (destination==null || !isSafe(level,player,destination,true)) destination=preferredSpawn(level,player);
+        if (destination==null) {
+            Utopia.LOGGER.warn("All designated Hill spawns obstructed. Trying checked Hill fallback.");
+            destination=hillSpawn(level,player);
+        }
         if (destination != null) {
             player.setDeltaMovement(Vec3.ZERO);
             player.fallDistance = 0;
-            player.teleportTo(level, destination.x, destination.y, destination.z, player.getYRot(), player.getXRot());
+            if (player.serverLevel()!=level || player.distanceToSqr(destination)>0.01)
+                player.teleportTo(level,destination.x,destination.y,destination.z,player.getYRot(),player.getXRot());
         }
         if (destination == null || player.serverLevel() != level || !insideHill(level, player.getX(), player.getZ())) {
             presence.spawnRetry = 100;
@@ -389,6 +407,25 @@ public final class CityBoundaries {
             Supplies.grantRespawnKit(player);
         }
         return true;
+    }
+
+    private static Vec3 preferredSpawn(ServerLevel level,ServerPlayer player) {
+        var candidates=new java.util.ArrayList<>(SAFE_SPAWNS);
+        java.util.Collections.shuffle(candidates);
+        Vec3 shared=null;
+        for (var point:candidates) {
+            // Accept coordinates describing feet or the full floor block immediately underneath.
+            for (var pos:java.util.List.of(point,point.above())) {
+                Vec3 dest=Vec3.atBottomCenterOf(pos);
+                if (!insideHill(level,dest.x,dest.z) || !isSafe(level,player,dest,true)) continue;
+                if (shared==null) shared=dest;
+                if (level.players().stream().anyMatch(p->p!=player && p.isAlive() && !p.isSpectator()
+                        && p.distanceToSqr(dest)<1.0)) continue;
+                if (PLAYERS.values().stream().noneMatch(p->dest.equals(p.reserved))) return dest;
+            }
+        }
+        // If every safe slot is busy, prefer a known good floor over an unrelated random column.
+        return shared;
     }
 
     private static Vec3 hillSpawn(ServerLevel level, ServerPlayer player) {
@@ -559,21 +596,5 @@ public final class CityBoundaries {
 
     private static void notifyPvp(ServerPlayer player, ZoneTimers timers) {
         if (timers.consumeNotice()) player.displayClientMessage(Component.translatable("message.utopia.damage_enabled"), true);
-    }
-
-    private static void grantTablet(ServerPlayer player, Presence presence) {
-        if (!presence.tabletPending || !player.isAlive()) return;
-        Inventory inventory = player.getInventory();
-        if (player.getOffhandItem().is(Utopia.TABLET.get())
-                || inventory.items.stream().anyMatch(stack -> stack.is(Utopia.TABLET.get()))) {
-            presence.tabletPending = false;
-            return;
-        }
-        int freeSlot = inventory.getFreeSlot();
-        if (freeSlot >= 0) {
-            inventory.setItem(freeSlot, new ItemStack(Utopia.TABLET.get()));
-            inventory.setChanged();
-            presence.tabletPending = false;
-        }
     }
 }

@@ -10,6 +10,14 @@ import net.minecraftforge.fml.common.Mod;
 @Mod.EventBusSubscriber(modid = Utopia.MOD_ID, bus = Mod.EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
 public final class TabletPrototypeResources {
     private TabletPrototypeResources() { }
+    static net.minecraft.client.renderer.ShaderInstance fog;
+
+    @SubscribeEvent public static void shaders(net.minecraftforge.client.event.RegisterShadersEvent event)
+            throws java.io.IOException {
+        event.registerShader(new net.minecraft.client.renderer.ShaderInstance(event.getResourceProvider(),
+                net.minecraft.resources.ResourceLocation.fromNamespaceAndPath(Utopia.MOD_ID,"tablet_fog"),
+                com.mojang.blaze3d.vertex.DefaultVertexFormat.POSITION_TEX), shader -> fog=shader);
+    }
     @SubscribeEvent public static void reload(RegisterClientReloadListenersEvent event) {
         event.registerReloadListener(TabletPrototypeModel.INSTANCE);
     }

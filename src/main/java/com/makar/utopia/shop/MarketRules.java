@@ -1,23 +1,56 @@
 package com.makar.utopia.shop;
 
 import java.util.Set;
+import java.util.random.RandomGenerator;
 
 final class MarketRules {
     static final long PERIOD=1_800_000L;
+    static final long RESTOCK=900_000L;
     static final Set<String> RARE=Set.of("cz75","tec_9","taurus943","glock_17","m1866","ak47","m700","22wmr",
             "762x39","30_06","scope_reap_ir","scope_standard_8x","scope_mk5hd","mrad");
     static final Set<String> MEDICAL=Set.of("israeli_bandage","nar_mfak_kit","pfizer_ibuprofen","cast_tape","skin_stapler","meclizine");
-    record Policy(int normal,int pack,int orders) {
-        int initial() { return orders>1 ? 0 : normal; }
+    record Policy(int normal,int pack,int orders,boolean passive) {
+        int initial(RandomGenerator random) {
+            if (orders>1) return 0;
+            int lots=normal/pack;
+            return Math.min(normal,random.nextInt(Math.max(1,(lots+1)/2),lots+1)*pack);
+        }
     }
-    record Stock(int count,long tick) {}
-    static Policy policy(String owner,String name,int unit) {
-        if (RARE.contains(name)) return new Policy(unit*2,unit,owner.equals("MARKET")?4:2);
-        if (MEDICAL.contains(name)) return new Policy(unit*3,unit,1);
-        return new Policy(unit*8,unit,0);
+    record Stock(int count,long tick,long passiveTick) {
+        Stock(int count,long tick) { this(count,tick,0); }
     }
-    static int available(Policy p,Stock stock,long tick) {
-        long elapsed=Math.min(10000,Math.max(0,tick-stock.tick));
+    static Policy policy(String owner,String category,String name,int unit) {
+        if (Set.of("monster_white","monster_original","snikers").contains(name))
+            return new Policy(unit*2,unit,2,false);
+        if (name.equals("monster_vr45") || name.equals("jack_daniels")) return new Policy(unit,unit,3,false);
+        if (RARE.contains(name)) return new Policy(unit*2,unit,owner.equals("MARKET")?4:2,false);
+        if (MEDICAL.contains(name)) return new Policy(unit*3,unit,1,false);
+        if (owner.equals("MEDICAL")) {
+            int minimum=switch (name) {
+                case "sterile_gauze" -> 32;
+                case "sam_splint" -> 6;
+                case "cat7_tourniquet" -> 12;
+                default -> 0;
+            };
+            if (minimum>0) return new Policy(minimum,unit,0,true);
+        }
+        int variation=(owner+"/"+name).hashCode();
+        int lots=switch (category) {
+            case "WEAPONS" -> 1+Math.floorMod(variation,3);
+            case "ATTACHMENTS" -> 2+Math.floorMod(variation,3);
+            case "FOOD" -> 4+Math.floorMod(variation,7);
+            default -> 3+Math.floorMod(variation,5);
+        };
+        return new Policy(unit*lots,unit,0,false);
+    }
+
+    static Stock at(int count,long millis) {
+        return new Stock(count,millis/PERIOD,millis/RESTOCK);
+    }
+
+    static int available(Policy p,Stock stock,long millis) {
+        long from=p.passive ? (stock.passiveTick>0?stock.passiveTick:stock.tick*2) : stock.tick;
+        long elapsed=Math.min(10000,Math.max(0,millis/(p.passive?RESTOCK:PERIOD)-from));
         int n=stock.count;
         if (p.orders>0) return Math.max(0,n-(int)elapsed*p.pack);
         int delta=(int)elapsed*p.pack;
@@ -37,6 +70,16 @@ final class MarketRules {
     static int adjust(int current,int units,Policy rule) {
         long n=(long)current+units;
         return n<0?-1:(int)Math.min(n,rule.normal()*4L);
+    }
+    static int afterLoss(String owner,boolean food,int count) {
+        return count*(owner.equals("HILL")?(food?60:75):50)/100;
+    }
+    static int afterMissedContract(Policy policy,int count) {
+        return count<policy.pack?count:count-policy.pack;
+    }
+    static long medicalBid(long base,int count,int normal,long cost,int size) {
+        int bonus=count==0?40:count*3<=normal?25:10;
+        return Math.min((ContractBook.price(cost,1000)-1)/size,base*(100+bonus)/100);
     }
     private MarketRules() {}
 }

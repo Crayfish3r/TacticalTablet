@@ -8,6 +8,7 @@ import net.minecraftforge.client.event.RenderNameTagEvent;
 import net.minecraftforge.client.event.RenderGuiOverlayEvent;
 import net.minecraftforge.client.gui.overlay.VanillaGuiOverlay;
 import net.minecraftforge.eventbus.api.Event;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
@@ -18,6 +19,25 @@ public final class PlayerAppearance {
     @SubscribeEvent
     public static void hideName(RenderNameTagEvent event) {
         if (event.getEntity() instanceof Player && !creativeViewer()) event.setResult(Event.Result.DENY);
+    }
+
+    // TaCZ also draws inside the canceled Pre callback. Clip only that overlay's GUI pass.
+    private static RenderGuiOverlayEvent.Pre clipped;
+    @SubscribeEvent(priority=EventPriority.HIGHEST,receiveCanceled=true)
+    public static void hideReticle(RenderGuiOverlayEvent.Pre event) {
+        if (!(Minecraft.getInstance().screen instanceof TabletPrototypeScreen)
+                || !event.getOverlay().id().equals(VanillaGuiOverlay.CROSSHAIR.id())) return;
+        event.getGuiGraphics().enableScissor(0,0,0,0);
+        clipped=event;
+        event.setCanceled(true);
+    }
+
+    @SubscribeEvent(priority=EventPriority.LOWEST,receiveCanceled=true)
+    public static void restoreClip(RenderGuiOverlayEvent.Pre event) {
+        if (clipped!=event) return;
+        clipped=null;
+        event.getGuiGraphics().disableScissor();
+        event.setCanceled(true);
     }
 
     @SubscribeEvent

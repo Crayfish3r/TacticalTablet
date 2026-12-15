@@ -1,0 +1,1448 @@
+{
+  "meta": {
+    "format_version": "5.0",
+    "model_format": "java_block",
+    "box_uv": false
+  },
+  "name": "pine_supply_crate_open",
+  "model_identifier": "utopia:pine_supply_crate_open",
+  "resolution": {
+    "width": 64,
+    "height": 64
+  },
+  "visible_box": [
+    1,
+    1,
+    0
+  ],
+  "elements": [
+    {
+      "name": "Днище",
+      "type": "cube",
+      "uuid": "d19c7988-68b9-469e-b9e3-cbf42d534467",
+      "from": [
+        0.5,
+        0,
+        1.5
+      ],
+      "to": [
+        15.5,
+        1.25,
+        14.5
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            30,
+            52,
+            46,
+            55
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            30,
+            52,
+            46,
+            55
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            30,
+            52,
+            46,
+            55
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            30,
+            52,
+            46,
+            55
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            33,
+            23,
+            60,
+            47
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            33,
+            23,
+            60,
+            47
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Передняя стенка",
+      "type": "cube",
+      "uuid": "b0f6cd2e-1362-40ff-8b1e-88ddf40da4bd",
+      "from": [
+        0.5,
+        1.25,
+        1.5
+      ],
+      "to": [
+        15.5,
+        11.5,
+        2.75
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            33,
+            0,
+            59,
+            22
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            33,
+            0,
+            59,
+            22
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            33,
+            0,
+            59,
+            22
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            33,
+            0,
+            59,
+            22
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            30,
+            52,
+            46,
+            55
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            33,
+            0,
+            59,
+            22
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Задняя стенка",
+      "type": "cube",
+      "uuid": "1c24a53c-59f4-45c4-8ae8-08c34c7c4533",
+      "from": [
+        0.5,
+        1.25,
+        13.25
+      ],
+      "to": [
+        15.5,
+        11.5,
+        14.5
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            33,
+            0,
+            59,
+            22
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            0,
+            0,
+            32,
+            22
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            0,
+            0,
+            32,
+            22
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            0,
+            0,
+            32,
+            22
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            30,
+            52,
+            46,
+            55
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            0,
+            0,
+            32,
+            22
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Левый борт",
+      "type": "cube",
+      "uuid": "b0dcb9b9-a641-4578-a302-f6b31dc80827",
+      "from": [
+        0.5,
+        1.25,
+        2.75
+      ],
+      "to": [
+        1.75,
+        11.5,
+        13.25
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            33,
+            0,
+            59,
+            22
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            33,
+            0,
+            59,
+            22
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            33,
+            0,
+            59,
+            22
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            33,
+            0,
+            59,
+            22
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            30,
+            52,
+            46,
+            55
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            33,
+            0,
+            59,
+            22
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Правый борт",
+      "type": "cube",
+      "uuid": "710aa0b3-417c-4631-a9f7-6e6f1fd5a89c",
+      "from": [
+        14.25,
+        1.25,
+        2.75
+      ],
+      "to": [
+        15.5,
+        11.5,
+        13.25
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            33,
+            0,
+            59,
+            22
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            33,
+            0,
+            59,
+            22
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            33,
+            0,
+            59,
+            22
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            33,
+            0,
+            59,
+            22
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            30,
+            52,
+            46,
+            55
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            33,
+            0,
+            59,
+            22
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Вертикальная рейка 1",
+      "type": "cube",
+      "uuid": "d037367f-2fac-4ec2-846c-c06d64d7f5e1",
+      "from": [
+        2.5,
+        0,
+        1
+      ],
+      "to": [
+        4.25,
+        11.5,
+        1.5
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Верхняя скоба 1",
+      "type": "cube",
+      "uuid": "594cd11c-24af-4965-8cf2-f538e47e3cf2",
+      "from": [
+        2.62,
+        8.65,
+        0.83
+      ],
+      "to": [
+        4.13,
+        11.3,
+        0.99
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Нижняя скоба 1",
+      "type": "cube",
+      "uuid": "1ac796db-a9ad-4b17-85aa-b32d652703a1",
+      "from": [
+        2.62,
+        0.15,
+        0.83
+      ],
+      "to": [
+        4.13,
+        2.05,
+        0.99
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Вертикальная рейка 2",
+      "type": "cube",
+      "uuid": "89b4b172-762a-4179-80d4-01e2b2591089",
+      "from": [
+        2.5,
+        0,
+        14.5
+      ],
+      "to": [
+        4.25,
+        11.5,
+        15
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Верхняя скоба 2",
+      "type": "cube",
+      "uuid": "ba8f2310-6e68-400f-83fb-3f074df9af48",
+      "from": [
+        2.62,
+        8.65,
+        15.01
+      ],
+      "to": [
+        4.13,
+        11.3,
+        15.17
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Нижняя скоба 2",
+      "type": "cube",
+      "uuid": "aa6fe561-8807-49d2-a738-380190d035e8",
+      "from": [
+        2.62,
+        0.15,
+        15.01
+      ],
+      "to": [
+        4.13,
+        2.05,
+        15.17
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Вертикальная рейка 3",
+      "type": "cube",
+      "uuid": "aa7a8e9b-f11e-40b7-a0a3-a0fafa6536c8",
+      "from": [
+        11.75,
+        0,
+        1
+      ],
+      "to": [
+        13.5,
+        11.5,
+        1.5
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Верхняя скоба 3",
+      "type": "cube",
+      "uuid": "181b2ac0-8726-465a-9935-244c51638efc",
+      "from": [
+        11.87,
+        8.65,
+        0.83
+      ],
+      "to": [
+        13.379999999999999,
+        11.3,
+        0.99
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Нижняя скоба 3",
+      "type": "cube",
+      "uuid": "42090b7e-9c23-4eaa-bd8e-de877a1d532d",
+      "from": [
+        11.87,
+        0.15,
+        0.83
+      ],
+      "to": [
+        13.379999999999999,
+        2.05,
+        0.99
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Вертикальная рейка 4",
+      "type": "cube",
+      "uuid": "c660a342-f083-4a0b-83c1-9647d944f925",
+      "from": [
+        11.75,
+        0,
+        14.5
+      ],
+      "to": [
+        13.5,
+        11.5,
+        15
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            0,
+            52,
+            4,
+            64
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Верхняя скоба 4",
+      "type": "cube",
+      "uuid": "71196bf6-74e1-4ab7-bb47-2710c26ac767",
+      "from": [
+        11.87,
+        8.65,
+        15.01
+      ],
+      "to": [
+        13.379999999999999,
+        11.3,
+        15.17
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "Нижняя скоба 4",
+      "type": "cube",
+      "uuid": "b43869ad-b372-4896-8348-a12c913874ba",
+      "from": [
+        11.87,
+        0.15,
+        15.01
+      ],
+      "to": [
+        13.379999999999999,
+        2.05,
+        15.17
+      ],
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "export": true,
+      "box_uv": false,
+      "autouv": 0,
+      "faces": {
+        "north": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            48,
+            52,
+            53,
+            60
+          ],
+          "texture": 0
+        }
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "Корпус",
+      "uuid": "552c448e-ad22-4aee-9c24-6463d17b14a5",
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "export": true,
+      "visibility": true,
+      "isOpen": true
+    },
+    {
+      "name": "Металл",
+      "uuid": "67fc03cc-5002-42ba-a582-1ae7b1709c27",
+      "origin": [
+        8,
+        0,
+        8
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "export": true,
+      "visibility": true,
+      "isOpen": true
+    }
+  ],
+  "outliner": [
+    {
+      "uuid": "552c448e-ad22-4aee-9c24-6463d17b14a5",
+      "isOpen": true,
+      "children": [
+        "d19c7988-68b9-469e-b9e3-cbf42d534467",
+        "b0f6cd2e-1362-40ff-8b1e-88ddf40da4bd",
+        "1c24a53c-59f4-45c4-8ae8-08c34c7c4533",
+        "b0dcb9b9-a641-4578-a302-f6b31dc80827",
+        "710aa0b3-417c-4631-a9f7-6e6f1fd5a89c",
+        "d037367f-2fac-4ec2-846c-c06d64d7f5e1",
+        "89b4b172-762a-4179-80d4-01e2b2591089",
+        "aa7a8e9b-f11e-40b7-a0a3-a0fafa6536c8",
+        "c660a342-f083-4a0b-83c1-9647d944f925"
+      ]
+    },
+    {
+      "uuid": "67fc03cc-5002-42ba-a582-1ae7b1709c27",
+      "isOpen": true,
+      "children": [
+        "594cd11c-24af-4965-8cf2-f538e47e3cf2",
+        "1ac796db-a9ad-4b17-85aa-b32d652703a1",
+        "ba8f2310-6e68-400f-83fb-3f074df9af48",
+        "aa6fe561-8807-49d2-a738-380190d035e8",
+        "181b2ac0-8726-465a-9935-244c51638efc",
+        "42090b7e-9c23-4eaa-bd8e-de877a1d532d",
+        "71196bf6-74e1-4ab7-bb47-2710c26ac767",
+        "b43869ad-b372-4896-8348-a12c913874ba"
+      ]
+    }
+  ],
+  "textures": [
+    {
+      "name": "pine_supply_crate.png",
+      "relative_path": "pine_supply_crate.png",
+      "folder": "block",
+      "namespace": "utopia",
+      "id": "0",
+      "uuid": "3120332c-55b3-45c4-93db-0627c814d7d0",
+      "width": 64,
+      "height": 64,
+      "uv_width": 64,
+      "uv_height": 64,
+      "visible": true,
+      "internal": true,
+      "saved": true,
+      "source": "data:image/png;base64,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"
+    }
+  ]
+}

@@ -31,7 +31,7 @@ import java.util.UUID;
 
 public final class BanditEncounters {
     private static final String TEAM = "utopia_bandits";
-    private static final ResourceLocation SKIN = ResourceLocation.fromNamespaceAndPath(
+    static final ResourceLocation SKIN = ResourceLocation.fromNamespaceAndPath(
             Utopia.MOD_ID, "textures/entity/npc/street_bandit.png");
     private static final int CHECK_INTERVAL = 20;
     private static final int SPAWN_INTERVAL = 60 * 20;
@@ -96,6 +96,7 @@ public final class BanditEncounters {
         }
         MinecraftForge.EVENT_BUS.register(BanditEncounters.class);
         MinecraftForge.EVENT_BUS.register(RedZoneWaves.class);
+        MinecraftForge.EVENT_BUS.register(Incidents.class);
     }
 
     @SubscribeEvent
@@ -115,7 +116,7 @@ public final class BanditEncounters {
         bandits.entrySet().removeIf(entry -> {
             var npc = level.getEntity(entry.getKey());
             if (npc == null || !npc.isAlive()) return true;
-            if (CityBoundaries.allowsBandits(level, npc.getX(), npc.getZ())
+            if (!Incidents.inside(level,npc.getX(),npc.getZ()) && CityBoundaries.allowsBandits(level, npc.getX(), npc.getZ())
                     && npc.distanceToSqr(entry.getValue().home()) <= HOME_RANGE * HOME_RANGE
                     && players.stream().anyMatch(player -> npc.distanceToSqr(player) <= DESPAWN_DISTANCE * DESPAWN_DISTANCE)) {
                 return false;
@@ -166,6 +167,7 @@ public final class BanditEncounters {
                     false, true));
             if (result.success()) {
                 var npc = level.getEntity(result.npcId());
+                DeathCause.identify(npc,DeathCause.Role.BANDIT);
                 bandits.put(result.npcId(), new Bandit(sector, npc.position()));
                 return;
             }
@@ -184,7 +186,7 @@ public final class BanditEncounters {
     }
 
     private boolean placementAllowed(Sector sector, Vec3 feet, ServerPlayer near, List<ServerPlayer> players) {
-        return CityBoundaries.allowsBandits(level, feet.x, feet.z) && sector.equals(Sector.at(feet.x, feet.z))
+        return !Incidents.inside(level,feet.x,feet.z) && CityBoundaries.allowsBandits(level, feet.x, feet.z) && sector.equals(Sector.at(feet.x, feet.z))
                 && level.isPositionEntityTicking(BlockPos.containing(feet))
                 && near.distanceToSqr(feet) <= MAX_SPAWN_DISTANCE * MAX_SPAWN_DISTANCE
                 && players.stream().noneMatch(player -> player.distanceToSqr(feet) < MIN_SPAWN_DISTANCE * MIN_SPAWN_DISTANCE);

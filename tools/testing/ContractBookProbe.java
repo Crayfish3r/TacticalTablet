@@ -47,9 +47,12 @@ public final class ContractBookProbe {
         expect(progress.step()==1,"five port crates");
         expect(book.find("haul").oneLife() && book.find("haul").step(0).count()==10,"one life");
         expect(book.find("junk").step(0).count()==64 && book.find("snacks").step(0).count()==20,"deliveries");
-        long midnight=86_400_000L-7_200_000L;
-        expect(!port.expired(0,0,midnight-1) && port.expired(0,0,midnight) && !job.expired(0,0,midnight),"rollover");
-        expect(port.expired(0,600000,600000),"deadline");
+        long boundary=ContractBook.rotationEnd(0);
+        expect(ContractBook.rotationAt(boundary-1)==0 && ContractBook.rotationAt(boundary)==1,"rotation boundary");
+        expect(!port.expired(0,boundary+600000,boundary) && port.expired(0,boundary+600000,boundary+600000),
+                "active deadline survives rotation");
+        expect(book.jobs().stream().allMatch(j->j.duration()>=15 && j.duration()<=90),"duration range");
+        expect(book.find("express").duration()==15 && book.find("last").duration()==90,"short and rare orders");
         int[] rep={0,99,100,249,250,499,500,999,1000,2000};
         int[] prices={100,100,97,97,95,95,92,92,88,88};
         for(int i=0;i<rep.length;i++) expect(ContractBook.price(100,rep[i])==prices[i],"discount "+rep[i]);

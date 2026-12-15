@@ -1,0 +1,6 @@
+{
+  "variants": {
+    "open=false": {"model":"utopia:block/pine_supply_crate_closed"},
+    "open=true": {"model":"utopia:block/pine_supply_crate_open"}
+  }
+}

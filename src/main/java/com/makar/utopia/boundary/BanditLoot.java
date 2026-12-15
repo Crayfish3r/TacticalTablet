@@ -27,17 +27,22 @@ final class BanditLoot {
     private BanditLoot() { }
 
     static void drop(LivingDropsEvent event, UUID encounter, boolean bandit) {
+        drop(event,encounter,bandit,100);
+    }
+
+    static void drop(LivingDropsEvent event, UUID encounter, boolean bandit, int chance) {
         var npc = event.getEntity();
         var random = npc.getRandom();
         // Both encounter types suppress native equipment drops. Do not copy NPC-only reserves.
         var equipped = TacticalNpcWorldApi.equippedWeapon(npc, encounter);
         ItemStack weapon = equipped.map(TacticalNpcWorldApi.EquippedWeapon::stack)
                 .orElseGet(() -> npc.getMainHandItem().copy());
-        if (IGun.getIGunOrNull(weapon) != null) {
+        if (IGun.getIGunOrNull(weapon) != null && (chance == 100 || random.nextInt(100)<chance)) {
             clearNpcReserve(weapon);
             weapon.setCount(1);
             add(event, weapon);
         }
+        if (chance < 100) return;
         equipped.ifPresent(snapshot -> {
             ItemStack ammo = AmmoItemBuilder.create().setId(snapshot.ammoId()).build();
             if (!ammo.isEmpty()) add(event, ammo.copyWithCount(Math.min(ammo.getMaxStackSize(),
@@ -58,7 +63,7 @@ final class BanditLoot {
         }
     }
 
-    private static void add(LivingDropsEvent event, ItemStack stack) {
+    static void add(LivingDropsEvent event, ItemStack stack) {
         if (stack.isEmpty()) return;
         var npc = event.getEntity();
         var drop = new ItemEntity(npc.level(), npc.getX(), npc.getY(), npc.getZ(), stack);

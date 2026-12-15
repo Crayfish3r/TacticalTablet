@@ -7,10 +7,16 @@ import java.util.List;
 /** Personal, optional interludes. Only mutate a copy of the journal in the originating transaction. */
 final class TrustStory {
     static final String KEY="Trust034";
+    static final String UNTIL="until";
     enum Goal { OPEN, SEARCH, TRADE }
     enum Phase { WAITING, OFFER, ACTIVE, READY, DONE }
     record Episode(String id,String title,String from,String to,int gap,int rep,Goal goal,String target,
-                   String task,String paper,String intro,String discovery,String answer,String reply) {}
+                   String task,String paper,String intro,String discovery,String answer,String reply) {
+        int minutes() {
+            if (!from.equals(to)) return 45;
+            return goal==Goal.TRADE?15:30;
+        }
+    }
     record State(Episode episode,Phase phase) {
         boolean at(String trader) {
             return episode!=null && phase!=Phase.WAITING &&
@@ -73,7 +79,7 @@ final class TrustStory {
 
     static boolean eligible(CompoundTag j) {
         return switch(Delivery.stage(j)) {
-            case ROUTE,MARKET,PICKUP,CARRY,CACHE,END -> true;
+            case ROUTE,MARKET,PICKUP,CARRY,RECOVER,CACHE,CACHE_OFFER,END -> true;
             default -> false;
         };
     }
@@ -90,10 +96,15 @@ final class TrustStory {
     }
 
     static boolean accept(CompoundTag j,String id,String station) {
+        return accept(j,id,station,System.currentTimeMillis());
+    }
+
+    static boolean accept(CompoundTag j,String id,String station,long now) {
         var current=state(j);
         if (current.phase!=Phase.OFFER || !current.at(station) || !current.episode.id.equals(id)) return false;
         var data=j.getCompound(KEY);
         data.putString("accepted",id);
+        data.putLong(UNTIL,now+current.episode.minutes()*ContractBook.MINUTE);
         data.remove("found");
         data.remove("work");
         j.putString("track",id);
@@ -101,24 +112,31 @@ final class TrustStory {
     }
 
     static boolean progress(CompoundTag j,Goal goal,String target) {
+        return progress(j,goal,target,System.currentTimeMillis());
+    }
+
+    private static boolean progress(CompoundTag j,Goal goal,String target,long now) {
         var current=state(j);
-        if (current.phase!=Phase.ACTIVE || current.episode.goal!=goal || !current.episode.target.equals(target)) return false;
+        if (current.phase!=Phase.ACTIVE || expired(j,now) || current.episode.goal!=goal
+                || !current.episode.target.equals(target)) return false;
         j.getCompound(KEY).putBoolean("found",true);
         return true;
     }
 
     static void order(CompoundTag j,String trader,long now) {
-        if ("MEDICAL".equals(trader) && progress(j,Goal.TRADE,trader)) return;
+        if ("MEDICAL".equals(trader) && progress(j,Goal.TRADE,trader,now)) return;
         work(j,true,now);
     }
 
     static boolean finish(CompoundTag j,String id,String station,boolean discreet) {
         var current=state(j);
-        if (current.phase!=Phase.READY || !current.at(station) || !current.episode.id.equals(id)
+        if (current.phase!=Phase.READY || expired(j,System.currentTimeMillis())
+                || !current.at(station) || !current.episode.id.equals(id)
                 || discreet && !id.equals("trust_letter")) return false;
         var data=j.getCompound(KEY);
         data.putBoolean(id,true);
         data.remove("accepted");
+        data.remove(UNTIL);
         data.remove("found");
         data.remove("work");
         if (discreet) data.putBoolean("privateLetter",true);
@@ -126,6 +144,19 @@ final class TrustStory {
         var key="rep_"+station;
         j.putInt(key,DeliveryRules.reputation(j.getInt(key),current.episode.rep));
         return true;
+    }
+
+    static boolean expired(CompoundTag j,long now) {
+        return ContractBook.deadlinePassed(j.getCompound(KEY).getLong(UNTIL),now);
+    }
+
+    static void restart(CompoundTag j,Episode episode) {
+        var data=j.getCompound(KEY);
+        data.remove("accepted");
+        data.remove("found");
+        data.remove(UNTIL);
+        data.putInt("work",episode.gap);
+        if (j.getString("track").equals(episode.id)) j.remove("track");
     }
 
     private TrustStory() {}

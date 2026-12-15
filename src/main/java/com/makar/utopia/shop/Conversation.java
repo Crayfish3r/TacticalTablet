@@ -96,6 +96,7 @@ public final class Conversation {
                 prefix=switch(id) {
                     case "accept" -> "Договорились. Оставил метку в планшете.";
                     case "private" -> TrustTasks.PRIVATE;
+                    case "cancel_trust" -> "";
                     default -> e.reply();
                 };
                 if (!TrustTasks.choose(p,e.id(),station.name(),id)) prefix="";

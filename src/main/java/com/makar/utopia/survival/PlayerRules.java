@@ -40,6 +40,14 @@ public final class PlayerRules {
 
     @SubscribeEvent
     public static void mine(PlayerInteractEvent.LeftClickBlock event) {
+        if (event.getEntity() instanceof ServerPlayer player && event.getAction()==PlayerInteractEvent.LeftClickBlock.Action.START
+                && player.getMainHandItem().is(Utopia.CROWBAR.get())
+                && event.getPos().closerToCenterThan(player.position(),6)
+                && player.level().getBlockState(event.getPos()).is(Utopia.PINE.get())) {
+            event.setCanceled(true);
+            com.makar.utopia.crate.PineCrate.pry(player,event.getPos());
+            return;
+        }
         if (!event.getEntity().isCreative()) event.setCanceled(true);
     }
 
@@ -65,8 +73,8 @@ public final class PlayerRules {
         var block = state.getBlock();
         boolean allowed = block instanceof DoorBlock || block instanceof TrapDoorBlock
                 || block instanceof FenceGateBlock || block instanceof ButtonBlock
-                || state.is(Utopia.LIMITED.get())
-                || (state.is(Utopia.INDUSTRIAL_CRATE.get()) && event.getItemStack().is(Utopia.CROWBAR.get()));
+                || state.is(Utopia.PINE.get()) || state.is(Utopia.LIMITED.get())
+                || ((state.is(Utopia.INDUSTRIAL_CRATE.get()) || state.is(Utopia.INCIDENT_CRATE.get())) && event.getItemStack().is(Utopia.CROWBAR.get()));
         event.setUseBlock(allowed ? Event.Result.ALLOW : Event.Result.DENY);
         event.setUseItem(Event.Result.DENY);
     }

@@ -18,10 +18,10 @@ import org.joml.Vector3f;
 /** Forge vanilla rendering only. Mesh and keyframes are prepared on resource reload. */
 public final class TabletPrototypeRenderer extends BlockEntityWithoutLevelRenderer {
     // First-person framing only. Fractions are relative to the current viewport.
-    private static final float OPEN_WIDTH_FRACTION = 0.675F;
-    private static final float OPEN_CENTER_Y_NDC = -0.08F; // 4% of window height below its center.
-    private static final float OPEN_EDGE_MARGIN = 0.04F;
-    private static final float OPEN_DISTANCE = 0.80F;
+    private static final float OPEN_WIDTH_FRACTION = 0.81F;
+    private static final float OPEN_CENTER_Y_NDC = 0F;
+    private static final float OPEN_EDGE_MARGIN = 0.005F;
+    private static final float OPEN_DISTANCE = 0.64F;
     private static final float DRAW_FOCUS_START = 0.55F;
     private static final float HAND_SCALE = 0.55F;
     private static TabletPrototypeModel.Model framedModel;

@@ -13,11 +13,12 @@ import net.minecraft.world.level.storage.LevelResource;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.ThreadLocalRandom;
 
 import static com.makar.utopia.shop.MarketRules.*;
 
 /** The prepared new market is authoritative iff its transaction ID reached the atomic player save. */
-final class Market {
+public final class Market {
     private static final Gson JSON=new Gson();
     private static final String TX="UtopiaMarketTxn";
     record Ledger(Map<String,Stock> goods,Map<String,Long> orders,long event) {
@@ -52,12 +53,18 @@ final class Market {
                 Objects.requireNonNull(state.goods);
                 Objects.requireNonNull(state.orders);
             }
+            long now=System.currentTimeMillis();
+            var random=ThreadLocalRandom.current();
+            boolean changed=false;
             for (var t:Shop.Station.values()) {
                 products.put(t,ShopCatalog.special(t));
-                for (var item:products.get(t)) state.goods.putIfAbsent(key(t,item),
-                        new Stock(policy(t,item).initial(),System.currentTimeMillis()/PERIOD));
+                for (var item:products.get(t)) {
+                    if (state.goods.containsKey(key(t,item))) continue;
+                    state.goods.put(key(t,item),at(policy(t,item).initial(random),now));
+                    changed=true;
+                }
             }
-            if (Files.notExists(file)) write(new Prepared(null,state,null,null));
+            if (changed || Files.notExists(file)) write(new Prepared(null,state,null,null));
         } catch (IOException|RuntimeException ex) {
             state=null;
             throw new IllegalStateException("Cannot restore "+file,ex);
@@ -78,62 +85,195 @@ final class Market {
             case "gunpowder" -> 32;
             default -> item.quantity();
         };
-        return MarketRules.policy(t.name(),name,pack);
+        return MarketRules.policy(t.name(),item.category().name(),name,pack);
     }
     private static int quantity(Ledger ledger,Shop.Station t,ShopCatalog.Product item,long now) {
         var policy=policy(t,item);
-        return available(policy,ledger.goods.getOrDefault(key(t,item),new Stock(policy.initial(),now)),now);
+        var stock=ledger.goods.getOrDefault(key(t,item),at(policy.orders()>1?0:policy.normal(),now));
+        if (t==Shop.Station.HILL && policy.orders()==0 && stock.tick()<ledger.orders.getOrDefault("hillMissed",0L))
+            now=Math.max(stock.tick()*PERIOD,now-PERIOD);
+        return available(policy,stock,now);
+    }
+
+    static boolean tag(ShopCatalog.Product p) {
+        return p!=null && p.itemId().getNamespace().equals("utopia")
+                && Set.of("raider_tag","north_tag","looter_tag").contains(name(p));
+    }
+
+    public static boolean critical(Shop.Station owner) {
+        if (state==null) return false;
+        long now=System.currentTimeMillis();
+        int available=0, total=0;
+        for (var item:products.get(owner)) {
+            var rule=policy(owner,item);
+            if (owner==Shop.Station.MEDICAL ? rule.orders()==0 : rule.orders()>0) continue;
+            total++;
+            if (quantity(state,owner,item,now)*4>=rule.normal()) available++;
+        }
+        return total>0 && available*4<total;
+    }
+
+    public static boolean resolve(Shop.Station t, UUID run, boolean success) {
+        if (state==null) return false;
+        if (Objects.equals(state.orders.get("incidentHi"),run.getMostSignificantBits())
+                && Objects.equals(state.orders.get("incidentLo"),run.getLeastSignificantBits())) return true;
+        var next=state.copy();
+        long now=System.currentTimeMillis();
+        next.orders.put("incidentHi",run.getMostSignificantBits());
+        next.orders.put("incidentLo",run.getLeastSignificantBits());
+        if (success) {
+            next.orders.remove(t+"Blocked");
+            next.orders.remove(t+"Skip");
+            if (t==Shop.Station.HILL) next.orders.remove("hillMissed");
+            supply(next,t,now);
+        } else {
+            if (t==Shop.Station.MEDICAL) next.orders.put(t+"Skip",1L);
+            else next.orders.put(t+"Blocked",now+(t==Shop.Station.HILL?60:45)*60000L);
+            Set<String> seen=new HashSet<>();
+            for (var item:products.get(t)) {
+                if (!seen.add(key(t,item))) continue;
+                var rule=policy(t,item);
+                if (t==Shop.Station.MEDICAL && rule.orders()==0) continue;
+                int n=quantity(next,t,item,now);
+                int kept=MarketRules.afterLoss(t.name(),item.category()==ShopMenu.Category.FOOD,n);
+                next.goods.put(key(t,item),at(kept,now));
+            }
+            if (t==Shop.Station.HILL) next.orders.put("hillMissed",now/PERIOD+1);
+        }
+        try { write(new Prepared(null,next,null,null)); }
+        catch (IOException|RuntimeException ex) { Utopia.LOGGER.error("Incident settlement failed",ex); return false; }
+        state=next;
+        return true;
+    }
+
+    public static void participation(ServerPlayer player,Shop.Station owner) {
+        if (!PlayerWallet.initialize(player)) return;
+        var journal=PlayerWallet.journal(player).copy();
+        String key="rep_"+owner.name();
+        if (journal.getInt(key)<Integer.MAX_VALUE) journal.putInt(key,journal.getInt(key)+1);
+        if (commit(player,Map.of(),PlayerWallet.balance(player),journal,null))
+            Contracts.sync(player,"Зачистка • +1 репутации");
+        else player.sendSystemMessage(net.minecraft.network.chat.Component.literal("Не удалось сохранить репутацию"));
+
     }
     static Offer offer(Shop.Station t,ShopCatalog.Product item,int rep) {
-        int count=quantity(state,t,item,System.currentTimeMillis()/PERIOD);
+        int count=quantity(state,t,item,System.currentTimeMillis());
         return new Offer(ask(item.buyCents(),count,policy(t,item).normal(),rep),count/item.quantity());
     }
     static ShopCatalog.Quote quote(Shop.Station t,ItemStack stack) {
         var q=ShopCatalog.quote(t,stack);
         if (q==null || q.cents()==0) return q;
         var item=ShopCatalog.match(t,stack);
-        int n=quantity(state,t,item,System.currentTimeMillis()/PERIOD);
-        return new ShopCatalog.Quote(bid(q.cents(),n,policy(t,item).normal()),q.gun(),q.restriction());
+        if (tag(item)) return com.makar.utopia.boundary.Incidents.fighting(t)?null:q;
+        int n=quantity(state,t,item,System.currentTimeMillis());
+        var rule=policy(t,item);
+        long value=bid(q.cents(),n,rule.normal());
+        if (t==Shop.Station.MEDICAL && rule.orders()>0 && n<rule.normal())
+            value=MarketRules.medicalBid(value,n,rule.normal(),item.buyCents(),item.quantity());
+        return new ShopCatalog.Quote(value,q.gun(),q.restriction());
     }
 
     private static void supply(Ledger ledger,Shop.Station t,long now) {
         String key=t.name();
-        long last=ledger.orders.getOrDefault(key+"Time",now);
-        long total=1+(now-last>=4 ? 0 : ledger.orders.getOrDefault(key,0L));
+        long tick=now/PERIOD;
+        boolean skip=ledger.orders.remove(t+"Skip")!=null;
+        boolean blocked=ledger.orders.getOrDefault(t+"Blocked",0L)>now;
+        long last=ledger.orders.getOrDefault(key+"Time",tick);
+        long total=1+(tick-last>=4 ? 0 : ledger.orders.getOrDefault(key,0L));
         ledger.orders.put(key,total);
-        ledger.orders.put(key+"Time",now);
+        ledger.orders.put(key+"Time",tick);
         Set<String> seen=new HashSet<>();
         for (var item:products.get(t)) {
             var rule=policy(t,item);
+            if (rule.orders()>0 && (skip || blocked && (t!=Shop.Station.MARKET || total%8!=0))) continue;
             if (!seen.add(key(t,item)) || !unlock(total,rule)) continue;
             int n=quantity(ledger,t,item,now);
-            if (n<rule.normal()) ledger.goods.put(key(t,item),new Stock(n+rule.pack(),now));
+            if (n<rule.normal()) ledger.goods.put(key(t,item),at(Math.min(rule.normal(),n+rule.pack()),now));
+        }
+    }
+
+    private static boolean missedContract(Ledger ledger,Shop.Station station,long now) {
+        var candidates=new ArrayList<>(products.get(station));
+        Collections.shuffle(candidates,ThreadLocalRandom.current());
+        Set<String> affected=new HashSet<>();
+        for (var item:candidates) {
+            String key=key(station,item);
+            if (affected.contains(key)) continue;
+            int current=quantity(ledger,station,item,now);
+            int remaining=afterMissedContract(policy(station,item),current);
+            if (current<item.quantity() || remaining==current) continue;
+            ledger.goods.put(key,at(remaining,now));
+            affected.add(key);
+            if (affected.size()==2) break;
+        }
+        return !affected.isEmpty();
+    }
+
+    public static long collected(UUID id) {
+        return Objects.equals(state.orders.get("shipmentHi"),id.getMostSignificantBits())
+                && Objects.equals(state.orders.get("shipmentLo"),id.getLeastSignificantBits())
+                ?state.orders.getOrDefault("shipmentTaken",0L):0L;
+    }
+
+    private static void restockFood(Ledger ledger,int loads,long now) {
+        Set<String> seen=new HashSet<>();
+        for (var item:products.get(Shop.Station.HILL)) {
+            String key=key(Shop.Station.HILL,item);
+            if (item.category()!=ShopMenu.Category.FOOD || !seen.add(key)) continue;
+            var rule=policy(Shop.Station.HILL,item);
+            if (rule.orders()>0) continue;
+            int n=quantity(ledger,Shop.Station.HILL,item,now);
+            if (n<rule.normal()) ledger.goods.put(key,at(Math.min(rule.normal(),n+loads*rule.pack()),now));
         }
     }
 
     static boolean eventClaimed(long id) { return state.event>=id; }
 
     static boolean commit(ServerPlayer p, Map<Integer,ItemStack> changes,long balance,CompoundTag journal,Change trade) {
+        return commit(p,changes,balance,journal,trade,List.of());
+    }
+
+    static boolean commit(ServerPlayer p, Map<Integer,ItemStack> changes,long balance,CompoundTag journal,Change trade,
+                          List<Shop.Station> missed) {
         var before=PlayerWallet.journal(p);
         if (balance<0) return false;
-        if (journal==null && trade==null) return PlayerWallet.persist(p,changes,balance,null,null);
+        if (journal==null && trade==null && missed.isEmpty()) return PlayerWallet.persist(p,changes,balance,null,null);
         var next=state.copy();
-        long now=System.currentTimeMillis()/PERIOD;
+        long now=System.currentTimeMillis();
         boolean modified=trade!=null;
         if (trade!=null) {
             var rule=policy(trade.owner,trade.product);
             int n=adjust(quantity(next,trade.owner,trade.product,now),trade.units,rule);
             if (n<0) return false;
-            next.goods.put(key(trade.owner,trade.product),new Stock(n,now));
+            next.goods.put(key(trade.owner,trade.product),at(n,now));
             if (journal==null) journal=before.copy();
             if (!TrustStory.progress(journal,TrustStory.Goal.TRADE,trade.owner.name()))
                 TrustStory.work(journal,false,System.currentTimeMillis());
         }
         if (journal!=null) {
+            if (journal.hasUUID(Shipment.RUN) && (!before.hasUUID(Shipment.RUN)
+                    || !before.getUUID(Shipment.RUN).equals(journal.getUUID(Shipment.RUN))
+                    || before.getInt(Shipment.SLOT)!=journal.getInt(Shipment.SLOT))) {
+                UUID run=journal.getUUID(Shipment.RUN);
+                int slot=journal.getInt(Shipment.SLOT);
+                long mask=collected(run);
+                if (!FieldRules.available(mask,slot)) return false;
+                next.orders.put("shipmentHi",run.getMostSignificantBits());
+                next.orders.put("shipmentLo",run.getLeastSignificantBits());
+                next.orders.put("shipmentTaken",mask | (1L<<slot));
+                modified=true;
+            }
+            int delivered=before.getInt(Shipment.LOAD)-journal.getInt(Shipment.LOAD);
+            if (delivered>0 && delivered<=3) {
+                restockFood(next,delivered,now);
+                modified=true;
+            }
             for (var job:Contracts.book.jobs()) {
                 String id="done_"+job.id();
                 if (journal.contains(id) && (!before.contains(id)||before.getLong(id)!=journal.getLong(id))
                         && !journal.getBoolean("kept_"+job.id())) {
+                    int count=journal.contains("completedCount")?journal.getInt("completedCount"):People.contracts(before);
+                    if (count<Integer.MAX_VALUE) journal.putInt("completedCount",count+1);
                     supply(next,Shop.Station.valueOf(job.trader()),now);
                     modified=true;
                 }
@@ -149,6 +289,7 @@ final class Market {
                 modified=true;
             }
         }
+        for (var station:missed) modified|=missedContract(next,station,now);
         if (!modified) return PlayerWallet.persist(p,changes,balance,journal,null);
         var tx=UUID.randomUUID();
         try {

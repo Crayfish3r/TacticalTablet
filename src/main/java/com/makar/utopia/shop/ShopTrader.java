@@ -69,19 +69,25 @@ public final class ShopTrader extends PathfinderMob {
     }
 
     boolean allows(ServerPlayer player) {
-        return serves(player) && ((ServerLevel) level()).getEntity(getUUID()) == this;
+        return !com.makar.utopia.boundary.Incidents.closed(shop()) && serves(player) && ((ServerLevel) level()).getEntity(getUUID()) == this;
     }
 
     @Override
     protected InteractionResult mobInteract(Player player, InteractionHand hand) {
         if (hand != InteractionHand.MAIN_HAND) return InteractionResult.PASS;
         if (level().isClientSide) return InteractionResult.SUCCESS;
+        if (com.makar.utopia.boundary.Incidents.closed(shop())) {
+            player.displayClientMessage(net.minecraft.network.chat.Component.literal("Спектр • Торговля приостановлена до конца захвата рынка"),true);
+            return InteractionResult.CONSUME;
+        }
         if (!(player instanceof ServerPlayer serverPlayer) || !allows(serverPlayer)) return InteractionResult.PASS;
         if (serverPlayer.containerMenu instanceof ShopMenu menu && menu.trader() == this) return InteractionResult.CONSUME;
         if (!PlayerWallet.initialize(serverPlayer)) {
             serverPlayer.sendSystemMessage(Component.translatable(ShopMenu.Result.SAVE_FAILED.key()));
             return InteractionResult.CONSUME;
         }
+        if (shop()==Shop.Station.HILL && !player.isShiftKeyDown() && Shipment.deliver(serverPlayer))
+            return InteractionResult.CONSUME;
         UUID session = UUID.randomUUID();
         long order = ++openedOrder;
         Contracts.talk(serverPlayer, shop());
