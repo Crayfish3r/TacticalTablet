@@ -174,7 +174,6 @@ final class Delivery {
         var base=scene(j,t);
         var list=new ArrayList<>(base.options());
         if (!j.getCompound("deliveryPending").isEmpty()) list.add(line("collect","[Забрать] Отложенные припасы"));
-        list.add(line("archive","Архив Лесецка"));
         return new Scene(base.text(),List.copyOf(list));
     }
 

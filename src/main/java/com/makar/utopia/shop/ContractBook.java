@@ -154,6 +154,7 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs) {
         var all=new ArrayList<>(jobs);
         all.replaceAll(ContractBook::revise);
         for (String id:FIELD) require(find(id)==null,id);
+        for (Job job:jobs) require(QuestType.of(job.id())!=QuestType.TRUST,job.id());
         for (String id:SALVAGE) require(find(id)==null,id);
         all.add(new Job("relay_fuse","HILL","Ремонт реле","В старых промышленных ящиках ищи предохранитель. Взамен дам связку ключей для редкого ящика.",
                 0,5,4,false,0,"utopia:master_key",1,List.of(new Step(Kind.ITEM,"utopia:electric_fuse",1,"Принести найденный предохранитель",null))));

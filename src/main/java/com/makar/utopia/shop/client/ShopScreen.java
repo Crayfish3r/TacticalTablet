@@ -362,7 +362,13 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
             return true;
         }
         if (journal) {
-            contracts.click((int)mouseX-leftPos-10,(int)mouseY-topPos-49);
+            var subject=contracts.click((int)mouseX-leftPos-10,(int)mouseY-topPos-49);
+            if (subject!=null && menu.page()!=null) {
+                talking=true;
+                journal=false;
+                int action=com.makar.utopia.shop.QuestType.of(subject.id())==com.makar.utopia.shop.QuestType.TRUST?-3:-2;
+                ShopNetwork.choose(new Conversation.Selection(menu.containerId,menu.session(),menu.page().revision(),action));
+            }
             return true;
         }
         if (view == null || pending != 0) return true;

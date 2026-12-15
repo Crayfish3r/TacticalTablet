@@ -192,7 +192,8 @@ public final class Contracts {
         if (request.action()==Action.OPEN) { sync(p,""); return; }
         if (remote && request.action()!=Action.TRACK) return;
         if (request.action()==Action.TRACK && request.revision()==s.revision &&
-                (Delivery.trackable(journal,request.id()) || FieldWork.canTrack(journal,request.id(),now))) {
+                (Delivery.trackable(journal,request.id()) || FieldWork.canTrack(journal,request.id(),now)
+                        || TrustTasks.trackable(journal,request.id()))) {
             if (request.id().equals(journal.getString("track"))) journal.remove("track");
             else journal.putString("track",request.id());
             commit(p,journal,new InventoryPlan(p.getInventory()),"");
@@ -264,10 +265,15 @@ public final class Contracts {
         int rep = (int)Math.min(Integer.MAX_VALUE,(long)old + job.reputation());
         journal.putInt(key,rep);
         journal.putLong("done_" + job.id(),day(now));
+        var oldStory=TrustStory.state(journal);
+        TrustStory.order(journal,job.trader(),now);
+        var story=TrustStory.state(journal);
         remove(journal,job.id());
         String level = ContractBook.level(old) < ContractBook.level(rep)
                 ? " • " + ContractBook.LEVELS.get(ContractBook.level(rep)) : "";
-        if (save(p,journal,plan,PlayerWallet.balance(p)+reward,"Сдано • $" + job.dollars() + " • +" + job.reputation() + " реп." + level))
+        var summary="Сдано • $" + job.dollars() + " • +" + job.reputation() + " реп." + level;
+        if (!oldStory.equals(story)) summary=TrustTasks.notice(story)+"\n"+summary;
+        if (save(p,journal,plan,PlayerWallet.balance(p)+reward,summary))
             FieldWork.sound(p,reward>=4000?Utopia.LARGE:Utopia.TRADE);
     }
 
@@ -363,10 +369,15 @@ public final class Contracts {
     }
 
     private static void signal(ServerPlayer p, Kind kind, String key) {
-        if (!eligible(p) || PlayerWallet.journal(p).getCompound("active").isEmpty()) return;
+        if (!eligible(p)) return;
+        var current=PlayerWallet.journal(p);
+        if (current.getCompound("active").isEmpty() && !TrustStory.state(current).running()) return;
         var journal = PlayerWallet.journal(p).copy();
         var plan = new InventoryPlan(p.getInventory());
         var message = advance(p,journal,plan,kind,key,1);
+        if ((kind==Kind.OPEN && TrustStory.progress(journal,TrustStory.Goal.OPEN,key))
+                || (kind==Kind.VISIT && TrustStory.progress(journal,TrustStory.Goal.SEARCH,key)))
+            message=TrustTasks.notice(TrustStory.state(journal));
         if (!message.isEmpty()) commit(p,journal,plan,message);
     }
 
@@ -450,6 +461,12 @@ public final class Contracts {
 
     private static boolean inspect(ServerPlayer p,BlockPos pos) {
         if (!p.isShiftKeyDown() || !p.getMainHandItem().isEmpty() || !pos.closerToCenterThan(p.position(),6)) return false;
+        var story=TrustStory.state(PlayerWallet.journal(p));
+        if (story.phase()==TrustStory.Phase.ACTIVE && story.episode().goal()==TrustStory.Goal.SEARCH) {
+            var point=TrustTasks.location(story.episode());
+            if (point.contains(pos.getX(),pos.getZ()) && point.contains(p.getX(),p.getZ()))
+                return beginSearch(p,pos,story.episode().id(),0);
+        }
         var active=PlayerWallet.journal(p).getCompound("active");
         for (String id:active.getAllKeys()) {
             var job=book.find(id);
@@ -459,17 +476,21 @@ public final class Contracts {
             if (step==null || step.kind()!=Kind.VISIT) continue;
             var point=book.points().get(step.target());
             if (!point.contains(pos.getX(),pos.getZ()) || !point.contains(p.getX(),p.getZ())) continue;
-            var search=session(p);
-            if (search.searchAt!=null) return true;
-            search.searchAt=pos.immutable();
-            search.searchStart=p.tickCount;
-            search.searchJob=id;
-            search.searchStep=run.getInt("step");
-            p.displayClientMessage(Component.literal("Обыск • оставайтесь рядом 4 секунды"),true);
-            FieldWork.sound(p,Utopia.BEEP);
-            return true;
+            return beginSearch(p,pos,id,run.getInt("step"));
         }
         return false;
+    }
+
+    private static boolean beginSearch(ServerPlayer p,BlockPos pos,String id,int step) {
+        var search=session(p);
+        if (search.searchAt!=null) return true;
+        search.searchAt=pos.immutable();
+        search.searchStart=p.tickCount;
+        search.searchJob=id;
+        search.searchStep=step;
+        p.displayClientMessage(Component.literal("Обыск • оставайтесь рядом 4 секунды"),true);
+        FieldWork.sound(p,Utopia.BEEP);
+        return true;
     }
 
     private static void search(ServerPlayer p,Session s,long now) {
@@ -478,7 +499,10 @@ public final class Contracts {
         var active=PlayerWallet.journal(p).getCompound("active");
         var job=book.find(s.searchJob);
         var run=active.getCompound(s.searchJob);
-        if (!active.contains(s.searchJob) || expired(job,run,now) || s.searchStep!=run.getInt("step")
+        var story=TrustStory.state(PlayerWallet.journal(p));
+        boolean personal=story.phase()==TrustStory.Phase.ACTIVE && story.episode().id().equals(s.searchJob)
+                && story.episode().goal()==TrustStory.Goal.SEARCH && TrustTasks.location(story.episode()).contains(pos.getX(),pos.getZ());
+        if ((!personal && (!active.contains(s.searchJob) || expired(job,run,now) || s.searchStep!=run.getInt("step")))
                 || !pos.closerToCenterThan(p.position(),6) || p.containerMenu!=p.inventoryMenu
                 || p.serverLevel().isEmptyBlock(pos)) {
             s.searchAt=null;
@@ -491,6 +515,10 @@ public final class Contracts {
             return;
         }
         s.searchAt=null;
+        if (personal) {
+            signal(p,Kind.VISIT,story.episode().target());
+            return;
+        }
         var step=job.step(s.searchStep);
         if (step!=null && step.kind()==Kind.VISIT) signal(p,Kind.VISIT,step.target());
     }
@@ -569,7 +597,7 @@ public final class Contracts {
             publish(p,"",false);
     }
 
-    private static Point location(String key) {
+    static Point location(String key) {
         if (key.equals("HILL") || key.equals("MARKET") || key.equals("MEDICAL")) {
             var pos = Shop.Station.valueOf(key).position();
             return new Point(pos.getX(),pos.getZ(),4);
@@ -638,6 +666,7 @@ public final class Contracts {
         long now = System.currentTimeMillis();
         var cards = new ArrayList<Card>();
         Delivery.cards(journal,cards);
+        TrustTasks.cards(journal,cards);
         FieldWork.broadcast(cards,journal,now);
         for (Job job : book.jobs()) {
             if (job.story()) continue;

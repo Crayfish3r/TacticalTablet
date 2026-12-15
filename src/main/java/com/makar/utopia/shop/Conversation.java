@@ -9,7 +9,9 @@ import java.util.UUID;
 /** Server-generated answers are bound to the displayed revision and checked again before commit. */
 public final class Conversation {
     public enum View { STAY, BUY, SELL, TALK }
-    public record Answer(String label, String lock, boolean document) {}
+    public record Answer(String label,String lock,boolean document,QuestType type) {
+        public Answer(String label,String lock,boolean document) { this(label,lock,document,null); }
+    }
     public record Page(UUID session, int revision, String name, String role, String text,
                        List<Answer> answers, boolean root, View view) {}
     public record Selection(int menu, UUID session, int revision, int answer) {}
@@ -18,8 +20,7 @@ public final class Conversation {
     private final StoryBook book = StoryService.current();
     private final Shop.Station station;
     private final StoryBook.Speaker speaker;
-    private final List<String> papers=book.documents().keySet().stream().sorted().toList();
-    private int archive=-1;
+    private TrustStory.State topic;
     private int revision;
     private int lastTick=-1;
     private String prefix="";
@@ -33,25 +34,37 @@ public final class Conversation {
 
     void greet(ServerPlayer p) { prefix=Delivery.reaction(p,station); }
 
-    void resume() { archive=-1; next=View.TALK; prefix="Вот так тут и зарабатывают. Принёс, продал, снова вышел."; }
+    void resume() { topic=null; next=View.TALK; prefix="Вот так тут и зарабатывают. Принёс, продал, снова вышел."; }
+
+    private Delivery.Scene current(ServerPlayer p) {
+        var journal=PlayerWallet.journal(p);
+        var story=TrustStory.state(journal);
+        if (topic!=null && topic.equals(story) && story.at(station.name())) return TrustTasks.scene(story);
+        topic=null;
+        var dialogue=Delivery.options(journal,station);
+        if (!story.at(station.name())) return dialogue;
+        var options=new ArrayList<>(dialogue.options());
+        var e=story.episode();
+        options.add(new Delivery.Option(e.id(),switch(story.phase()) {
+            case OFFER -> "Есть личное дело? • "+e.title();
+            case READY -> "[Отчитаться] "+e.title();
+            default -> "Напомни про «"+e.title()+"»";
+        }));
+        return new Delivery.Scene(dialogue.text(),options);
+    }
 
     void show(ServerPlayer p,UUID session) {
-        var scene=Delivery.options(PlayerWallet.journal(p),station);
+        var scene=current(p);
         var answers=new ArrayList<Answer>();
-        String speech;
-        if (archive<0) {
-            offered=scene.options();
-            for (var option:offered) answers.add(new Answer(option.label(),"",false));
-            speech=prefix.isEmpty()?scene.text():prefix+"\n"+scene.text();
-            prefix="";
-        } else {
-            speech="Архив Лесецка • "+(archive/4+1)+" / "+((papers.size()+3)/4)+"\nКопии из старых дел. Для работы читать их не требуется.";
-            for (int i=archive;i<Math.min(archive+4,papers.size());i++)
-                answers.add(new Answer(book.documents().get(papers.get(i)).title(),"",true));
-            if (archive+4<papers.size()) answers.add(new Answer("Дальше","",false));
+        offered=scene.options();
+        for (var option:offered) {
+            var type=topic!=null || TrustStory.belongs(option.id())?QuestType.TRUST:QuestType.TRAINING;
+            answers.add(new Answer(option.label(),"",option.id().equals("read"),type));
         }
+        String speech=prefix.isEmpty()?scene.text():prefix+"\n"+scene.text();
+        prefix="";
         ShopNetwork.sendStory(p,new Page(session,++revision,speaker.name(),speaker.role(),speech,
-                List.copyOf(answers),archive<0,next));
+                List.copyOf(answers),topic==null,next));
         next=View.STAY;
     }
 
@@ -60,23 +73,34 @@ public final class Conversation {
                 || !menu.session().equals(request.session) || request.revision!=revision || lastTick==p.tickCount) return;
         lastTick=p.tickCount;
         int n=request.answer;
-        if (n==-2) {
-            archive=-1;
+        if (n==-3) {
+            var story=TrustStory.state(PlayerWallet.journal(p));
+            if (!story.at(station.name())) return;
+            topic=story;
+        } else if (n==-2) {
+            topic=null;
             greet(p);
         } else if (n==-1) {
-            archive=archive<=0?-1:archive-4;
+            topic=null;
         } else if (n<0) return;
-        else if (archive>=0) {
-            if (n==4 && archive+4<papers.size()) archive+=4;
-            else if (n<4 && archive+n<papers.size()) {
-                String id=papers.get(archive+n);
-                ShopNetwork.sendStory(p,new Reading(menu.session(),id,book.documents().get(id)));
-                return;
-            } else return;
-        } else {
-            if (n>=offered.size() || !offered.equals(Delivery.options(PlayerWallet.journal(p),station).options())) return;
+        else {
+            if (n>=offered.size() || !offered.equals(current(p).options())) return;
             String id=offered.get(n).id();
-            if (id.equals("archive")) archive=0;
+            if (TrustStory.belongs(id)) topic=TrustStory.state(PlayerWallet.journal(p));
+            else if (topic!=null) {
+                var e=topic.episode();
+                if (id.equals("read")) {
+                    ShopNetwork.sendStory(p,new Reading(menu.session(),e.paper(),book.documents().get(e.paper())));
+                    return;
+                }
+                prefix=switch(id) {
+                    case "accept" -> "Договорились. Оставил метку в планшете.";
+                    case "private" -> TrustTasks.PRIVATE;
+                    default -> e.reply();
+                };
+                if (!TrustTasks.choose(p,e.id(),station.name(),id)) prefix="";
+                return;
+            }
             else if (id.equals("sell")) next=View.SELL;
             else {
                 next=id.equals("start")?View.BUY:View.STAY;

@@ -92,9 +92,9 @@ final class DialoguePanel {
             boolean locked=!answer.lock().isEmpty();
             int row=top+i*ROW;
             boolean hover=mx>=x+10 && mx<x+w-10 && my>=row && my<row+ROW-1;
-            int ink=locked?DISABLED:answer.document()?GOLD:PAPER;
+            int ink=locked?DISABLED:answer.type()!=null?answer.type().color:answer.document()?GOLD:PAPER;
             g.fill(x+10,row,x+w-10,row+ROW-2,hover && !locked?HOVER:TILE);
-            g.fill(x+10,row,x+12,row+ROW-2,hover && !locked?GOLD:0xff435048);
+            g.fill(x+10,row,x+12,row+ROW-2,hover && !locked?GOLD:ink);
             g.drawString(font,Integer.toString(i+1),x+17,row+5,locked?DISABLED:GOLD,false);
             String suffix=locked?answer.lock():answer.document()?"Читать":"›";
             int sx=right-font.width(suffix)-4;

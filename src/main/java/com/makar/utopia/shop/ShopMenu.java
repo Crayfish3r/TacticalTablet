@@ -143,10 +143,16 @@ public final class ShopMenu extends AbstractContainerMenu {
         }
         lastRequest = request.id();
         long before=PlayerWallet.balance(owner);
+        var oldStory=TrustStory.state(PlayerWallet.journal(owner));
         lastResult = request.buy() ? buy(request.slot(), request.amount(),request.revision()) : sell(request);
         refresh();
         if (lastResult == Result.BOUGHT || lastResult == Result.SOLD) {
             player.inventoryMenu.broadcastChanges();
+            var story=TrustStory.state(PlayerWallet.journal(owner));
+            if (!oldStory.equals(story)) {
+                refreshConversation();
+                Contracts.sync(owner,TrustTasks.notice(story));
+            }
             FieldWork.sound(player,Math.abs(before-PlayerWallet.balance(owner))>=5000?com.makar.utopia.Utopia.LARGE:
                     request.buy()?com.makar.utopia.Utopia.TRADE:com.makar.utopia.Utopia.ALT);
         }

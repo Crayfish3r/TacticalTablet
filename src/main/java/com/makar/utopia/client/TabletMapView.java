@@ -250,13 +250,13 @@ final class TabletMapView implements AutoCloseable {
                 var broadcast=ContractPanel.broadcast();
                 if (broadcast!=null) {
                     int bx=Math.round(projection.x(broadcast.x())), by=Math.round(projection.y(broadcast.z()));
-                    graphics.drawCenteredString(Minecraft.getInstance().font,"◉ ЭФИР",bx,by-16,0xff55ffdf);
+                    graphics.drawCenteredString(Minecraft.getInstance().font,"◉ ЭФИР",bx,by-16,ContractPanel.color(broadcast));
                 }
                 var target = ContractPanel.tracked();
                 if (target != null && target.radius() > 0) {
                     int x = Math.round(projection.x(target.x())), y = Math.round(projection.y(target.z()));
                     int r = Math.max(6,(int)Math.round(target.radius()*frame.scale));
-                    int color = target.status()==com.makar.utopia.shop.ContractNetwork.Status.READY ? HILL_LINE : 0xffffcc54;
+                    int color = ContractPanel.color(target);
                     if (x >= -r && x < WIDTH+r && y >= -r && y < bottom+r) {
                         for (int i=0;i<64;i++) {
                             int dx=(int)Math.round(r*Math.cos(i*Math.PI/32));

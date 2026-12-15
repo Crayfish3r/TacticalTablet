@@ -3,6 +3,7 @@ package com.makar.utopia.client;
 import com.makar.utopia.Utopia;
 import com.makar.utopia.shop.ContractBook;
 import com.makar.utopia.shop.ContractNetwork;
+import com.makar.utopia.shop.QuestType;
 import com.makar.utopia.shop.ContractNetwork.*;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
@@ -24,6 +25,7 @@ public final class ContractPanel {
     private static final String[] FILTERS={"Активные","Доступные","Сданы"};
     private static Board board;
     private static String notice="";
+    private static int noticeColor=GOLD;
     private static long received, timeout, revision;
     private final int trader;
     private int tab, filter, scroll, detail;
@@ -43,6 +45,12 @@ public final class ContractPanel {
         revision++;
         if (!data.notice().isBlank()) {
             notice=data.notice();
+            noticeColor=notice.startsWith("Репутация •") ? QuestType.TRUST.color :
+                    notice.startsWith("Открытый эфир") || notice.startsWith("Эфир закрыт") ? QuestType.EVENT.color : GOLD;
+            for (var c:data.cards()) if (notice.startsWith(c.title()+" •") || notice.contains("«"+c.title()+"»")) {
+                noticeColor=color(c);
+                break;
+            }
             timeout=received+4000;
         }
     }
@@ -89,8 +97,8 @@ public final class ContractPanel {
         var g=event.getGuiGraphics();
         var lines=font().split(Component.literal(notice),180);
         g.fill(x,9,x+198,34+lines.size()*10,0xef101c20);
-        g.fill(x,9,x+2,34+lines.size()*10,GOLD);
-        text(g,"КОНТРАКТЫ",x+9,15,180,GOLD);
+        g.fill(x,9,x+2,34+lines.size()*10,noticeColor);
+        text(g,"КОНТРАКТЫ",x+9,15,180,noticeColor);
         for (int i=0;i<lines.size();i++) g.drawString(font(),lines.get(i),x+9,28+i*10,PAPER,false);
     }
 
@@ -120,7 +128,7 @@ public final class ContractPanel {
     void tablet(GuiGraphics g,int h) {
         if (tab!=0) {
             g.fill(0,0,384,h,BG);
-            long count=board==null ? 0 : board.cards().stream().filter(c->active(c) && c.chapter()==0 && !c.id().equals("broadcast")).count();
+            long count=board==null ? 0 : board.cards().stream().filter(c->active(c) && c.chapter()==0 && !personal(c) && !c.id().equals("broadcast")).count();
             text(g,tab==1 ? "ПОРУЧЕНИЯ    "+count+"/3" : "РЕПУТАЦИЯ",8,7,160,GOLD);
             if (tab==1) draw(g,5,21,374,h-44);
             else reputation(g);
@@ -130,8 +138,8 @@ public final class ContractPanel {
             if (c!=null) {
                 int y=h-51;
                 g.fill(5,y,235,y+28,0xee101c20);
-                text(g,c.title(),10,y+4,218,GOLD);
-                text(g,c.status()==Status.READY ? "Сдать • "+NAMES[c.trader()] : c.lines().get(Math.min(c.step(),c.lines().size()-1)),
+                text(g,c.title(),10,y+4,218,color(c));
+                text(g,c.status()==Status.READY ? (personal(c)?"Разговор • ":"Сдать • ")+NAMES[c.trader()] : c.lines().get(Math.min(c.step(),c.lines().size()-1)),
                         10,y+16,218,PAPER);
             }
         }
@@ -158,8 +166,10 @@ public final class ContractPanel {
 
     private int rows() { return Math.max(1,(height-36)/22); }
     private int split() { return width*38/100; }
-    private static int color(Card c) {
-        return c.status()==Status.READY ? GREEN : c.chapter()>0 ? 0xff8bcdf2 : active(c)?GOLD:PAPER;
+    static int color(Card c) { return QuestType.of(c.id()).color; }
+    private static boolean personal(Card c) { return QuestType.of(c.id())==QuestType.TRUST; }
+    private boolean conversation(Card c) {
+        return trader>=0 && (personal(c) || c.chapter()>0 && c.status()==Status.OFFER);
     }
 
     public void draw(GuiGraphics g,int left,int top,int w,int h) {
@@ -175,8 +185,10 @@ public final class ContractPanel {
             var row=cards.get(i+scroll);
             int y=21+i*22;
             g.fill(0,y,split()-3,y+21,row==c ? ON:TILE);
-            text(g,(row.tracked()?"◆ ":"")+row.title(),4,y+2,split()-10,color(row));
-            text(g,row.status()==Status.READY?"Сдать":NAMES[row.trader()],4,y+12,split()-10,MUTED);
+            g.fill(0,y,2,y+21,color(row));
+            text(g,(row.tracked()?"◆ ":"")+row.title(),5,y+2,split()-10,color(row));
+            String sub=row.status()==Status.READY ? (personal(row)?"Разговор":"Сдать"):NAMES[row.trader()];
+            text(g,sub,5,y+12,split()-10,MUTED);
         }
         if (cards.size()>rows()) {
             int y=21+rows()*22*scroll/cards.size();
@@ -184,13 +196,14 @@ public final class ContractPanel {
         }
         if (c==null) text(g,filter==0 ? "Работу выдают лично. См. «Доступные»" : "Здесь пока пусто",9,36,w-18,MUTED);
         else details(g,c);
-        if (Util.getMillis()<timeout) text(g,notice,3,h-10,w-5,GOLD);
-        else if (c!=null) text(g,footer(c),3,h-10,w-5,MUTED);
+        if (Util.getMillis()<timeout) text(g,notice.replace('\n',' '),3,h-10,w-5,noticeColor);
+        else if (c!=null) text(g,QuestType.of(c.id()).label+"  •  "+footer(c),3,h-10,w-5,color(c));
         g.pose().popPose();
     }
 
     private String footer(Card c) {
         if (c.status()==Status.DONE) return "Завершено";
+        if (personal(c)) return "Без срока • через разговор";
         if (c.status()==Status.READY) return "Сдача у торговца • "+NAMES[c.trader()];
         if (c.chapter()>0) return "Цена выживания • Глава "+c.chapter();
         long left=Math.max(0,(c.expires()-board.now()-Util.getMillis()+received)/1000);
@@ -205,7 +218,7 @@ public final class ContractPanel {
         var brief=Component.literal(c.brief()).withStyle(style -> style.withColor(MUTED & 0xffffff));
         if (c.status()==Status.OFFER) lines.addAll(font().split(brief,w-5));
         for (int i=0;i<c.lines().size();i++) {
-            boolean done=i<c.step() || c.status()==Status.READY;
+            boolean done=i<c.step() || c.status()==Status.READY && !personal(c);
             var line=Component.literal((done?"✓ ":i==c.step()?"› ":"  ")+c.lines().get(i));
             int ink=done ? GREEN : i==c.step() ? PAPER : MUTED;
             line.withStyle(style -> style.withColor(ink & 0xffffff));
@@ -219,8 +232,12 @@ public final class ContractPanel {
         if (lines.size()>visible) g.fill(width-3,51+detail*10*visible/lines.size(),width-1,
                 51+(detail+visible)*10*visible/lines.size(),MUTED);
         int y=height-32;
+        if (conversation(c) && c.status()!=Status.DONE) {
+            button(g,x,y,w,"Разговор",true);
+            return;
+        }
         if (c.status()==Status.OFFER) {
-            if (trader<0 || c.chapter()>0) text(g,"Лично • "+NAMES[c.trader()],x,y+4,w,GOLD);
+            if (trader<0 || c.chapter()>0) text(g,"Лично • "+NAMES[c.trader()],x,y+4,w,color(c));
             else button(g,x,y,w,ContractBook.fee(c.id())>0?"Купить частоту • $"+ContractBook.fee(c.id()):"Принять",true);
         }
         if (!active(c)) return;
@@ -266,6 +283,7 @@ public final class ContractPanel {
         }
         var c=current(cards);
         if (c==null || x<split()+4 || y<height-32 || y>=height-14) return null;
+        if (conversation(c) && c.status()!=Status.DONE) return c;
         if (c.status()==Status.OFFER) {
             if (c.chapter()>0 || trader<0) return null;
             send(c,Action.TAKE);

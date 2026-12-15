@@ -125,6 +125,9 @@ final class Market {
             int n=adjust(quantity(next,trade.owner,trade.product,now),trade.units,rule);
             if (n<0) return false;
             next.goods.put(key(trade.owner,trade.product),new Stock(n,now));
+            if (journal==null) journal=before.copy();
+            if (!TrustStory.progress(journal,TrustStory.Goal.TRADE,trade.owner.name()))
+                TrustStory.work(journal,false,System.currentTimeMillis());
         }
         if (journal!=null) {
             for (var job:Contracts.book.jobs()) {

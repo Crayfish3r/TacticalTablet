@@ -36,6 +36,7 @@ public final class DeliverySceneProbe {
                 require(scene.options().size()<=5 && scene.text().length()<480,"page");
                 require(scene.options().stream().allMatch(o->o.label().length()<=64),"answer");
                 var ids=scene.options().stream().map(Delivery.Option::id).toList();
+                require(!ids.contains("archive"),"no archive in dialogue");
                 require(ids.contains("give_"+t.name())==(stage==Stage.CARRY),"cargo");
                 require(ids.contains("help")==(stage==Stage.MARKET && t==MEDICAL && (mask&6)==2),"preparation");
                 require(ids.contains("past")==(stage==Stage.MARKET && t==MARKET && (mask&8)==0),"lore");

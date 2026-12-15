@@ -18,7 +18,7 @@ import java.util.List;
 import java.util.UUID;
 
 public final class ShopNetwork {
-    private static final String VERSION = "5";
+    private static final String VERSION = "6";
     private static final int MAX_PRODUCTS = 64;
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             ResourceLocation.fromNamespaceAndPath(Utopia.MOD_ID, "shop"), () -> VERSION, VERSION::equals, VERSION::equals);
@@ -73,7 +73,11 @@ public final class ShopNetwork {
         b.writeBoolean(page.root());
         b.writeEnum(page.view());
         b.writeVarInt(page.answers().size());
-        for (var a : page.answers()) b.writeUtf(a.label(),64).writeUtf(a.lock(),32).writeBoolean(a.document());
+        for (var a : page.answers()) {
+            b.writeUtf(a.label(),64).writeUtf(a.lock(),32).writeBoolean(a.document());
+            b.writeBoolean(a.type()!=null);
+            if (a.type()!=null) b.writeEnum(a.type());
+        }
     }
 
     private static Conversation.Page readPage(FriendlyByteBuf b) {
@@ -85,7 +89,8 @@ public final class ShopNetwork {
         int size = b.readVarInt();
         if (size < 0 || size > 5) throw new IllegalArgumentException("Invalid answer count");
         var answers = new ArrayList<Conversation.Answer>();
-        for (int i=0; i<size; i++) answers.add(new Conversation.Answer(b.readUtf(64),b.readUtf(32),b.readBoolean()));
+        for (int i=0; i<size; i++) answers.add(new Conversation.Answer(b.readUtf(64),b.readUtf(32),
+                b.readBoolean(),b.readBoolean()?b.readEnum(QuestType.class):null));
         return new Conversation.Page(session,revision,name,role,text,List.copyOf(answers),root,view);
     }
 
