@@ -53,7 +53,13 @@ public final class ContractPanel {
 
     @SubscribeEvent
     public static void found(net.minecraftforge.event.entity.player.ItemTooltipEvent event) {
+        if (event.getItemStack().is(Utopia.RECEIVER.get()))
+            event.getToolTip().add(Component.translatable("tooltip.utopia.antenna"));
+        if (event.getItemStack().is(com.makar.utopia.shop.QuestItem.MASTER_KEY.item()))
+            event.getToolTip().add(Component.translatable("tooltip.utopia.key"));
         var tag = event.getItemStack().getTag();
+        if (tag!=null && tag.contains("Shipment")) event.getToolTip().add(Component.literal(
+                tag.getString("Shipment").equals("cold_chain")?"Доставь Доку до истечения срока":"Сдай заказчику или Shift + ПКМ — вскрыть без выплаты"));
         if (tag != null && tag.getBoolean("UtopiaFound"))
             event.getToolTip().add(Component.translatable("tooltip.utopia.found").withStyle(net.minecraft.ChatFormatting.GREEN));
     }
@@ -106,15 +112,21 @@ public final class ContractPanel {
         return null;
     }
 
+    static Card broadcast() {
+        if (board!=null) for (var c:board.cards()) if (c.id().equals("broadcast")) return c;
+        return null;
+    }
+
     void tablet(GuiGraphics g,int h) {
         if (tab!=0) {
             g.fill(0,0,384,h,BG);
-            long count=board==null ? 0 : board.cards().stream().filter(c->active(c) && c.chapter()==0).count();
+            long count=board==null ? 0 : board.cards().stream().filter(c->active(c) && c.chapter()==0 && !c.id().equals("broadcast")).count();
             text(g,tab==1 ? "ПОРУЧЕНИЯ    "+count+"/3" : "РЕПУТАЦИЯ",8,7,160,GOLD);
             if (tab==1) draw(g,5,21,374,h-44);
             else reputation(g);
         } else {
             var c=tracked();
+            if (c==null) c=broadcast();
             if (c!=null) {
                 int y=h-51;
                 g.fill(5,y,235,y+28,0xee101c20);
@@ -178,7 +190,7 @@ public final class ContractPanel {
     }
 
     private String footer(Card c) {
-        if (c.status()==Status.DONE) return "Награда получена";
+        if (c.status()==Status.DONE) return "Завершено";
         if (c.status()==Status.READY) return "Сдача у торговца • "+NAMES[c.trader()];
         if (c.chapter()>0) return "Цена выживания • Глава "+c.chapter();
         long left=Math.max(0,(c.expires()-board.now()-Util.getMillis()+received)/1000);
@@ -209,7 +221,7 @@ public final class ContractPanel {
         int y=height-32;
         if (c.status()==Status.OFFER) {
             if (trader<0 || c.chapter()>0) text(g,"Лично • "+NAMES[c.trader()],x,y+4,w,GOLD);
-            else button(g,x,y,w,"Принять",true);
+            else button(g,x,y,w,ContractBook.fee(c.id())>0?"Купить частоту • $"+ContractBook.fee(c.id()):"Принять",true);
         }
         if (!active(c)) return;
         int n=buttons(c).size();

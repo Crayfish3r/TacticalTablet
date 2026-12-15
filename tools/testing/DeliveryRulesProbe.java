@@ -15,7 +15,8 @@ public final class DeliveryRulesProbe {
         var after=before.withPartners();
         for (int i=0;i<100;i++) {
             var id=new UUID(31,i);
-            check(before.rotation(id,i).equals(after.rotation(id,i)),"partner jobs changed the rotation");
+            check(before.rotation(id,i).stream().map(ContractBook.Job::id).toList().equals(
+                    after.rotation(id,i).stream().map(ContractBook.Job::id).toList()),"partner jobs changed the rotation");
         }
         check(ContractBook.PARTNER.size()==3,"jobs");
         ContractBook.PARTNER.forEach((key,owner)->check(after.find(key).trader().equals(owner),"owner"));

@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
 
 /** Data-only rules, independent of Minecraft and its registries. */
 public record ContractBook(Map<String, Point> points, List<Job> jobs) {
-    public enum Kind { TABLET, TALK, BUY, VISIT, ZONE, OPEN, ITEM, TAGS, NIGHT, HAND, GIFT }
+    public enum Kind { TABLET, TALK, BUY, VISIT, ZONE, OPEN, ITEM, TAGS, NIGHT, HAND, GIFT, FIELD }
     public record Point(int x, int z, int radius) {
         public boolean contains(double px, double pz) {
             return Math.hypot(px - x, pz - z) <= radius;
@@ -111,9 +111,66 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs) {
 
     // Outside the random draw to preserve the original nine daily offers.
     static final Map<String,String> PARTNER = Map.of("delivery_hill","HILL","delivery_doc","MEDICAL","delivery_market","MARKET");
+    static final Set<String> FIELD=Set.of("signal_hill","signal_market","cold_chain","signal_event");
+    static final Set<String> SALVAGE=Set.of("relay_fuse","clinic_power");
+
+    public static int fee(String id) { return switch(id) { case "signal_hill" -> 4; case "signal_market" -> 6; default -> 0; }; }
+
+    private static Job revise(Job job) {
+        if (job.story()) return job;
+        var steps=new ArrayList<>(job.steps);
+        String title=job.title,brief=job.brief;
+        switch(job.id) {
+            case "restricted" -> {
+                if (steps.size()!=2 || !steps.stream().allMatch(s->s.kind==Kind.ZONE)) return job;
+                steps.set(0,new Step(Kind.OPEN,"PIER",1,"Вскрыть ящик на Причале",null));
+                steps.set(1,new Step(Kind.OPEN,"FACTORY",1,"Вскрыть ящик на Заводе",null));
+                brief="Проверь обе поставки за одну жизнь. Подойдут и редкие ящики.";
+            }
+            case "patients","patrol" -> {
+                if (steps.size()!=3 || !steps.stream().allMatch(s->s.kind==Kind.VISIT)) return job;
+                boolean med=job.id.equals("patients");
+                title=med?"Комплект для поста":"Следы разгрузки";
+                brief=med?"Осмотри пост и найди груз. В аптеке оставь отметку.":"Сверь первую метку, вскрой ящик в ЖК и найди место разгрузки.";
+                steps.set(1,new Step(Kind.OPEN,med?"*":"TISHINA",1,"Вскрыть промышленный ящик",null));
+            }
+            case "pharmacy" -> {
+                if (steps.size()!=1 || steps.get(0).kind!=Kind.VISIT) return job;
+                steps.add(new Step(Kind.ITEM,"moderndamage:sterile_gauze",3,"Принести найденную марлю",null));
+                brief="Проверь аптеку и пополни запас марли. Подходит только найденная.";
+            }
+            default -> { return job; }
+        }
+        return new Job(job.id,job.trader,title,brief,job.chapter,job.dollars,job.reputation,job.oneLife,
+                job.minutes,job.reward,job.amount,List.copyOf(steps));
+    }
+
+    private static Job field(String id,String trader,String title,int pay,int rep,String brief,String start) {
+        return new Job(id,trader,title,brief,0,pay,rep,false,id.equals("cold_chain")?18:0,null,0,
+                List.of(new Step(Kind.FIELD,"*",1,start,null),new Step(Kind.FIELD,"*",1,"Найти особый груз и нажать ПКМ",null)));
+    }
 
     ContractBook withPartners() {
         var all=new ArrayList<>(jobs);
+        all.replaceAll(ContractBook::revise);
+        for (String id:FIELD) require(find(id)==null,id);
+        for (String id:SALVAGE) require(find(id)==null,id);
+        all.add(new Job("relay_fuse","HILL","Ремонт реле","В старых промышленных ящиках ищи предохранитель. Взамен дам связку ключей для редкого ящика.",
+                0,5,4,false,0,"utopia:master_key",1,List.of(new Step(Kind.ITEM,"utopia:electric_fuse",1,"Принести найденный предохранитель",null))));
+        all.add(new Job("clinic_power","MEDICAL","Резервное питание","Без питания в медпункте пропадут лекарства. Найди промышленный аккумулятор в обычном ящике.",
+                0,17,6,false,0,null,0,List.of(new Step(Kind.ITEM,"utopia:industrial_battery",1,"Принести найденный аккумулятор",null))));
+        all.add(field("signal_hill","HILL","Частота Бодяна",42,9,
+                "Частота $4. Купи антенну в снаряжении. Отдай груз или вскрой сам. Отмена без возврата.",
+                "ПКМ антенной на крыше «Тишины» • 18 с"));
+        all.add(field("signal_market","MARKET","Частота Спектра",58,12,
+                "Частота $6. Антенна продаётся отдельно. Груз в красной зоне. Сдай или вскрой сам. Отмена без возврата.",
+                "ПКМ антенной на крыше «Тишины» • 18 с"));
+        all.add(field("cold_chain","MEDICAL","Холодовая цепь",38,10,
+                "Осмотри место перегрузки в Лагере. По маркировке найди термоконтейнер и довези его Доку за 18 минут.",
+                "Лагерь • Shift + ПКМ пустой рукой по блоку у метки"));
+        all.add(field("signal_event","MARKET","Открытый эфир",65,13,
+                "Один груз для всех. Спектр выкупит закрытую партию. Можно вскрыть её самостоятельно.",
+                "Антенна на крыше «Тишины» • 18 с"));
         for (String id:PARTNER.keySet()) require(find(id)==null,id);
         all.add(new Job("delivery_hill","HILL","Запас на завтра","Для поставщиков Бодяна. Найдите груз в Порту.",
                 0,12,4,false,0,null,0,List.of(new Step(Kind.OPEN,"PORT",2,"Вскрыть ящики в Порту",null))));
@@ -131,7 +188,8 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs) {
         var result = new ArrayList<Job>();
         for (String trader : TRADERS) {
             var pool = new ArrayList<Job>();
-            for (Job job : jobs) if (!job.story() && !PARTNER.containsKey(job.id()) && trader.equals(job.trader)) pool.add(job);
+            for (Job job : jobs) if (!job.story() && !FIELD.contains(job.id()) && !SALVAGE.contains(job.id())
+                    && !PARTNER.containsKey(job.id()) && trader.equals(job.trader)) pool.add(job);
             Collections.shuffle(pool, new Random(player.getMostSignificantBits() ^ player.getLeastSignificantBits()
                     ^ (day * 0x9E3779B97F4A7C15L) ^ trader.hashCode()));
             result.addAll(pool.subList(0, 3));

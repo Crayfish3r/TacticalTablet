@@ -42,6 +42,10 @@ public final class Contracts {
         long reserveUntil;
         BlockPos portCrate;
         long openingUntil;
+        BlockPos searchAt;
+        String searchJob;
+        int searchStep;
+        int searchStart;
         List<Job> rotation = List.of();
         List<Card> last = List.of();
     }
@@ -52,17 +56,24 @@ public final class Contracts {
     public static void start(ServerStartingEvent e) {
         sites=ContractConfig.sites(e.getServer());
         book = ContractConfig.load(e.getServer());
+        FieldLoot.load();
+        Market.start(e.getServer());
     }
 
     @SubscribeEvent
     public static void stop(ServerStoppedEvent e) {
+        Market.stop();
+        FieldWork.clear();
         sessions.clear();
         book = null;
     }
 
     @SubscribeEvent
     public static void logout(PlayerEvent.PlayerLoggedOutEvent e) {
-        if (e.getEntity() instanceof ServerPlayer p) sessions.remove(p.getUUID());
+        if (e.getEntity() instanceof ServerPlayer p) {
+            sessions.remove(p.getUUID());
+            FieldWork.leave(p);
+        }
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
@@ -73,6 +84,7 @@ public final class Contracts {
                 return;
             }
             sessions.put(p.getUUID(), new Session());
+            FieldWork.join(p);
             var stage=Delivery.stage(PlayerWallet.journal(p));
             sync(p,stage.offer() ? "Холм • Загляни к Бодяну за работой. ПКМ — разговор, Shift + ПКМ — магазин" : "");
         }
@@ -107,7 +119,9 @@ public final class Contracts {
     }
 
     private static boolean offered(CompoundTag journal, Job j, Session session) {
+        if (j.id().equals(FieldWork.EVENT)) return false;
         if (completed(journal,j,session.day)) return false;
+        if (ContractBook.FIELD.contains(j.id()) || ContractBook.SALVAGE.contains(j.id())) return true;
         if (ContractBook.PARTNER.containsKey(j.id())) {
             return ContractBook.PARTNER.get(j.id()).equals(journal.getString("supplySide"))
                     && (!j.id().equals("delivery_doc") || net.minecraftforge.fml.ModList.get().isLoaded("moderndamage"));
@@ -117,8 +131,8 @@ public final class Contracts {
                 .allMatch(other -> completed(journal,other,session.day));
     }
 
-    private static boolean expired(Job j, CompoundTag run, long now) {
-        return j == null || j.expired(run.getLong("day"),run.getLong("until"),now)
+    static boolean expired(Job j, CompoundTag run, long now) {
+        return j == null || FieldWork.lost(j.id(),run,now) || j.expired(run.getLong("day"),run.getLong("until"),now)
                 || run.getInt("step") < 0 || run.getInt("step") > j.steps().size();
     }
 
@@ -177,7 +191,8 @@ public final class Contracts {
         var active = journal.getCompound("active");
         if (request.action()==Action.OPEN) { sync(p,""); return; }
         if (remote && request.action()!=Action.TRACK) return;
-        if (request.action()==Action.TRACK && request.revision()==s.revision && Delivery.trackable(journal,request.id())) {
+        if (request.action()==Action.TRACK && request.revision()==s.revision &&
+                (Delivery.trackable(journal,request.id()) || FieldWork.canTrack(journal,request.id(),now))) {
             if (request.id().equals(journal.getString("track"))) journal.remove("track");
             else journal.putString("track",request.id());
             commit(p,journal,new InventoryPlan(p.getInventory()),"");
@@ -193,9 +208,16 @@ public final class Contracts {
         if (request.action() == Action.TAKE) {
             if (active.contains(job.id()) || !offered(journal,job,s)) { sync(p,""); return; }
             if (active.size() >= 3) { error(p,"Уже взято три контракта"); return; }
+            if (ContractBook.FIELD.contains(job.id()) && FieldWork.busy(active)) {
+                error(p,"Сначала заверши текущий поиск груза"); return;
+            }
+            long fee=100L*ContractBook.fee(job.id());
+            if (PlayerWallet.balance(p)<fee) { error(p,"Недостаточно денег за частоту"); return; }
             accept(journal,job,now);
+            journal.remove("kept_"+job.id());
             if (local) advance(p,journal,plan,Kind.TALK,station.name(),1);
-            commit(p,journal,plan,"Принят контракт «" + job.title() + "»");
+            if (save(p,journal,plan,PlayerWallet.balance(p)-fee,"Принят контракт «" + job.title() + "»"))
+                FieldWork.sound(p,Utopia.NOTICE);
             return;
         }
         if (!active.contains(job.id()) || expired(job,run,now)) { sync(p,""); return; }
@@ -245,7 +267,8 @@ public final class Contracts {
         remove(journal,job.id());
         String level = ContractBook.level(old) < ContractBook.level(rep)
                 ? " • " + ContractBook.LEVELS.get(ContractBook.level(rep)) : "";
-        save(p,journal,plan,PlayerWallet.balance(p)+reward,"Сдано • $" + job.dollars() + " • +" + job.reputation() + " реп." + level);
+        if (save(p,journal,plan,PlayerWallet.balance(p)+reward,"Сдано • $" + job.dollars() + " • +" + job.reputation() + " реп." + level))
+            FieldWork.sound(p,reward>=4000?Utopia.LARGE:Utopia.TRADE);
     }
 
     public static void markFound(ItemStack stack) {
@@ -303,11 +326,7 @@ public final class Contracts {
             if (step == null || step.delivery()) continue;
             Kind event = kind;
             String target = key;
-            if (kind == Kind.ZONE && step.kind() == Kind.VISIT &&
-                    book.points().get(step.target()).contains(p.getX(),p.getZ())) {
-                event = Kind.VISIT;
-                target = step.target();
-            } else if (kind == Kind.ZONE && step.kind() == Kind.NIGHT && key.equals("PIER") && p.serverLevel().isNight()) {
+            if (kind == Kind.ZONE && step.kind() == Kind.NIGHT && key.equals("PIER") && p.serverLevel().isNight()) {
                 event = Kind.NIGHT;
             }
             var before = new Progress(index,run.getInt("count"));
@@ -352,11 +371,12 @@ public final class Contracts {
     }
 
     static boolean purchase(ServerPlayer p, Shop.Station trader, ShopCatalog.Product product, InventoryPlan plan, long balance) {
+        var trade=new Market.Change(trader,product,-product.quantity());
         if (!eligible(p) || PlayerWallet.journal(p).getCompound("active").isEmpty())
-            return PlayerWallet.commit(p,plan.changes(),balance);
+            return Market.commit(p,plan.changes(),balance,null,trade);
         var journal = PlayerWallet.journal(p).copy();
         String message = advance(p,journal,plan,Kind.BUY,product.itemId().toString(),product.quantity());
-        boolean ok = PlayerWallet.commit(p,plan.changes(),balance,journal);
+        boolean ok = Market.commit(p,plan.changes(),balance,journal,trade);
         if (ok && !message.isEmpty()) {
             if (p.containerMenu instanceof ShopMenu menu) menu.refreshConversation();
             sync(p,message);
@@ -412,10 +432,67 @@ public final class Contracts {
     public static void use(net.minecraftforge.event.entity.player.PlayerInteractEvent.RightClickBlock e) {
         if (e.getHand()!=net.minecraft.world.InteractionHand.MAIN_HAND || !(e.getEntity() instanceof ServerPlayer p)
                 || !eligible(p) || p.containerMenu!=p.inventoryMenu || !p.inventoryMenu.getCarried().isEmpty()) return;
-        if (Delivery.point(p,e.getPos(),p.isShiftKeyDown())) {
+        if (FieldWork.use(p,e.getPos(),e.getFace()) || Delivery.point(p,e.getPos(),p.isShiftKeyDown())
+                || inspect(p,e.getPos())) {
             e.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
             e.setCanceled(true);
         }
+    }
+
+    @SubscribeEvent(priority=EventPriority.HIGH)
+    public static void unpack(net.minecraftforge.event.entity.player.PlayerInteractEvent.RightClickItem e) {
+        if (e.getHand()==net.minecraft.world.InteractionHand.MAIN_HAND && e.getEntity() instanceof ServerPlayer p
+                && eligible(p) && p.isShiftKeyDown() && p.getMainHandItem().is(Utopia.PACKAGE.get()) && FieldWork.open(p)) {
+            e.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
+            e.setCanceled(true);
+        }
+    }
+
+    private static boolean inspect(ServerPlayer p,BlockPos pos) {
+        if (!p.isShiftKeyDown() || !p.getMainHandItem().isEmpty() || !pos.closerToCenterThan(p.position(),6)) return false;
+        var active=PlayerWallet.journal(p).getCompound("active");
+        for (String id:active.getAllKeys()) {
+            var job=book.find(id);
+            var run=active.getCompound(id);
+            if (expired(job,run,System.currentTimeMillis())) continue;
+            var step=job.step(run.getInt("step"));
+            if (step==null || step.kind()!=Kind.VISIT) continue;
+            var point=book.points().get(step.target());
+            if (!point.contains(pos.getX(),pos.getZ()) || !point.contains(p.getX(),p.getZ())) continue;
+            var search=session(p);
+            if (search.searchAt!=null) return true;
+            search.searchAt=pos.immutable();
+            search.searchStart=p.tickCount;
+            search.searchJob=id;
+            search.searchStep=run.getInt("step");
+            p.displayClientMessage(Component.literal("Обыск • оставайтесь рядом 4 секунды"),true);
+            FieldWork.sound(p,Utopia.BEEP);
+            return true;
+        }
+        return false;
+    }
+
+    private static void search(ServerPlayer p,Session s,long now) {
+        var pos=s.searchAt;
+        if (pos==null) return;
+        var active=PlayerWallet.journal(p).getCompound("active");
+        var job=book.find(s.searchJob);
+        var run=active.getCompound(s.searchJob);
+        if (!active.contains(s.searchJob) || expired(job,run,now) || s.searchStep!=run.getInt("step")
+                || !pos.closerToCenterThan(p.position(),6) || p.containerMenu!=p.inventoryMenu
+                || p.serverLevel().isEmptyBlock(pos)) {
+            s.searchAt=null;
+            p.displayClientMessage(Component.literal("Обыск прерван"),true);
+            return;
+        }
+        int remaining=80-(p.tickCount-s.searchStart);
+        if (remaining>0) {
+            p.displayClientMessage(Component.literal("Обыск • "+((remaining+19)/20)+" с"),true);
+            return;
+        }
+        s.searchAt=null;
+        var step=job.step(s.searchStep);
+        if (step!=null && step.kind()==Kind.VISIT) signal(p,Kind.VISIT,step.target());
     }
 
     @SubscribeEvent
@@ -431,6 +508,8 @@ public final class Contracts {
     public static void respawn(PlayerEvent.PlayerRespawnEvent e) {
         if (e.isEndConquered() || !(e.getEntity() instanceof ServerPlayer p) || !sessions.containsKey(p.getUUID())) return;
         session(p).reserveUntil=0;
+        session(p).searchAt=null;
+        FieldWork.leave(p);
         session(p).portCrate=null;
         var journal = PlayerWallet.journal(p).copy();
         var active = journal.getCompound("active");
@@ -454,6 +533,8 @@ public final class Contracts {
                 || p.tickCount % 10 != 0 || !eligible(p)) return;
         long now = System.currentTimeMillis();
         boolean rotated = sessions.get(p.getUUID()).day != day(now);
+        FieldWork.tick(p,now);
+        search(p,sessions.get(p.getUUID()),now);
         var journal = PlayerWallet.journal(p);
         if (p.tickCount%20==0) Delivery.highlight(p,journal);
         var active = journal.getCompound("active");
@@ -470,6 +551,11 @@ public final class Contracts {
                     message = "Срок контракта истёк";
                 } else if (p.containerMenu == p.inventoryMenu && p.inventoryMenu.getCarried().isEmpty()
                         && !consumeCargo(p,run,null)) {
+                    if (id.equals(FieldWork.EVENT)) {
+                        remove(next,id);
+                        message="Груз эфира утерян";
+                        continue;
+                    }
                     reset(run,run.getInt("source"));
                     message = "Груз потерян • вернитесь к точке получения";
                 }
@@ -504,7 +590,7 @@ public final class Contracts {
             String suffix = step.count() > 1 ? " ×" + step.count() : "";
             if (current == step && running && (step.delivery() || step.count()>1))
                 suffix = "  " + count + "/" + step.count();
-            lines.add(step.text()+suffix);
+            lines.add((step.kind()==Kind.VISIT?"Shift + ПКМ пустой рукой • ":"")+step.text()+suffix);
         }
         Point pin = null;
         if (ready) pin = location(job.trader());
@@ -517,11 +603,17 @@ public final class Contracts {
             default -> null;
         };
         String reward = "$" + job.dollars() + "   +" + job.reputation() + " реп.";
+        if (ContractBook.FIELD.contains(job.id())) {
+            if (!ready && !done) pin=FieldWork.pin(job,run,lines);
+            if (!running && !done && ContractBook.fee(job.id())>0) reward+=" • вход $"+ContractBook.fee(job.id());
+            if (done && journal.getBoolean("kept_"+job.id())) reward="Вскрыт • без выплаты";
+        }
         if (job.reward() != null) {
             var item = ForgeRegistries.ITEMS.getValue(ResourceLocation.tryParse(job.reward()));
             if (item != null) reward += "   " + switch (job.reward()) {
                 case "utopia:canned_salo" -> "Консервы";
                 case "utopia:energy_drink" -> "Энергетик";
+                case "utopia:master_key" -> "Ключ";
                 default -> item.getDescription().getString();
             } + " ×" + job.amount();
         }
@@ -529,6 +621,7 @@ public final class Contracts {
         if (job.minutes()>0) reward += "   • " + job.minutes() + " мин";
         long end = job.story() ? 0 : (day(now)+1)*86400000L-7200000L;
         if (run.contains("until")) end = Math.min(end,run.getLong("until"));
+        if (job.id().equals(FieldWork.EVENT) && running && !ready) end=run.getLong("event")*3600000L+900000L;
         if (reward.length() > 160) reward = reward.substring(0,159)+"…";
         return new Card(job.id(),ContractBook.TRADERS.indexOf(job.trader()),job.title(),job.brief(),job.chapter(),status,
                 index,lines,reward,end,job.id().equals(journal.getString("track")),
@@ -545,10 +638,11 @@ public final class Contracts {
         long now = System.currentTimeMillis();
         var cards = new ArrayList<Card>();
         Delivery.cards(journal,cards);
+        FieldWork.broadcast(cards,journal,now);
         for (Job job : book.jobs()) {
             if (job.story()) continue;
             boolean running = active.contains(job.id()) && !expired(job,active.getCompound(job.id()),now);
-            boolean done = completed(journal,job,session.day);
+            boolean done = !running && completed(journal,job,session.day);
             if (running || done || offered(journal,job,session))
                 cards.add(card(p,journal,job,done,running,now));
         }
@@ -565,6 +659,7 @@ public final class Contracts {
         var active = journal.getCompound("active");
         var plan = new InventoryPlan(p.getInventory());
         if (give) {
+            if (ContractBook.FIELD.contains(id)) return false;
             if (ContractBook.PARTNER.containsKey(id) && !offered(journal,job,session(p))) return false;
             if (active.size() >= 3 || active.contains(id) || completed(journal,job,day(System.currentTimeMillis()))) return false;
             accept(journal,job,System.currentTimeMillis());

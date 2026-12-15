@@ -66,7 +66,7 @@ public final class ShopCatalogProbe {
             checkAmmo(purchases, "792x57", 800, 32);
             checkAmmo(purchases, "45acp", 1100, 22);
             checkAmmo(purchases, "22wmr", 800, 14);
-            checkAmmo(purchases, "762x39", 0, 42);
+            checkAmmo(purchases, "762x39", 2400, 42);
             ItemStack aa12 = stack("tacz:modern_kinetic_gun");
             aa12.getOrCreateTag().putString("GunId", "tacz:aa12");
             aa12.getOrCreateTag().putString("GunFireMode", "SEMI");

@@ -64,10 +64,16 @@ final class PlayerWallet {
     }
 
     static boolean commit(ServerPlayer player, Map<Integer, ItemStack> changes, long balance, CompoundTag journal) {
+        return Market.commit(player,changes,balance,journal,null);
+    }
+
+    static boolean persist(ServerPlayer player, Map<Integer, ItemStack> changes, long balance, CompoundTag journal,java.util.UUID tx) {
         if (balance < 0) return false;
         var data = persisted(player);
         if (!data.contains(CENTS, Tag.TAG_LONG) || data.getLong(CENTS) < 0) return false;
         long originalBalance = data.getLong(CENTS);
+        Tag previousTx=data.get("UtopiaMarketTxn");
+        if (tx!=null) data.putUUID("UtopiaMarketTxn",tx);
         Tag previous = data.get("UtopiaContracts");
         if (journal != null) data.put("UtopiaContracts", journal);
         var inventory = player.getInventory();
@@ -80,6 +86,8 @@ final class PlayerWallet {
         if (!save(player)) {
             original.forEach(inventory::setItem);
             data.putLong(CENTS, originalBalance);
+            if (previousTx==null) data.remove("UtopiaMarketTxn");
+            else data.put("UtopiaMarketTxn",previousTx);
             if (previous == null) data.remove("UtopiaContracts");
             else data.put("UtopiaContracts", previous);
             return false;

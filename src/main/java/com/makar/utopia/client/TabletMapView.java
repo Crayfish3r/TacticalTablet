@@ -247,6 +247,11 @@ final class TabletMapView implements AutoCloseable {
                     if (district == MapDistrict.TISHINA) tishinaTimerOnMap = timerOnMap;
                 }
                 for (var shop : frame.shops) drawShopPin(graphics, shop);
+                var broadcast=ContractPanel.broadcast();
+                if (broadcast!=null) {
+                    int bx=Math.round(projection.x(broadcast.x())), by=Math.round(projection.y(broadcast.z()));
+                    graphics.drawCenteredString(Minecraft.getInstance().font,"◉ ЭФИР",bx,by-16,0xff55ffdf);
+                }
                 var target = ContractPanel.tracked();
                 if (target != null && target.radius() > 0) {
                     int x = Math.round(projection.x(target.x())), y = Math.round(projection.y(target.z()));

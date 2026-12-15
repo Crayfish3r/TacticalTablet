@@ -242,7 +242,7 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
             return;
         }
         int pages = pages(item);
-        text(graphics, item.icon().getHoverName(), x + 6, y + 5, w - (pages > 1 ? 64 : 12), ACCENT);
+        text(graphics, Component.literal("Остаток "+item.lots()+" • ").append(item.icon().getHoverName()), x + 6, y + 5, w - (pages > 1 ? 64 : 12), item.lots()==0?ERROR:ACCENT);
         if (pages > 1) right(graphics, Component.literal((infoPage + 1) + "/" + pages + "  >"),
                 x + w - 6, y + 5, 52, ACCENT);
         var lines = description(item);
@@ -399,7 +399,7 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
             var purchase = purchaseSelection();
             if (purchase != null && inside(mouseX, mouseY, x, y, Math.min(w, 152), 20)
                     && purchase.status() == ShopMenu.Result.NONE) {
-                send(true, purchase.id(), 1, 0);
+                send(true, purchase.id(), 1, purchase.cents());
             }
             return true;
         }

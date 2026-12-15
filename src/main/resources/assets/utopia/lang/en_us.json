@@ -135,5 +135,11 @@
   "shop.utopia.info.fracturepoint_polyethylene_plate_level_iii": "Level III polyethylene plate for compatible Fracture Point vests.",
   "shop.utopia.info.fracturepoint_ceramic_plate_level_iv": "Level IV ceramic plate for compatible Fracture Point vests.",
   "shop.utopia.empty_category": "No items available in this section",
-  "shop.utopia.result.empty_gear": "Empty the equipment storage before selling"
+  "shop.utopia.result.empty_gear": "Empty the equipment storage before selling",
+  "item.utopia.portable_signal_antenna": "Field antenna",
+  "item.utopia.special_cargo": "Special cargo",
+  "block.utopia.limited_crate": "Limited crate",
+  "shop.utopia.result.out_of_stock": "Out of stock • deliveries needed",
+  "tooltip.utopia.antenna": "Use on a Tishina roof • 18 seconds",
+  "tooltip.utopia.key": "Opens one limited crate"
 }

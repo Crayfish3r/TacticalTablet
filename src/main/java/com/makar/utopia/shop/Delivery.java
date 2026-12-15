@@ -249,8 +249,9 @@ final class Delivery {
     }
 
     static boolean sale(ServerPlayer p,Shop.Station station,int slot,ItemStack sold,ItemStack rest,long balance) {
+        var trade=new Market.Change(station,ShopCatalog.match(station,sold),sold.getCount()-rest.getCount());
         if (station!=HILL || !portSale(p,sold))
-            return PlayerWallet.commit(p,slot,rest,balance);
+            return Market.commit(p,Map.of(slot,rest),balance,null,trade);
         var j=PlayerWallet.journal(p).copy();
         if (balance>Long.MAX_VALUE-RUN_PAY*100L) return false;
         rep(j,HILL,7);
@@ -258,7 +259,7 @@ final class Delivery {
         move(j,Stage.ROUTE);
         var plan=new InventoryPlan(p.getInventory());
         plan.set(slot,rest);
-        if (!PlayerWallet.commit(p,plan.changes(),balance+RUN_PAY*100L,j)) return false;
+        if (!Market.commit(p,plan.changes(),balance+RUN_PAY*100L,j,trade)) return false;
         if (p.containerMenu instanceof ShopMenu menu) {
             menu.resumeTalk();
             menu.refreshConversation();

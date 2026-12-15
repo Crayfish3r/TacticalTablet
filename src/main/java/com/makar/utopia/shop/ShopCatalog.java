@@ -36,6 +36,8 @@ final class ShopCatalog {
         }
 
         ItemStack newStack() {
+            var supplied=FieldLoot.preset(this);
+            if (!supplied.isEmpty()) return supplied;
             var item = ForgeRegistries.ITEMS.getValue(itemId);
             if (item == null || item == Items.AIR) return ItemStack.EMPTY;
             var stack = new ItemStack(item, quantity);
@@ -77,9 +79,15 @@ final class ShopCatalog {
             gun("m700", "SEMI", false, 10000, 6000),
             gun("kar98", "SEMI", false, 9000, 5400),
             gun("hk_mp5a5", "AUTO", true, 8500, 5100),
-            gun("tec_9", "AUTO", false, 0, 3200),
-            gun("taurus943", "SEMI", false, 0, 2800),
-            gun("glock_17", "SEMI", false, 0, 3600),
+            gun("tec_9", "AUTO", false, 5800, 3200),
+            gun("taurus943", "SEMI", false, 5100, 2800),
+            gun("glock_17", "SEMI", false, 6400, 3600),
+            gun("cz75", "AUTO", false, 6200, 3300),
+            gun("m1866", "AUTO", false, 7600, 3900),
+            gun("ak47",new GunSetup("AUTO",0,false,Map.of("STOCK","tacz:oem_stock_tactical"),
+                    List.of()),12800,5500),
+            gear("utopia:portable_signal_antenna",900,0),
+            gear("utopia:master_key",1600,0),
             gun("aa12", "SEMI", false, 0, 4800),
             attachment("sight_okp7", 1800, 1000),
             attachment("sight_pk06_pistol", 1500, 850),
@@ -100,7 +108,7 @@ final class ShopCatalog {
             ammo("792x57", 10, 800, 32),
             ammo("45acp", 24, 1100, 22),
             ammo("22wmr", 24, 800, 14),
-            ammo("762x39", 1, 0, 42),
+            ammo("762x39", 30, 2400, 42),
             gear("minecraft:gunpowder", 0, 10),
             gear("fracturepoint:woven_kevlar", 0, 550),
             gear("utopia:crowbar", 500, 300),
@@ -121,6 +129,12 @@ final class ShopCatalog {
     private static final List<Product> MARKET_FOOD = supplies(SupplyPrices.MARKET_FOOD, ShopMenu.Category.FOOD, "utopia:");
 
     private static final List<Product> BLACK_MARKET = List.of(
+            gear("utopia:portable_signal_antenna",900,0),
+            gear("utopia:master_key",1600,0),
+            attachment("scope_reap_ir",12000,5500),
+            attachment("scope_standard_8x",6500,3000),
+            attachment("scope_mk5hd",8500,3900),
+            gun("mrad","SEMI",false,28000,13500),
             gun("scar_l", new GunSetup("AUTO", 30, true,
                     Map.of("GRIP", "tacz:oem_grip_cover", "LASER", "tacz:oem_side_cover"), List.of()), 18000, 10800),
             gun("ak74m", new GunSetup("AUTO", 0, false, Map.of(), List.of("MUZZLE", "SCOPE", "STOCK")), 16500, 9900),
@@ -165,7 +179,6 @@ final class ShopCatalog {
             attachment("grip_rk6", 2600, 1450));
 
     private static final List<Product> SELLABLE = Stream.of(PRODUCTS, BLACK_MARKET, HILL_FOOD, List.of(
-            gun("ak47", "AUTO", false, 0, 5500),
             gun("m16a4", "BURST", false, 0, 6500))).flatMap(List::stream).toList();
 
     record Quote(long cents, boolean gun, ShopMenu.Result restriction) { }
@@ -225,6 +238,12 @@ final class ShopCatalog {
             } else if (cents <= 0) restriction = ShopMenu.Result.NO_VALUE;
             return new Quote(cents, gun, restriction);
         }
+        return null;
+    }
+
+    static Product match(Shop.Station station,ItemStack stack) {
+        var id=ForgeRegistries.ITEMS.getKey(stack.getItem());
+        for (var product:accepted(station)) if (product.matches(stack,id)) return product;
         return null;
     }
 

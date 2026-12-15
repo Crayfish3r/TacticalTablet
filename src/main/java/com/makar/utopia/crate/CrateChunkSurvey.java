@@ -3,6 +3,7 @@ package com.makar.utopia.crate;
 import com.makar.utopia.Utopia;
 import com.makar.utopia.boundary.Polygon;
 import com.makar.utopia.crate.CrateDropConfig.Zone;
+import com.makar.utopia.crate.CrateDropIndex.Closed;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -25,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.IntPredicate;
 
@@ -34,6 +36,7 @@ final class CrateChunkSurvey {
     private static final int CHUNK_COORDINATES_PER_TICK = 48;
     private static final int RETRY_TICKS = 1200;
     private static final String CRATE_ID = "utopia:industrial_crate";
+    private static final String LIMITED_ID = "utopia:limited_crate";
 
     record Area(Zone zone, Polygon polygon, int minX, int minZ, int maxX, int maxZ) {
         Area(Zone zone, Polygon polygon) {
@@ -81,7 +84,7 @@ final class CrateChunkSurvey {
 
     private static final class Scan {
         final ChunkPos pos;
-        final Map<Long, Zone> closed = new HashMap<>();
+        final Map<Long, Closed> closed = new HashMap<>();
         LevelChunk live;
         CompletableFuture<Optional<CompoundTag>> read;
         ListTag sections;
@@ -128,14 +131,14 @@ final class CrateChunkSurvey {
         residents.remove(chunk.getPos().toLong(), chunk);
     }
 
-    void blockChanged(BlockPos pos, Zone zone) {
+    void blockChanged(BlockPos pos, Closed crate) {
         if (scan == null || ChunkPos.asLong(pos) != scan.pos.toLong()) return;
         if (scan.live == null) {
             scan.restart = true;
-        } else if (zone == null) {
+        } else if (crate == null) {
             scan.closed.remove(pos.asLong());
         } else {
-            scan.closed.put(pos.asLong(), zone);
+            scan.closed.put(pos.asLong(), crate);
         }
     }
 
@@ -239,7 +242,8 @@ final class CrateChunkSurvey {
             if (section.maybeHas(IndustrialCrateBlock::isClosed)) {
                 int sectionY = job.live.getSectionYFromSectionIndex(index);
                 scanSection(job, sectionY, cell -> IndustrialCrateBlock.isClosed(
-                        section.getBlockState(cell & 15, cell >> 8, (cell >> 4) & 15)));
+                        section.getBlockState(cell & 15, cell >> 8, (cell >> 4) & 15)),
+                        cell -> section.getBlockState(cell & 15, cell >> 8, (cell >> 4) & 15).is(Utopia.LIMITED.get()));
             }
         }
         return job.nextSection == sections.length;
@@ -281,39 +285,44 @@ final class CrateChunkSurvey {
         if (y < level.getMinBuildHeight() || y >= level.getMaxBuildHeight() || !section.contains("block_states")) {
             return; // Light-only sections carry no block states.
         }
-        ListTag palette = section.getCompound("block_states").getList("palette", Tag.TAG_COMPOUND);
+        decodeStored(section.getCompound("block_states"),
+                (closed, limited) -> scanSection(job, sectionY, closed, limited));
+    }
+
+    static void decodeStored(CompoundTag states, BiConsumer<IntPredicate, IntPredicate> scan) {
+        ListTag palette = states.getList("palette", Tag.TAG_COMPOUND);
         if (palette.isEmpty() || palette.size() > 4096) throw new IllegalArgumentException("Invalid block palette");
         boolean[] closed = new boolean[palette.size()];
+        boolean[] limited = new boolean[palette.size()];
         boolean hasClosed = false;
         for (int i = 0; i < palette.size(); i++) {
             CompoundTag state = palette.getCompound(i);
             if (!state.contains("Name", Tag.TAG_STRING)) throw new IllegalArgumentException("Missing block palette name");
-            if (!CRATE_ID.equals(state.getString("Name"))) continue;
+            limited[i] = LIMITED_ID.equals(state.getString("Name"));
+            if (!limited[i] && !CRATE_ID.equals(state.getString("Name"))) continue;
             String lid = state.getCompound("Properties").getString("lid");
             closed[i] = !lid.equals("open") && !lid.equals("opening");
             hasClosed |= closed[i];
         }
         if (!hasClosed) return;
         if (palette.size() == 1) {
-            scanSection(job, sectionY, cell -> true);
+            scan.accept(cell -> true, cell -> limited[0]);
         } else {
-            long[] packed = section.getCompound("block_states").getLongArray("data");
+            long[] packed = states.getLongArray("data");
             var storage = new SimpleBitStorage(Math.max(4, Mth.ceillog2(palette.size())), 4096, packed);
-            scanSection(job, sectionY, cell -> closed[storage.get(cell)]);
+            scan.accept(cell -> closed[storage.get(cell)], cell -> limited[storage.get(cell)]);
         }
     }
 
-    private void scanSection(Scan job, int sectionY, IntPredicate closed) {
+    private void scanSection(Scan job, int sectionY, IntPredicate closed, IntPredicate limited) {
         int x = job.pos.getMinBlockX();
         int z = job.pos.getMinBlockZ();
         int y = sectionY << 4;
         for (int cell = 0; cell < 4096; cell++) {
-            if (closed.test(cell)) add(job, new BlockPos(x + (cell & 15), y + (cell >> 8), z + ((cell >> 4) & 15)));
+            if (!closed.test(cell)) continue;
+            var pos = new BlockPos(x + (cell & 15), y + (cell >> 8), z + ((cell >> 4) & 15));
+            Zone zone = zoneAt.apply(pos);
+            if (zone != null) job.closed.put(pos.asLong(), new Closed(zone, limited.test(cell)));
         }
-    }
-
-    private void add(Scan job, BlockPos pos) {
-        Zone zone = zoneAt.apply(pos);
-        if (zone != null) job.closed.put(pos.asLong(), zone);
     }
 }

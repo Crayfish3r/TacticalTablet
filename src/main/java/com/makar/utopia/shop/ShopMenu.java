@@ -15,7 +15,7 @@ import java.util.UUID;
 public final class ShopMenu extends AbstractContainerMenu {
     public enum Result {
         NONE, BOUGHT, SOLD, NO_MONEY, NO_SPACE, REMOVE_ATTACHMENTS, NO_VALUE, CHANGED, INVALID, SAVE_FAILED, BALANCE_LIMIT,
-        EMPTY_GEAR;
+        EMPTY_GEAR, OUT_OF_STOCK;
 
         public String key() {
             return "shop.utopia.result." + name().toLowerCase(java.util.Locale.ROOT);
@@ -31,7 +31,11 @@ public final class ShopMenu extends AbstractContainerMenu {
     }
 
     public record Row(int slot, long revision, ItemStack icon, int count, long unitCents, boolean gun, Result restriction) { }
-    public record Purchase(int id, Category category, ItemStack icon, int count, long cents, Result status) { }
+    public record Purchase(int id, Category category, ItemStack icon, int count, long cents,int lots, Result status) {
+        public Purchase(int id,Category category,ItemStack icon,int count,long cents,Result status) {
+            this(id,category,icon,count,cents,0,status);
+        }
+    }
     public record Snapshot(int menuId, UUID session, long reply, Result result, long cents,
                            List<Purchase> catalog, List<Row> rows) { }
     private record Offer(ItemStack original, ShopCatalog.Quote quote, Row row) { }
@@ -49,6 +53,7 @@ public final class ShopMenu extends AbstractContainerMenu {
     private long lastBalance = -1;
     private int reputation = -1;
     private List<Result> lastBuy = List.of();
+    private List<Market.Offer> prices=List.of();
     private Snapshot view;
     private Conversation conversation;
     private Conversation.Page page;
@@ -137,20 +142,25 @@ public final class ShopMenu extends AbstractContainerMenu {
             return;
         }
         lastRequest = request.id();
-        lastResult = request.buy() ? buy(request.slot(), request.amount()) : sell(request);
+        long before=PlayerWallet.balance(owner);
+        lastResult = request.buy() ? buy(request.slot(), request.amount(),request.revision()) : sell(request);
         refresh();
         if (lastResult == Result.BOUGHT || lastResult == Result.SOLD) {
             player.inventoryMenu.broadcastChanges();
-            trader.dealSound();
+            FieldWork.sound(player,Math.abs(before-PlayerWallet.balance(owner))>=5000?com.makar.utopia.Utopia.LARGE:
+                    request.buy()?com.makar.utopia.Utopia.TRADE:com.makar.utopia.Utopia.ALT);
         }
         send(lastRequest, lastResult);
     }
 
-    private Result buy(int productId, int amount) {
+    private Result buy(int productId, int amount,long expected) {
         if (amount != 1 || productId < 0 || productId >= catalog.size()) return Result.INVALID;
         var product = catalog.get(productId);
         long balance = PlayerWallet.balance(owner);
-        long price = ContractBook.price(product.buyCents(), Contracts.reputation(owner, trader.shop()));
+        var offer=Market.offer(trader.shop(),product,Contracts.reputation(owner,trader.shop()));
+        if (offer.lots()==0) return Result.OUT_OF_STOCK;
+        long price=offer.cents();
+        if (price!=expected) return Result.CHANGED;
         if (balance < price) return Result.NO_MONEY;
         ItemStack purchase = product.newStack();
         if (purchase.isEmpty()) return Result.INVALID;
@@ -166,7 +176,7 @@ public final class ShopMenu extends AbstractContainerMenu {
         if (slot < 0 || slot >= offers.length || amount < 1) return Result.INVALID;
         Offer offer = offers[slot];
         ItemStack current = owner.getInventory().getItem(slot);
-        var quote = ShopCatalog.quote(trader.shop(), current);
+        var quote = Market.quote(trader.shop(), current);
         if (offer == null || offer.row.revision != request.revision() || !ItemStack.matches(offer.original, current)
                 || !offer.quote.equals(quote) || amount > current.getCount()) return Result.CHANGED;
         if (quote.restriction() != Result.NONE) return quote.restriction();
@@ -180,8 +190,9 @@ public final class ShopMenu extends AbstractContainerMenu {
         return Delivery.sale(owner,trader.shop(),slot,current,rest,newBalance) ? Result.SOLD : Result.SAVE_FAILED;
     }
 
-    private Result buyStatus(ShopCatalog.Product product, long cents) {
-        if (cents < ContractBook.price(product.buyCents(), reputation)) return Result.NO_MONEY;
+    private Result buyStatus(ShopCatalog.Product product, long cents,Market.Offer offer) {
+        if (offer.lots()==0) return Result.OUT_OF_STOCK;
+        if (cents < offer.cents()) return Result.NO_MONEY;
         var inventory = owner.getInventory();
         ItemStack stack = product.newStack();
         if (stack.isEmpty()) return Result.INVALID;
@@ -198,13 +209,16 @@ public final class ShopMenu extends AbstractContainerMenu {
         long cents = PlayerWallet.balance(owner);
         int previous = reputation;
         reputation = Contracts.reputation(owner, trader.shop());
-        List<Result> buy = catalog.stream().map(product -> buyStatus(product, cents)).toList();
-        boolean changed = previous != reputation || lastBalance != cents || !lastBuy.equals(buy);
+        var latest=catalog.stream().map(product->Market.offer(trader.shop(),product,reputation)).toList();
+        List<Result> buy = new ArrayList<>();
+        for (int i=0;i<catalog.size();i++) buy.add(buyStatus(catalog.get(i),cents,latest.get(i)));
+        boolean changed = previous != reputation || lastBalance != cents || !lastBuy.equals(buy) || !prices.equals(latest);
+        prices=latest;
         lastBalance = cents;
         lastBuy = buy;
         for (int slot = 0; slot < offers.length; slot++) {
             var stack = owner.getInventory().getItem(slot);
-            var quote = ShopCatalog.quote(trader.shop(), stack);
+            var quote = Market.quote(trader.shop(), stack);
             Offer old = offers[slot];
             if (quote == null) {
                 if (old != null) {
@@ -229,7 +243,7 @@ public final class ShopMenu extends AbstractContainerMenu {
         for (int id = 0; id < catalog.size(); id++) {
             var product = catalog.get(id);
             purchases.add(new Purchase(id, product.category(), product.newStack().copyWithCount(1),
-                    product.quantity(), ContractBook.price(product.buyCents(), reputation), lastBuy.get(id)));
+                    product.quantity(),prices.get(id).cents(),prices.get(id).lots(),lastBuy.get(id)));
         }
         List<Row> rows = new ArrayList<>();
         for (Offer offer : offers) {

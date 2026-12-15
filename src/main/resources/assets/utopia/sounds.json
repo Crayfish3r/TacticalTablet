@@ -1,10 +1,54 @@
 {
   "industrial_crate.open_1": {
     "subtitle": "subtitles.utopia.industrial_crate.open",
-    "sounds": ["utopia:block/industrial_crate/open_1"]
+    "sounds": [
+      "utopia:block/industrial_crate/open_1"
+    ]
   },
   "industrial_crate.open_2": {
     "subtitle": "subtitles.utopia.industrial_crate.open",
-    "sounds": ["utopia:block/industrial_crate/open_2"]
+    "sounds": [
+      "utopia:block/industrial_crate/open_2"
+    ]
+  },
+  "field.trade_alt": {
+    "sounds": [
+      "utopia:field/trade_alt"
+    ]
+  },
+  "field.trade": {
+    "sounds": [
+      "utopia:field/trade"
+    ]
+  },
+  "field.notice": {
+    "sounds": [
+      "utopia:field/notice"
+    ]
+  },
+  "field.large": {
+    "sounds": [
+      "utopia:field/large"
+    ]
+  },
+  "field.event": {
+    "sounds": [
+      "utopia:field/event"
+    ]
+  },
+  "field.locked": {
+    "sounds": [
+      "utopia:field/locked"
+    ]
+  },
+  "field.scan": {
+    "sounds": [
+      "utopia:field/scan"
+    ]
+  },
+  "field.beep": {
+    "sounds": [
+      "utopia:field/beep"
+    ]
   }
 }

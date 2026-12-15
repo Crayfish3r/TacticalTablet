@@ -59,6 +59,20 @@ public final class Utopia {
     public static final RegistryObject<Item> TABLET = ITEMS.register("tablet", TabletItem::new);
     public static final RegistryObject<SoundEvent> CRATE_OPEN_1 = registerSound("industrial_crate.open_1");
     public static final RegistryObject<SoundEvent> CRATE_OPEN_2 = registerSound("industrial_crate.open_2");
+    public static final RegistryObject<SoundEvent> TRADE=registerSound("field.trade"), ALT=registerSound("field.trade_alt"),
+            LARGE=registerSound("field.large"), NOTICE=registerSound("field.notice"), EVENT=registerSound("field.event"),
+            LOCKED=registerSound("field.locked"), SCAN=registerSound("field.scan"), BEEP=registerSound("field.beep");
+    public static final RegistryObject<Block> ANTENNA=BLOCKS.register("portable_signal_antenna",
+            com.makar.utopia.shop.FieldBlock::new);
+    public static final RegistryObject<Block> CARGO=BLOCKS.register("special_cargo",
+            com.makar.utopia.shop.FieldBlock.Cargo::new);
+    public static final RegistryObject<Item> RECEIVER=ITEMS.register("portable_signal_antenna",
+            () -> new Item(new Item.Properties().stacksTo(8)));
+    public static final RegistryObject<Item> PACKAGE=ITEMS.register("special_cargo",
+            () -> new Item(new Item.Properties().stacksTo(1)));
+    public static final RegistryObject<IndustrialCrateBlock> LIMITED=BLOCKS.register("limited_crate",IndustrialCrateBlock::new);
+    private static final RegistryObject<Item> LIMITED_ITEM=ITEMS.register("limited_crate",
+            () -> new BlockItem(LIMITED.get(),new Item.Properties()));
     public static final RegistryObject<IndustrialCrateBlock> INDUSTRIAL_CRATE =
             BLOCKS.register("industrial_crate", IndustrialCrateBlock::new);
     private static final RegistryObject<Item> INDUSTRIAL_CRATE_ITEM = ITEMS.register("industrial_crate",
@@ -87,9 +101,11 @@ public final class Utopia {
 
     private void addCreativeItems(BuildCreativeModeTabContentsEvent event) {
         if (event.getTabKey() == CreativeModeTabs.INGREDIENTS) {
+            event.accept(RECEIVER.get());
             for (var quest : QuestItem.values()) event.accept(quest.item());
         }
         if (event.getTabKey() == CreativeModeTabs.FUNCTIONAL_BLOCKS) event.accept(INDUSTRIAL_CRATE_ITEM.get());
+        if (event.getTabKey() == CreativeModeTabs.FUNCTIONAL_BLOCKS) event.accept(LIMITED_ITEM.get());
         if (event.getTabKey() == CreativeModeTabs.COMBAT) event.accept(CROWBAR.get());
         if (event.getTabKey() == CreativeModeTabs.FOOD_AND_DRINKS) {
             event.accept(Supplies.CANNED_SALO.get());

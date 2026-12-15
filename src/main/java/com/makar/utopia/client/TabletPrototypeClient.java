@@ -39,9 +39,13 @@ public final class TabletPrototypeClient {
         InteractionHand candidate = tablet(mc.player.getMainHandItem()) ? InteractionHand.MAIN_HAND
                 : tablet(mc.player.getOffhandItem()) ? InteractionHand.OFF_HAND : null;
         if (candidate == null) return;
+        if (mc.player.getMainHandItem().is(com.makar.utopia.Utopia.RECEIVER.get())
+                || mc.player.getMainHandItem().is(com.makar.utopia.Utopia.PACKAGE.get())
+                || mc.player.isShiftKeyDown() && mc.player.getMainHandItem().isEmpty()) return;
         if (mc.hitResult instanceof net.minecraft.world.phys.BlockHitResult block && block.getType()==net.minecraft.world.phys.HitResult.Type.BLOCK) {
             var state=mc.level.getBlockState(block.getBlockPos());
-            if (state.is(com.makar.utopia.Utopia.INDUSTRIAL_CRATE.get()) || state.is(net.minecraft.world.level.block.Blocks.CHEST)
+            if (state.is(com.makar.utopia.Utopia.LIMITED.get()) || state.is(com.makar.utopia.Utopia.CARGO.get())
+                    || state.is(com.makar.utopia.Utopia.INDUSTRIAL_CRATE.get()) || state.is(net.minecraft.world.level.block.Blocks.CHEST)
                     || state.is(net.minecraft.world.level.block.Blocks.BARREL)) return;
         }
         if (mc.hitResult instanceof net.minecraft.world.phys.EntityHitResult hit

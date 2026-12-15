@@ -135,5 +135,11 @@
   "shop.utopia.info.fracturepoint_polyethylene_plate_level_iii": "Полиэтиленовая плита III для совместимого бронежилета Fracture Point.",
   "shop.utopia.info.fracturepoint_ceramic_plate_level_iv": "Керамическая плита IV для совместимого бронежилета Fracture Point.",
   "shop.utopia.empty_category": "В этом разделе пока нет товаров",
-  "shop.utopia.result.empty_gear": "Освободите карманы снаряжения перед продажей"
+  "shop.utopia.result.empty_gear": "Освободите карманы снаряжения перед продажей",
+  "item.utopia.portable_signal_antenna": "Походная антенна",
+  "item.utopia.special_cargo": "Особый груз",
+  "block.utopia.limited_crate": "Редкий ящик",
+  "shop.utopia.result.out_of_stock": "Нет в наличии • нужны поставки",
+  "tooltip.utopia.antenna": "ПКМ на крыше «Тишины» • поиск 18 секунд",
+  "tooltip.utopia.key": "Открывает редкий ящик • одно применение"
 }

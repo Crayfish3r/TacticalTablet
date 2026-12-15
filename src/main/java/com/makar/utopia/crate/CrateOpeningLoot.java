@@ -86,6 +86,8 @@ final class CrateOpeningLoot {
             int i = random.nextInt(MEDICINE.size());
             bonus = stack(ResourceLocation.fromNamespaceAndPath("moderndamage",MEDICINE.get(i)),i == 0 ? 3 : 1);
         }
+        else if (roll==6) bonus=new ItemStack(com.makar.utopia.shop.QuestItem.ELECTRIC_FUSE.item());
+        else if (roll==7) bonus=new ItemStack(com.makar.utopia.shop.QuestItem.INDUSTRIAL_BATTERY.item());
         if (!bonus.isEmpty()) {
             Contracts.markFound(bonus);
             ejectStack(level,pos,facing,random,bonus);

@@ -30,15 +30,18 @@ final class ParachuteModel {
             new Ring(0.44, 3.12, 0.01),
             new Ring(0.12, 3.17, 0.00)
     };
-    private static final List<Quad> CLOTH = buildCloth();
+    private static final List<Quad> CLOTH = buildCloth(PANEL_COLORS, 0x665746);
+    private static final List<Quad> LIMITED_CLOTH = buildCloth(new int[]{
+            0x2676db, 0xf3faff, 0x2676db, 0xf3faff, 0x2676db, 0xf3faff, 0x2676db, 0xf3faff
+    }, 0x173b6c);
 
     private ParachuteModel() {
     }
 
-    static void render(PoseStack.Pose pose, MultiBufferSource buffers, int light, float age) {
+    static void render(PoseStack.Pose pose, MultiBufferSource buffers, int light, float age, boolean limited) {
         var vertices = buffers.getBuffer(RenderType.entityCutout(TEXTURE));
         var sway = new Vec3(Math.sin(age * 0.085) * 0.08, 0, Math.sin(age * 0.063) * 0.06);
-        for (Quad quad : CLOTH) {
+        for (Quad quad : limited ? LIMITED_CLOTH : CLOTH) {
             drawBothSides(vertices, pose, light, quad, sway);
         }
 
@@ -54,14 +57,14 @@ final class ParachuteModel {
         }
     }
 
-    private static List<Quad> buildCloth() {
+    private static List<Quad> buildCloth(int[] panels, int trim) {
         List<Quad> quads = new ArrayList<>();
         for (int sector = 0; sector < SECTORS; sector++) {
-            int color = PANEL_COLORS[sector / 2];
+            int color = panels[sector / 2];
             for (int band = 0; band < RINGS.length - 1; band++) {
                 var bottom = RINGS[band];
                 var top = RINGS[band + 1];
-                int bandColor = band == 0 ? 0x665746 : color;
+                int bandColor = band == 0 ? trim : color;
                 quads.add(new Quad(point(bottom, sector), point(top, sector),
                         point(top, sector + 1), point(bottom, sector + 1), bandColor));
             }

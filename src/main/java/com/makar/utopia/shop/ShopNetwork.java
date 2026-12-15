@@ -18,7 +18,7 @@ import java.util.List;
 import java.util.UUID;
 
 public final class ShopNetwork {
-    private static final String VERSION = "4";
+    private static final String VERSION = "5";
     private static final int MAX_PRODUCTS = 64;
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             ResourceLocation.fromNamespaceAndPath(Utopia.MOD_ID, "shop"), () -> VERSION, VERSION::equals, VERSION::equals);
@@ -141,6 +141,7 @@ public final class ShopNetwork {
             buffer.writeItem(item.icon());
             buffer.writeVarInt(item.count());
             buffer.writeVarLong(item.cents());
+            buffer.writeVarInt(item.lots());
             buffer.writeEnum(item.status());
         }
         buffer.writeVarInt(snapshot.rows().size());
@@ -171,7 +172,9 @@ public final class ShopNetwork {
             int quantity = buffer.readVarInt();
             long price = buffer.readVarLong();
             if (id != i || quantity <= 0 || quantity > 64 || price <= 0) throw new IllegalArgumentException("Invalid shop product");
-            catalog.add(new ShopMenu.Purchase(id, category, icon, quantity, price, buffer.readEnum(ShopMenu.Result.class)));
+            int lots=buffer.readVarInt();
+            if (lots<0 || lots>4096) throw new IllegalArgumentException("Invalid stock");
+            catalog.add(new ShopMenu.Purchase(id, category, icon, quantity, price, lots,buffer.readEnum(ShopMenu.Result.class)));
         }
         int count = buffer.readVarInt();
         if (count < 0 || count > Inventory.INVENTORY_SIZE) {

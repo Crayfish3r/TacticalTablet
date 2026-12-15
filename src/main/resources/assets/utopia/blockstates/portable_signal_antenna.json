@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "locked=true": {
+      "model": "utopia:block/portable_signal_antenna_locked"
+    },
+    "locked=false": {
+      "model": "utopia:block/portable_signal_antenna_searching"
+    }
+  }
+}

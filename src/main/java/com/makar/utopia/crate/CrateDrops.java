@@ -4,6 +4,7 @@ import com.makar.utopia.Utopia;
 import com.makar.utopia.crate.CrateChunkSurvey.Area;
 import com.makar.utopia.crate.CrateDropConfig.Zone;
 import com.makar.utopia.crate.CrateDropIndex.Flight;
+import com.makar.utopia.crate.CrateDropIndex.Closed;
 import com.makar.utopia.network.MapNetwork;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -162,12 +163,13 @@ public final class CrateDrops {
         }
     }
 
-    static void blockChanged(ServerLevel level, BlockPos pos, boolean closed) {
+    static void blockChanged(ServerLevel level, BlockPos pos, BlockState state) {
         CrateDrops drops = forLevel(level);
         if (drops == null) return;
-        Zone zone = closed ? drops.zoneAt(pos) : null;
-        drops.index.setClosed(pos, zone);
-        drops.survey.blockChanged(pos, zone);
+        Zone zone = IndustrialCrateBlock.isClosed(state) ? drops.zoneAt(pos) : null;
+        Closed crate = zone == null ? null : new Closed(zone, state.is(Utopia.LIMITED.get()));
+        drops.index.setClosed(pos, crate);
+        drops.survey.blockChanged(pos, crate);
     }
 
     private String geometryKey() {
@@ -267,7 +269,8 @@ public final class CrateDrops {
 
         var entity = Utopia.FALLING_CRATE.get().create(level);
         if (entity == null) return false;
-        var flight = new Flight(zone, target);
+        boolean limited = zone.limited.choose(index.limited(zone), () -> level.random.nextInt(100));
+        var flight = new Flight(zone, target, limited);
         entity.planDrop(flight, chunk.getBlockState(target.below()));
         entity.moveTo(x + 0.5, y + DROP_HEIGHT, z + 0.5,
                 Direction.Plane.HORIZONTAL.getRandomDirection(level.random).toYRot(), 0.0f);
@@ -324,10 +327,11 @@ public final class CrateDrops {
         if (!drops.indexWritable || drops.areas.stream().noneMatch(area -> area.zone() == zone && drops.survey.ready(area))) {
             return false;
         }
-        if (drops.index.closed(zone) + drops.index.inFlight(zone) <= zone.limit()) {
-            BlockState state = Utopia.INDUSTRIAL_CRATE.get().defaultBlockState()
+        if (drops.index.closed(zone) + drops.index.inFlight(zone) <= zone.limit()
+                && (!flight.limited() || zone.limited.canLand(drops.index.limited(zone)))) {
+            BlockState state = (flight.limited() ? Utopia.LIMITED : Utopia.INDUSTRIAL_CRATE).get().defaultBlockState()
                     .setValue(HorizontalDirectionalBlock.FACING, crate.crateDirection());
-            if (level.setBlock(pos, state, Block.UPDATE_ALL)) blockChanged(level, pos, IndustrialCrateBlock.isClosed(level.getBlockState(pos)));
+            if (level.setBlock(pos, state, Block.UPDATE_ALL)) blockChanged(level, pos, level.getBlockState(pos));
         }
         drops.index.release(crate.getUUID());
         return true;

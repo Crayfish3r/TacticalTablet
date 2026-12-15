@@ -22,20 +22,22 @@ public final class CrateDropConfig {
     private CrateDropConfig() { }
 
     enum Zone {
-        PORT("port", null, 15),
-        TISHINA(MapDistrict.TISHINA.id(), MapDistrict.TISHINA, 30),
-        PIER(MapDistrict.PIER.id(), MapDistrict.PIER, 5),
-        FACTORY(MapDistrict.FACTORY.id(), MapDistrict.FACTORY, 10);
+        PORT("port", null, 15, LimitedQuota.NONE),
+        TISHINA(MapDistrict.TISHINA.id(), MapDistrict.TISHINA, 30, LimitedQuota.NONE),
+        PIER(MapDistrict.PIER.id(), MapDistrict.PIER, 5, LimitedQuota.PIER),
+        FACTORY(MapDistrict.FACTORY.id(), MapDistrict.FACTORY, 10, LimitedQuota.FACTORY);
 
         final String id;
+        final LimitedQuota limited;
         private final MapDistrict district;
         private final int defaultLimit;
         private ForgeConfigSpec.IntValue limit;
 
-        Zone(String id, MapDistrict district, int defaultLimit) {
+        Zone(String id, MapDistrict district, int defaultLimit, LimitedQuota limited) {
             this.id = id;
             this.district = district;
             this.defaultLimit = defaultLimit;
+            this.limited = limited;
         }
 
         int limit() {

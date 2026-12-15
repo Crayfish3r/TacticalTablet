@@ -42,6 +42,19 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
     public InteractionResult use(BlockState state, Level level, BlockPos pos, Player player,
                                  InteractionHand hand, BlockHitResult hit) {
         var stack = player.getItemInHand(hand);
+        if (state.is(Utopia.LIMITED.get())) {
+            if (state.getValue(LID)!=Lid.CLOSED || player.isSpectator()) return InteractionResult.PASS;
+            if (!(player instanceof ServerPlayer p)) return InteractionResult.SUCCESS;
+            if (!stack.is(com.makar.utopia.shop.QuestItem.MASTER_KEY.item())) {
+                p.displayClientMessage(net.minecraft.network.chat.Component.literal("Редкий ящик • нужна связка ключей в основной руке"),true);
+                return InteractionResult.CONSUME;
+            }
+            if (startOpening(p.serverLevel(),pos,state)) {
+                if (!p.isCreative()) stack.shrink(1);
+                com.makar.utopia.shop.Contracts.openCrate(p,pos);
+            }
+            return InteractionResult.CONSUME;
+        }
         if (state.getValue(LID) != Lid.CLOSED || player.isSpectator()
                 || !(stack.getItem() instanceof CrowbarItem crowbar)) {
             return InteractionResult.PASS;
@@ -61,6 +74,8 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
         // An old tick can remain at this position if a crate was removed mid-opening.
         if (level.getBlockTicks().hasScheduledTick(pos, this)) return false;
         if (!level.setBlock(pos, state.setValue(LID, Lid.OPENING), UPDATE_ALL)) return false;
+        // A lid change keeps the same block. Release its quotas even if placement hooks were skipped.
+        CrateDrops.blockChanged(level, pos, level.getBlockState(pos));
 
         level.scheduleTick(pos, this, OPENING_TICKS);
         var sound = level.random.nextBoolean() ? Utopia.CRATE_OPEN_1.get() : Utopia.CRATE_OPEN_2.get();
@@ -82,7 +97,9 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
         if (state.getValue(LID) != Lid.OPENING) return;
         BlockState opened = state.setValue(LID, Lid.OPEN);
         if (level.setBlock(pos, opened, UPDATE_ALL) && level.getBlockState(pos) == opened) {
-            CrateOpeningLoot.eject(level, pos, opened.getValue(FACING), random);
+            if (state.is(Utopia.LIMITED.get())) {
+                for (var item:com.makar.utopia.shop.FieldLoot.roll(random,true)) Block.popResource(level,pos.above(),item);
+            } else CrateOpeningLoot.eject(level, pos, opened.getValue(FACING), random);
         }
     }
 
@@ -90,7 +107,7 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
     public void onPlace(BlockState state, Level level, BlockPos pos, BlockState previous, boolean moving) {
         super.onPlace(state, level, pos, previous, moving);
         if (!(level instanceof ServerLevel server) || !server.getServer().isSameThread()) return;
-        CrateDrops.blockChanged(server, pos, isClosed(state));
+        CrateDrops.blockChanged(server, pos, state);
         if (isOpen(state) != isOpen(previous)) OpenCrateTimers.changed(server, pos, isOpen(state));
     }
 
@@ -98,7 +115,7 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
     public void onRemove(BlockState state, Level level, BlockPos pos, BlockState replacement, boolean moving) {
         super.onRemove(state, level, pos, replacement, moving);
         if (replacement.is(this) || !(level instanceof ServerLevel server) || !server.getServer().isSameThread()) return;
-        if (isClosed(state)) CrateDrops.blockChanged(server, pos, false);
+        if (isClosed(state)) CrateDrops.blockChanged(server, pos, replacement);
         if (isOpen(state)) OpenCrateTimers.changed(server, pos, false);
     }
 

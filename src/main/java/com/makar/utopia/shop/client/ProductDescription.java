@@ -19,6 +19,8 @@ final class ProductDescription {
     static Component describe(ItemStack stack) {
         var id = ForgeRegistries.ITEMS.getKey(stack.getItem());
         if (id == null) return stack.getHoverName();
+        if (stack.is(Utopia.RECEIVER.get())) return Component.translatable("tooltip.utopia.antenna");
+        if (stack.is(com.makar.utopia.shop.QuestItem.MASTER_KEY.item())) return Component.translatable("tooltip.utopia.key");
         return switch (id.getNamespace()) {
             case "moderndamage" -> Component.translatable("tooltip.moderndamage." + id.getPath());
             case "tacz" -> TaCZ.describe(stack);

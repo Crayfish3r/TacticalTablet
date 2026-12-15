@@ -35,7 +35,7 @@ public final class FallingCrateRenderer extends EntityRenderer<FallingCrateEntit
     public void render(FallingCrateEntity entity, float yaw, float partialTick, PoseStack pose,
                        MultiBufferSource buffers, int light) {
         var facing = entity.crateDirection();
-        var crate = Utopia.INDUSTRIAL_CRATE.get().defaultBlockState()
+        var crate = (entity.isLimited() ? Utopia.LIMITED : Utopia.INDUSTRIAL_CRATE).get().defaultBlockState()
                 .setValue(HorizontalDirectionalBlock.FACING, facing);
 
         pose.pushPose();
@@ -45,7 +45,7 @@ public final class FallingCrateRenderer extends EntityRenderer<FallingCrateEntit
 
         pose.pushPose();
         pose.mulPose(Axis.YP.rotationDegrees(-facing.toYRot()));
-        ParachuteModel.render(pose.last(), buffers, light, entity.tickCount + partialTick);
+        ParachuteModel.render(pose.last(), buffers, light, entity.tickCount + partialTick, entity.isLimited());
         pose.popPose();
 
         super.render(entity, yaw, partialTick, pose, buffers, light);

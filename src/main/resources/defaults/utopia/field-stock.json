@@ -1,0 +1,67 @@
+{
+  "hill": [
+    "{Count:1b,id:\"tacz:modern_kinetic_gun\",tag:{GunCurrentAmmoCount:0,GunFireMode:\"AUTO\",GunId:\"tacz:cz75\",HasBulletInBarrel:0b}}",
+    "{Count:1b,id:\"tacz:modern_kinetic_gun\",tag:{GunCurrentAmmoCount:0,GunFireMode:\"AUTO\",GunId:\"tacz:tec_9\",HasBulletInBarrel:1b}}",
+    "{Count:1b,id:\"tacz:modern_kinetic_gun\",tag:{GunCurrentAmmoCount:0,GunFireMode:\"SEMI\",GunId:\"tacz:taurus943\",HasBulletInBarrel:1b}}",
+    "{Count:1b,id:\"tacz:modern_kinetic_gun\",tag:{GunCurrentAmmoCount:0,GunFireMode:\"SEMI\",GunId:\"tacz:glock_17\",HasBulletInBarrel:0b}}",
+    "{Count:1b,id:\"tacz:modern_kinetic_gun\",tag:{GunCurrentAmmoCount:0,GunFireMode:\"AUTO\",GunId:\"tacz:m1866\",HasBulletInBarrel:0b}}",
+    "{Count:64b,id:\"tacz:ammo\",tag:{AmmoId:\"tacz:22wmr\"}}",
+    "{Count:1b,id:\"tacz:modern_kinetic_gun\",tag:{AttachmentMUZZLE:{Count:1b,id:\"tacz:attachment\",tag:{AttachmentId:\"tacz:muzzle_brake_cyclone_d2\"}},AttachmentSCOPE:{Count:1b,id:\"tacz:attachment\",tag:{AttachmentId:\"tacz:sight_fastfire_rifle\"}},AttachmentSTOCK:{Count:1b,id:\"tacz:attachment\",tag:{AttachmentId:\"tacz:oem_stock_tactical\",VirtualOemAttachment:1b}},GunCurrentAmmoCount:0,GunFireMode:\"AUTO\",GunId:\"tacz:ak47\",HasBulletInBarrel:0b}}",
+    "{Count:60b,id:\"tacz:ammo\",tag:{AmmoId:\"tacz:762x39\"}}",
+    "{Count:1b,id:\"tacz:modern_kinetic_gun\",tag:{GunCurrentAmmoCount:0,GunFireMode:\"SEMI\",GunId:\"tacz:m700\",HasBulletInBarrel:0b}}",
+    "{Count:36b,id:\"tacz:ammo\",tag:{AmmoId:\"tacz:30_06\"}}"
+  ],
+  "doc": [
+    "{Count:1b,id:\"moderndamage:israeli_bandage\"}",
+    "{Count:1b,id:\"moderndamage:nar_mfak_kit\",tag:{Damage:0}}",
+    "{Count:1b,id:\"moderndamage:pfizer_ibuprofen\",tag:{Damage:0}}",
+    "{Count:1b,id:\"moderndamage:cast_tape\"}",
+    "{Count:1b,id:\"moderndamage:skin_stapler\",tag:{Damage:0}}",
+    "{Count:1b,id:\"moderndamage:meclizine\",tag:{Damage:0}}"
+  ],
+  "market": [
+    "{Count:1b,id:\"tacz:attachment\",tag:{AttachmentId:\"tacz:scope_reap_ir\"}}",
+    "{Count:1b,id:\"tacz:attachment\",tag:{AttachmentId:\"tacz:scope_standard_8x\"}}",
+    "{Count:1b,id:\"tacz:attachment\",tag:{AttachmentId:\"tacz:scope_mk5hd\"}}",
+    "{Count:1b,id:\"tacz:modern_kinetic_gun\",tag:{GunCurrentAmmoCount:0,GunFireMode:\"SEMI\",GunId:\"tacz:mrad\",HasBulletInBarrel:0b}}"
+  ],
+  "field": [
+    "{Count:1b,id:\"tacz:modern_kinetic_gun\",tag:{GunCurrentAmmoCount:0,GunFireMode:\"AUTO\",GunId:\"tacz:aug\",HasBulletInBarrel:0b}}",
+    "{Count:60b,id:\"tacz:ammo\",tag:{AmmoId:\"tacz:556x45\"}}",
+    "{Count:1b,id:\"packengine:fracturepoint_rys_t_camo_helmet\",tag:{Damage:0}}",
+    "{Count:1b,ForgeCaps:{\"fracturepoint:storage\":{}},id:\"packengine:fracturepoint_ratnik_chestplate_variant\",tag:{Damage:0}}",
+    "{Count:1b,ForgeCaps:{\"fracturepoint:storage\":{}},id:\"packengine:fracturepoint_ratnik_backpack\",tag:{Damage:0}}",
+    "{Count:1b,ForgeCaps:{\"fracturepoint:storage\":{}},id:\"packengine:fracturepoint_ratnik_chestplate\",tag:{Damage:0}}",
+    "{Count:1b,ForgeCaps:{\"fracturepoint:storage\":{}},id:\"packengine:fracturepoint_ratnik_crew_vest\",tag:{Damage:0}}",
+    "{Count:1b,id:\"packengine:fracturepoint_rys_t_black_helmet\",tag:{Damage:0}}",
+    "{Count:1b,id:\"packengine:fracturepoint_steel_plate_level_iii\"}",
+    "{Count:1b,id:\"fracturepoint:backpack_upgrade_tier2\"}",
+    "{Count:1b,id:\"fracturepoint:backpack_upgrade_tier3\"}",
+    "{Count:1b,id:\"fracturepoint:thermal_goggles\"}",
+    "{Count:1b,id:\"packengine:fracturepoint_rys_t_olive_helmet\",tag:{Damage:0}}",
+    "{Count:1b,id:\"parcool:grappling_hook\"}"
+  ],
+  "rare": [
+    "{Count:1b,id:\"tacz:modern_kinetic_gun\",tag:{GunCurrentAmmoCount:9,GunFireMode:\"SEMI\",GunId:\"tacz:deagle_golden\",HasBulletInBarrel:1b}}",
+    "{Count:48b,id:\"tacz:ammo\",tag:{AmmoId:\"tacz:357mag\"}}",
+    "{Count:1b,id:\"tacz:modern_kinetic_gun\",tag:{GunCurrentAmmoCount:0,GunFireMode:\"SEMI\",GunId:\"tacz:taurus500\",HasBulletInBarrel:1b}}",
+    "{Count:42b,id:\"tacz:ammo\",tag:{AmmoId:\"tacz:500mag\"}}",
+    "{Count:1b,id:\"packengine:fracturepoint_killa_helmet\",tag:{Damage:0}}",
+    "{Count:1b,id:\"packengine:fracturepoint_fsb_vkpo_cap\",tag:{Damage:0}}",
+    "{Count:1b,ForgeCaps:{\"fracturepoint:storage\":{}},id:\"packengine:fracturepoint_squad_lider_ru_backpack\",tag:{Damage:0}}",
+    "{Count:1b,id:\"packengine:fracturepoint_fsb_panama\",tag:{Damage:0}}",
+    "{Count:1b,ForgeCaps:{\"fracturepoint:storage\":{}},id:\"packengine:fracturepoint_nato_sqad_leader_backpack\",tag:{Damage:0}}",
+    "{Count:1b,id:\"packengine:fracturepoint_tagilla_helmet\",tag:{Damage:0}}",
+    "{Count:1b,ForgeCaps:{\"fracturepoint:storage\":{}},id:\"packengine:fracturepoint_soviet_soldier_chestplate\",tag:{Damage:0}}",
+    "{Count:1b,id:\"packengine:fracturepoint_composite_plate_level_iv\"}",
+    "{Count:1b,id:\"tacz:modern_kinetic_gun\",tag:{GunCurrentAmmoCount:75,GunFireMode:\"AUTO\",GunId:\"tacz:pkm\",HasBulletInBarrel:1b}}",
+    "{Count:60b,id:\"tacz:ammo\",tag:{AmmoId:\"tacz:762x54\"}}",
+    "{Count:1b,id:\"tacz:attachment\",tag:{AttachmentId:\"tacz:sniper_extended_mag_3\"}}",
+    "{Count:1b,id:\"tacz:attachment\",tag:{AttachmentId:\"tacz:extended_mag_3\"}}",
+    "{Count:1b,id:\"tacz:attachment\",tag:{AttachmentId:\"tacz:light_extended_mag_3\"}}",
+    "{Count:1b,id:\"tacz:attachment\",tag:{AttachmentId:\"tacz:shotgun_extended_mag_3\"}}",
+    "{Count:1b,id:\"tacz:attachment\",tag:{AttachmentId:\"tacz:ammo_mod_i\"}}",
+    "{Count:1b,id:\"tacz:attachment\",tag:{AttachmentId:\"tacz:grip_vertical_ranger\"}}",
+    "{Count:1b,id:\"packengine:fracturepoint_soviet_officer_helmet\",tag:{Damage:0}}"
+  ]
+}

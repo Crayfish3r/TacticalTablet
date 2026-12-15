@@ -16,7 +16,7 @@ import java.util.List;
 
 public final class ContractNetwork {
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
-            ResourceLocation.fromNamespaceAndPath("utopia","contracts"), () -> "1", "1"::equals, "1"::equals);
+            ResourceLocation.fromNamespaceAndPath("utopia","contracts"), () -> "2", "2"::equals, "2"::equals);
 
     public enum Action { OPEN, TAKE, CANCEL, CLAIM, TRACK }
     public enum Status { OFFER, ACTIVE, READY, DONE }

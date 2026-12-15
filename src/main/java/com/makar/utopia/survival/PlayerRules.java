@@ -65,6 +65,7 @@ public final class PlayerRules {
         var block = state.getBlock();
         boolean allowed = block instanceof DoorBlock || block instanceof TrapDoorBlock
                 || block instanceof FenceGateBlock || block instanceof ButtonBlock
+                || state.is(Utopia.LIMITED.get())
                 || (state.is(Utopia.INDUSTRIAL_CRATE.get()) && event.getItemStack().is(Utopia.CROWBAR.get()));
         event.setUseBlock(allowed ? Event.Result.ALLOW : Event.Result.DENY);
         event.setUseItem(Event.Result.DENY);
