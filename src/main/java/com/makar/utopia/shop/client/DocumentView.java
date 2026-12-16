@@ -19,12 +19,15 @@ import java.util.List;
 final class DocumentView {
     private static final int PAPER=0xffe6d9bb, INK=0xff302f29, FADED=0xff635945, RED=0xff913e32;
     private final StoryBook.Document doc;
+    private static final ResourceLocation PHOTO=ResourceLocation.fromNamespaceAndPath("utopia","textures/gui/mother_photo.png");
     private final ResourceLocation icon;
+    private final boolean photo;
     private final List<FormattedCharSequence> lines = new ArrayList<>();
     private int x,y,w,h,rows,page;
 
     DocumentView(Conversation.Reading reading) {
         doc = reading.document();
+        photo = reading.id().equals("old_photo") && doc.equals(com.makar.utopia.shop.DocumentItem.MOTHER);
         icon = ResourceLocation.fromNamespaceAndPath("utopia","textures/item/quest/"+reading.id()+".png");
     }
 
@@ -74,6 +77,16 @@ final class DocumentView {
 
     void draw(GuiGraphics g,int width,int height,int mx,int my) {
         Font f=Minecraft.getInstance().font;
+        if (photo) {
+            int ph=Math.min(height-50,(width-32)*4/3), pw=ph*3/4;
+            w=pw+16; h=ph+38; x=(width-w)/2; y=(height-h)/2;
+            g.fill(x+4,y+4,x+w+4,y+h+4,0x99000000);
+            g.fill(x,y,x+w,y+h,PAPER);
+            g.blit(PHOTO,x+8,y+8,pw,ph,0f,0f,387,516,387,516);
+            g.drawString(f,f.plainSubstrByWidth(doc.title(),w-28),x+9,y+h-19,INK,false);
+            g.drawString(f,"×",x+w-16,y+h-19,RED,false);
+            return;
+        }
         layout(f,width,height);
         g.fill(x+4,y+4,x+w+5,y+h+4,0x99000000);
         g.fill(x,y,x+w,y+h,PAPER);
@@ -107,6 +120,7 @@ final class DocumentView {
     }
 
     boolean click(double mx,double my) {
+        if (photo) return overRight(mx,my);
         if (mx>=x+w-31 && mx<x+w && my>=y && my<y+28) return true;
         if (overRight(mx,my)) {
             if (page==last()) return true;

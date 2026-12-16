@@ -93,7 +93,8 @@ public final class PlayerRules {
 
     private static boolean intendedUse(ItemStack stack) {
         if (stack.isEdible() || stack.getItem() instanceof Equipable || stack.is(Utopia.TABLET.get())
-                || stack.getItem() instanceof DocumentItem || Supplies.canUse(stack)) return true;
+                || stack.getItem() instanceof DocumentItem || stack.is(com.makar.utopia.shop.QuestItem.STASH_PACKAGE.item())
+                || Supplies.canUse(stack)) return true;
         var id = ForgeRegistries.ITEMS.getKey(stack.getItem());
         return id != null && switch (id.getNamespace()) {
             case "tacz", "fracturepoint", "packengine", "moderndamage", "parcool" -> true;

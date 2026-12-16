@@ -42,9 +42,17 @@ public final class ContractBookProbe {
         }
         var port=book.find("stocks");
         expect(port.advance(start,Kind.OPEN,"PIER",1).equals(start),"wrong area");
-        var progress=start;
-        for (int i=0;i<5;i++) progress=port.advance(progress,Kind.OPEN,"PORT",1);
-        expect(progress.step()==1,"five port crates");
+        expect(port.advance(start,Kind.OPEN,"PORT",5).equals(start),"opening no longer counts");
+        expect(book.find("quiet").advance(start,Kind.VISIT,"cache",1).equals(start),"no generic search");
+        String legacy=json.replace("\"kind\":\"FIELD\",\"target\":\"*\",\"text\":\"ПКМ по сосновым",
+                "\"kind\":\"OPEN\",\"target\":\"PORT\",\"text\":\"ПКМ по сосновым")
+                .replace("\"kind\":\"FIELD\",\"target\":\"*\",\"text\":\"ПКМ по бочкам",
+                        "\"kind\":\"VISIT\",\"target\":\"cache\",\"text\":\"ПКМ по бочкам");
+        var revised=ContractBook.parse(legacy).withPartners();
+        for (String id:List.of("stocks","quiet")) {
+            var j=revised.find(id);
+            expect(j.duration()==35 && j.step(0).kind()==Kind.FIELD && j.steps().size()==1,id);
+        }
         expect(book.find("haul").oneLife() && book.find("haul").step(0).count()==10,"one life");
         expect(book.find("junk").step(0).count()==320 && book.find("snacks").step(0).count()==20,"deliveries");
         long boundary=ContractBook.rotationEnd(0);

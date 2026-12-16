@@ -8,7 +8,7 @@ import java.util.UUID;
 
 /** Server-generated answers are bound to the displayed revision and checked again before commit. */
 public final class Conversation {
-    public enum View { STAY, BUY, SELL, TALK }
+    public enum View { STAY, BUY, SELL, TALK, RADIO }
     public record Answer(String label,String lock,boolean document,QuestType type) {
         public Answer(String label,String lock,boolean document) { this(label,lock,document,null); }
     }
@@ -33,6 +33,13 @@ public final class Conversation {
     }
 
     void greet(ServerPlayer p) { prefix=Delivery.reaction(p,station); }
+
+    void report(ServerPlayer player,UUID session,String reply) {
+        topic=null;
+        offered=List.of();
+        ShopNetwork.sendStory(player,new Page(session,++revision,speaker.name(),speaker.role(),reply,
+                List.of(),true,View.TALK));
+    }
 
     void resume() { topic=null; next=View.TALK; prefix="Вот так тут и зарабатывают. Принёс, продал, снова вышел."; }
 

@@ -160,6 +160,6 @@
   "shop.utopia.result.out_of_stock": "Out of stock • deliveries needed",
   "block.utopia.pine_supply_crate": "Pine supply crate",
   "block.utopia.placed_antenna": "Deployed antenna",
-  "tooltip.utopia.antenna": "Place on a solid surface. Return to the marker after 18s to check the signal.",
+  "tooltip.utopia.antenna": "Place on a solid surface. Return to the marker after 18s to check the signal. Sneak and right-click to recover an antenna without a signal.",
   "tooltip.utopia.key": "Opens one limited crate"
 }

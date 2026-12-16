@@ -34,7 +34,7 @@ public final class Contracts {
     static ContractBook book;
     static Map<String,Delivery.Site> sites=Map.of();
     private static final Map<UUID, Session> sessions = new HashMap<>();
-    private static final String CARGO = "UtopiaCargo";
+    static final String CARGO = "UtopiaCargo";
     private static final String FOUND = "UtopiaFound";
     static final int CANCEL_REPUTATION=2;
     private static final int EXPIRED_REPUTATION=5;
@@ -160,6 +160,8 @@ public final class Contracts {
         var active = journal.getCompound("active");
         var run = new CompoundTag();
         run.putLong("until",now+MINUTE*job.duration());
+        if (job.id().equals("quiet")) journal.remove("quietOutcome");
+        if (job.id().equals("stocks")) journal.remove("stocksOutcome");
         if (ContractBook.FIELD.contains(job.id()) && !job.id().equals(FieldWork.EVENT)) {
             var route=FieldRules.route(java.util.concurrent.ThreadLocalRandom.current());
             run.putInt("roofIndex",route.start());
@@ -238,7 +240,7 @@ public final class Contracts {
         return previous>updated?" • −"+(previous-updated)+" реп.":"";
     }
 
-    private static boolean commit(ServerPlayer p, CompoundTag next, InventoryPlan plan, String notice) {
+    static boolean commit(ServerPlayer p, CompoundTag next, InventoryPlan plan, String notice) {
         if (!PlayerWallet.initialize(p)) {
             error(p,"Не удалось открыть кошелёк");
             return false;
@@ -382,29 +384,37 @@ public final class Contracts {
             }
         }
         if (!PlayerWallet.initialize(p)) { error(p,"Не удалось открыть кошелёк"); return; }
-        var bonus=foodBonus(p,job,now);
+        var report=job.id().equals("stocks") && run.contains("batch") ? BodyanJobs.result(run) : null;
+        int dollars=report==null?job.dollars():report.dollars();
+        int reputation=report==null?job.reputation():report.reputation();
+        var bonus=report==null?foodBonus(p,job,now):report.gift()?SupplyRules.Bonus.BAR:null;
         if (bonus!=null && !plan.add(Supplies.bonus(bonus))) {
             error(p,"Освободите место для награды: "+bonus.title);
             return;
         }
-        long reward = 100L * job.dollars();
+        long reward = 100L * dollars;
         if (Long.MAX_VALUE - PlayerWallet.balance(p) < reward) { error(p,"Достигнут предел баланса"); return; }
         String key = "rep_" + job.trader();
         int old = journal.getInt(key);
-        int rep = (int)Math.min(Integer.MAX_VALUE,(long)old + job.reputation());
+        int rep = DeliveryRules.reputation(old,reputation);
         journal.putInt(key,rep);
         recordCompletion(journal,job.id(),run,now);
         var oldStory=TrustStory.state(journal);
-        TrustStory.order(journal,job.trader(),now);
+        if (report==null || dollars>0) TrustStory.order(journal,job.trader(),now);
         var story=TrustStory.state(journal);
         remove(journal,job.id());
         String level = ContractBook.level(old) < ContractBook.level(rep)
                 ? " • " + ContractBook.LEVELS.get(ContractBook.level(rep)) : "";
-        var summary="Сдано • $" + job.dollars() + " • +" + job.reputation() + " реп." + level;
+        String payout="$"+dollars+" • "+(rep>old?"+":"")+(rep-old)+" реп.";
+        if (report!=null) journal.putString("stocksOutcome",payout+(report.gift()?" • "+bonus.title:""));
+        var summary="Сдано • "+payout+level;
         if (!oldStory.equals(story)) summary=TrustTasks.notice(story)+"\n"+summary;
         if (bonus!=null) summary+=" • "+bonus.title;
-        if (save(p,journal,plan,PlayerWallet.balance(p)+reward,summary))
+        if (save(p,journal,plan,PlayerWallet.balance(p)+reward,summary)) {
+            if (report!=null && p.containerMenu instanceof ShopMenu menu)
+                menu.report(report.reply()+"\n\n"+summary);
             FieldWork.sound(p,reward>=4000?Utopia.LARGE:Utopia.TRADE);
+        }
     }
 
     static void recordCompletion(CompoundTag journal,String id,CompoundTag run,long now) {
@@ -438,7 +448,7 @@ public final class Contracts {
         return count;
     }
 
-    private static boolean consumeCargo(ServerPlayer p, CompoundTag run, InventoryPlan plan) {
+    static boolean consumeCargo(ServerPlayer p, CompoundTag run, InventoryPlan plan) {
         if (!run.hasUUID(CARGO)) return true;
         for (int i=0; i<p.getInventory().getContainerSize(); i++) {
             var stack = p.getInventory().getItem(i);
@@ -581,7 +591,7 @@ public final class Contracts {
     public static void use(net.minecraftforge.event.entity.player.PlayerInteractEvent.RightClickBlock e) {
         if (e.getHand()!=net.minecraft.world.InteractionHand.MAIN_HAND || !(e.getEntity() instanceof ServerPlayer p)
                 || !eligible(p) || p.containerMenu!=p.inventoryMenu || !p.inventoryMenu.getCarried().isEmpty()) return;
-        if (FieldWork.use(p,e.getPos(),e.getFace()) || Delivery.point(p,e.getPos(),p.isShiftKeyDown())
+        if (BodyanJobs.use(p,e.getPos()) || FieldWork.use(p,e.getPos(),e.getFace()) || Delivery.point(p,e.getPos(),p.isShiftKeyDown())
                 || inspect(p,e.getPos())) {
             e.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
             e.setCanceled(true);
@@ -591,10 +601,15 @@ public final class Contracts {
     @SubscribeEvent(priority=EventPriority.HIGH)
     public static void unpack(net.minecraftforge.event.entity.player.PlayerInteractEvent.RightClickItem e) {
         if (e.getHand()==net.minecraft.world.InteractionHand.MAIN_HAND && e.getEntity() instanceof ServerPlayer p
-                && eligible(p) && p.isShiftKeyDown() && p.getMainHandItem().is(Utopia.PACKAGE.get()) && FieldWork.open(p)) {
+                && eligible(p) && (p.getMainHandItem().is(QuestItem.STASH_PACKAGE.item()) && BodyanJobs.radio(p)
+                || p.isShiftKeyDown() && p.getMainHandItem().is(Utopia.PACKAGE.get()) && FieldWork.open(p))) {
             e.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
             e.setCanceled(true);
         }
+    }
+
+    static void answerRadio(ServerPlayer p,Conversation.Selection selection) {
+        if (eligible(p) && selection.menu()==-1) BodyanJobs.answer(p,selection);
     }
 
     private static boolean inspect(ServerPlayer p,BlockPos pos) {
@@ -700,6 +715,7 @@ public final class Contracts {
         long now = System.currentTimeMillis();
         boolean rotated = sessions.get(p.getUUID()).period != rotationAt(now);
         if (settleExpired(p,now)) return;
+        BodyanJobs.tick(p,now);
         FieldWork.tick(p,now);
         search(p,sessions.get(p.getUUID()),now);
         var journal = PlayerWallet.journal(p);
@@ -720,6 +736,7 @@ public final class Contracts {
                         message="Груз эфира утерян";
                         continue;
                     }
+                    if (id.equals("quiet")) BodyanJobs.lost(run);
                     reset(run,run.getInt("source"));
                     message = "Груз потерян • вернитесь к точке получения";
                 }
@@ -838,6 +855,18 @@ public final class Contracts {
         }
         var bonus=foodBonus(p,job,now);
         if (bonus!=null && !(done && journal.getBoolean("kept_"+job.id()))) reward+=" • "+bonus.title;
+        if (job.id().equals("stocks")) {
+            if (done && journal.contains("stocksOutcome")) reward=journal.getString("stocksOutcome");
+            else if (!done && !(ready && !run.contains("batch"))) reward="До $50 и +20 реп. • возможен штраф";
+            if (running && run.contains("batch"))
+                lines.set(0,"Посчитано: "+count+" • продолжить подсчёт или сдать Бодяну");
+            if (!ready && !done) pin=new Point(120,214,51);
+        }
+        if (job.id().equals("quiet")) {
+            if (done && journal.contains("quietOutcome")) reward=journal.getString("quietOutcome");
+            if (!ready && !done) pin=new Point(43,-322,33);
+            if (ready) lines.set(0,BodyanJobs.objective(run));
+        }
         if (job.oneLife()) reward += "   • одна жизнь";
         if (!running && !done) reward+="   • "+job.duration()+" мин";
         long end=done?0:running?run.getLong("until"):rotationEnd(rotationAt(now));

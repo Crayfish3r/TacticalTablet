@@ -47,7 +47,9 @@ public final class ShopClient {
 
     public static void accept(Conversation.Page page) {
         var player = Minecraft.getInstance().player;
-        if (player != null && player.containerMenu instanceof ShopMenu menu) menu.accept(page);
+        if (player != null && page.view()==Conversation.View.RADIO) {
+            if (Minecraft.getInstance().screen==null && player.isAlive()) RadioScreen.open(page);
+        } else if (player != null && player.containerMenu instanceof ShopMenu menu) menu.accept(page);
         else if (player != null && player.containerMenu instanceof TrainingMenu menu) menu.accept(page);
     }
 

@@ -15,13 +15,17 @@ import net.minecraft.util.Mth;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.List;
+import java.util.function.Supplier;
+import java.util.function.Consumer;
 
 final class DialoguePanel {
     enum Action { NONE, TRADE, JOBS, CLOSE }
     private static final int PANEL=0xff171f1e, TILE=0xff26312d, HOVER=0xff384739;
     private static final int PAPER=0xfff0f3e8, MUTED=0xffa4b9b1, GOLD=0xffe6c27c, DISABLED=0xff8a9592;
     private static final int ROW=19;
-    private final ShopMenu menu;
+    private final Supplier<Conversation.Page> source;
+    private final Consumer<Conversation.Selection> send;
+    private final int container, entity;
     private final int trader;
     private Conversation.Page page;
     private int x,y,w,h,top,footer,offset,maxOffset;
@@ -29,13 +33,20 @@ final class DialoguePanel {
     private boolean revealed;
 
     DialoguePanel(ShopMenu menu,int trader) {
-        this.menu=menu;
+        this(menu::page,menu.containerId,menu.entityId(),trader,ShopNetwork::choose);
+    }
+
+    DialoguePanel(Supplier<Conversation.Page> source,int container,int entity,int trader,Consumer<Conversation.Selection> send) {
+        this.source=source;
+        this.container=container;
+        this.entity=entity;
         this.trader=trader;
+        this.send=send;
     }
 
     private void update() {
-        if (menu.page()==page) return;
-        page=menu.page();
+        if (source.get()==page) return;
+        page=source.get();
         started=Util.getMillis();
         revealed=false;
         offset=0;
@@ -45,7 +56,12 @@ final class DialoguePanel {
         g.fill(left,top,left+width,top+height,0xff29332d);
         for (int i=3;i<height;i+=5) g.fill(left,top+i,left+width,top+i+1,0x22000000);
         var level=Minecraft.getInstance().level;
-        if (level!=null && level.getEntity(menu.entityId()) instanceof ShopTrader npc) {
+        if (page.view()==Conversation.View.RADIO) {
+            var skin=net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("utopia","textures/entity/dark_trader.png");
+            int size=Math.min(width,height)-12, px=left+(width-size)/2, py=top+(height-size)/2;
+            g.blit(skin,px,py,size,size,8f,8f,8,8,64,64);
+            g.blit(skin,px,py,size,size,40f,8f,8,8,64,64);
+        } else if (level!=null && level.getEntity(entity) instanceof ShopTrader npc) {
             int mid=left+width/2;
             int scale=Math.min(width,Math.round(height*0.86f));
             g.enableScissor(left,top,left+width,top+height);
@@ -81,7 +97,7 @@ final class DialoguePanel {
         portrait(g,x+10,y+11,portraitWidth,top-y-18,mx,my);
         int left=x+portraitWidth+20, right=x+w-12;
         g.drawString(font,page.name(),left,y+13,GOLD,false);
-        String rank=ContractPanel.rank(trader);
+        String rank=trader<0?"":ContractPanel.rank(trader);
         g.drawString(font,rank,right-font.width(rank),y+13,MUTED,false);
         g.drawString(font,font.plainSubstrByWidth(page.role(),right-left),left,y+26,MUTED,false);
         g.fill(left,y+39,right,y+40,0xff435048);
@@ -107,9 +123,10 @@ final class DialoguePanel {
             }
             g.drawString(font,label,x+31,row+5,ink,false);
         }
-        var buttons=List.of("Торговля","Контракты",page.root()?"Уйти":"‹ Назад");
-        for (int i=0;i<3;i++) {
-            int l=x+10+i*(w-20)/3, r=x+8+(i+1)*(w-20)/3;
+        var buttons=trader<0?List.of(page.view()==Conversation.View.RADIO?"Ответить позже":"Уйти")
+                :List.of("Торговля","Контракты",page.root()?"Уйти":"‹ Назад");
+        for (int i=0;i<buttons.size();i++) {
+            int l=x+10+i*(w-20)/buttons.size(), r=x+8+(i+1)*(w-20)/buttons.size();
             boolean hover=mx>=l && mx<r && my>=footer && my<footer+19;
             g.fill(l,footer,r,footer+19,hover?HOVER:TILE);
             g.renderOutline(l,footer,r-l,19,hover?GOLD:0xff506053);
@@ -119,10 +136,11 @@ final class DialoguePanel {
     }
 
     private void speech(GuiGraphics g,Font font,int left,int top,int width,int height) {
-        String text=page.text();
+        Component speech=trader<0?TrainingScreen.withKeys(page.text()):Component.literal(page.text());
+        String text=speech.getString();
         int n=revealed?text.length():Math.min(text.length(),(int)((Util.getMillis()-started)/17));
         if (n>=text.length()) revealed=true;
-        var lines=font.split(Component.literal(text),width-8);
+        var lines=font.split(speech,width-8);
         int rows=Math.max(1,height/11);
         maxOffset=Math.max(0,lines.size()-rows);
         offset=Math.min(maxOffset,offset);
@@ -154,7 +172,7 @@ final class DialoguePanel {
 
     private void choose(int index) {
         if (page==null || index>=page.answers().size() || index>=0 && !page.answers().get(index).lock().isEmpty()) return;
-        ShopNetwork.choose(new Conversation.Selection(menu.containerId,menu.session(),page.revision(),index));
+        send.accept(new Conversation.Selection(container,page.session(),page.revision(),index));
     }
 
     private Action back() {
@@ -166,6 +184,7 @@ final class DialoguePanel {
     Action click(double mx,double my) {
         if (page==null || mx<x+10 || mx>=x+w-10 || my<y || my>=y+h) return Action.NONE;
         if (my>=footer && my<footer+19) {
+            if (trader<0) return Action.CLOSE;
             int i=(int)((mx-x-10)*3/(w-20));
             return i==0?Action.TRADE:i==1?Action.JOBS:back();
         }

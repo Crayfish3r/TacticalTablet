@@ -34,32 +34,35 @@ public final class TrainingMenu extends AbstractContainerMenu {
     private final ServerPlayer owner;
     private final ShopTrader trainer;
     private final UUID session;
+    private final int entityId;
     private int revision;
     private int lastTick=-1;
     private List<Choice> choices=List.of();
     private Conversation.Page page;
 
     public TrainingMenu(int id,Inventory inventory,FriendlyByteBuf buffer) {
-        this(id,inventory,null,buffer.readUUID());
+        this(id,inventory,null,buffer.readUUID(),buffer.readVarInt());
     }
 
-    private TrainingMenu(int id,Inventory inventory,ShopTrader trainer,UUID session) {
+    private TrainingMenu(int id,Inventory inventory,ShopTrader trainer,UUID session,int entityId) {
         super(Shop.TRAINING_MENU.get(),id);
         this.owner=trainer!=null && inventory.player instanceof ServerPlayer player?player:null;
         this.trainer=trainer;
         this.session=session;
+        this.entityId=entityId;
     }
 
     static void open(ServerPlayer player,ShopTrader trainer) {
         if (player.containerMenu instanceof TrainingMenu current && current.trainer==trainer) return;
         UUID session=UUID.randomUUID();
         NetworkHooks.openScreen(player,new SimpleMenuProvider(
-                (id,inventory,ignored)->new TrainingMenu(id,inventory,trainer,session),Component.literal("Эдик")),
-                buffer->buffer.writeUUID(session));
+                (id,inventory,ignored)->new TrainingMenu(id,inventory,trainer,session,trainer.getId()),Component.literal("Эдик")),
+                buffer->buffer.writeUUID(session).writeVarInt(trainer.getId()));
         if (player.containerMenu instanceof TrainingMenu opened && session.equals(opened.session))
             opened.home(GREETINGS.get(player.getRandom().nextInt(GREETINGS.size())));
     }
 
+    public int entityId() { return entityId; }
     public UUID session() { return session; }
     public Conversation.Page page() { return page; }
 

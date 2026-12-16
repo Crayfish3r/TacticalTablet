@@ -136,6 +136,17 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs) {
         var steps=new ArrayList<>(job.steps);
         String title=job.title,brief=job.brief;
         switch(job.id) {
+            case "stocks","quiet" -> {
+                if (!job.trader.equals("HILL")) return job;
+                boolean stocks=job.id.equals("stocks");
+                return new Job(job.id,job.trader,title,stocks
+                        ? "В Порту новая партия продовольствия и других припасов. Рабочие сложили всё как попало. Пересчитай сосновые ящики. Сдать отчёт можно с первого ящика, но за недосчёт отвечаешь ты."
+                        : "На северной окраине ЖК «Тишина» спрятан свёрток. Проверь бочки, принеси мне содержимое тайника. Мелочь из бочек можешь оставить себе.",
+                        0,job.dollars,job.reputation,false,35,null,0,
+                        List.of(new Step(Kind.FIELD,"*",1,stocks
+                                ? "ПКМ по сосновым ящикам в Порту • считай каждый один раз"
+                                : "ПКМ по бочкам на северной окраине ЖК «Тишина»",null)));
+            }
             case "junk" -> {
                 if (!job.trader.equals("HILL")) return job;
                 return new Job(job.id,job.trader,title,

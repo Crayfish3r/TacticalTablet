@@ -142,6 +142,20 @@ final class FieldWork {
         var run=active.getCompound(id);
         var hand=p.getMainHandItem();
         var level=p.serverLevel();
+        var state=level.getBlockState(pos);
+        if (p.isShiftKeyDown() && state.is(Utopia.PLACED_ANTENNA.get()) && !state.getValue(FieldBlock.LOCKED)) {
+            var plan=new InventoryPlan(p.getInventory());
+            if (!plan.add(new ItemStack(Utopia.RECEIVER.get()))) {
+                hint(p,"Освободите место для антенны");
+                return true;
+            }
+            if (level.removeBlock(pos,false)
+                    && !Contracts.save(p,journal.copy(),plan,PlayerWallet.balance(p),"Антенна возвращена")
+                    && level.setBlock(pos,state,Block.UPDATE_ALL)) {
+                level.scheduleTick(pos,Utopia.PLACED_ANTENNA.get(),3000);
+            }
+            return true;
+        }
         if (hand.is(Utopia.PACKAGE.get()) && p.isShiftKeyDown()) return open(p);
         long now=System.currentTimeMillis();
         if (hand.is(Utopia.RECEIVER.get()) && !level.getBlockState(pos).is(Utopia.CARGO.get())) {
@@ -185,7 +199,7 @@ final class FieldWork {
                 next.put(key,scan);
                 if (shared) next.putString("track",AD);
             }
-            if (!Contracts.save(p,next,plan,PlayerWallet.balance(p),working?"Приём • вернитесь к антенне через 18 с":"Нет сигнала")) {
+            if (!Contracts.save(p,next,plan,PlayerWallet.balance(p),working?"Приём • вернитесь к антенне через 18 с":"Нет сигнала • Shift + ПКМ — забрать антенну")) {
                 level.removeBlock(at,false);
                 return true;
             }

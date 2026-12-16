@@ -97,6 +97,10 @@ public final class ShopMenu extends AbstractContainerMenu {
         if (conversation != null) conversation.choose(player,this,request);
     }
 
+    void report(String reply) {
+        if (conversation!=null && stillValid(owner)) conversation.report(owner,session,reply);
+    }
+
     void refreshConversation() {
         if (conversation != null && stillValid(owner)) conversation.show(owner,session);
     }

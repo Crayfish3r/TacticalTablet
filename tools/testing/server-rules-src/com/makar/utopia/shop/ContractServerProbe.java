@@ -60,11 +60,11 @@ public final class ContractServerProbe {
         Contracts.openCrate(player,new BlockPos(90,80,150));
         Contracts.openCrate(player,new BlockPos(50,80,0));
         var active=PlayerWallet.journal(player).getCompound("active");
-        check(active.getCompound("stocks").getInt("count")==1,"port only");
+        check(active.getCompound("stocks").getInt("count")==0,"opening is not counting");
         check(active.getCompound("haul").getInt("count")==2,"all crates");
         Contracts.respawn(new net.minecraftforge.event.entity.player.PlayerEvent.PlayerRespawnEvent(player,false));
         active=PlayerWallet.journal(player).getCompound("active");
-        check(active.getCompound("stocks").getInt("count")==1 && active.getCompound("haul").getInt("count")==0,
+        check(active.getCompound("stocks").getInt("count")==0 && active.getCompound("haul").getInt("count")==0,
                 "death resets only single-life jobs");
     }
 }

@@ -14,6 +14,7 @@ import net.minecraft.world.level.Level;
 import java.util.List;
 
 public final class DocumentItem extends Item {
+    public static final StoryBook.Document MOTHER=new StoryBook.Document("Фотография мамы","","","","");
     private final String id;
 
     DocumentItem(String id) {
@@ -40,7 +41,8 @@ public final class DocumentItem extends Item {
         if (player instanceof ServerPlayer p && p.isAlive() && !p.isSpectator() && p.containerMenu == p.inventoryMenu
                 && stack.is(this) && !p.getCooldowns().isOnCooldown(this)) {
             p.getCooldowns().addCooldown(this, 5);
-            var document=stack.hasTag() && stack.getTag().hasUUID(Pressure.KEY) ? Pressure.NOTE : PortStore.rental(stack)
+            var document=id.equals("old_photo") && stack.hasTag() && stack.getTag().getBoolean("MotherPhoto")
+                    ? MOTHER : stack.hasTag() && stack.getTag().hasUUID(Pressure.KEY) ? Pressure.NOTE : PortStore.rental(stack)
                     ? new StoryBook.Document("Карта доступа Порта","","",PortStore.HINT,"")
                     : StoryService.current().documents().get(id);
             ShopNetwork.sendStory(p,new Conversation.Reading(null,id,document));
