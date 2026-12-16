@@ -1,6 +1,7 @@
 package com.makar.utopia.shop;
 
 import com.makar.utopia.Utopia;
+import com.makar.utopia.Performance;
 import com.makar.utopia.survival.SupplyRules;
 import com.makar.utopia.survival.Supplies;
 import com.makar.utopia.boundary.CityBoundaries;
@@ -47,7 +48,6 @@ public final class Contracts {
         final DocJobs doc=new DocJobs();
         long revision;
         long period = Long.MIN_VALUE;
-        long nextRequest;
         long retryExpiryAt;
         long retryPenaltyAt;
         long retryStocksAt;
@@ -63,6 +63,7 @@ public final class Contracts {
         int searchStart;
         List<Job> rotation = List.of();
         List<Card> last = List.of();
+        List<Integer> lastReps = List.of();
     }
 
     private Contracts() {}
@@ -290,11 +291,10 @@ public final class Contracts {
         if (!eligible(p)) return;
         var s = session(p);
         long now = System.currentTimeMillis();
-        if (now < s.nextRequest) return;
-        s.nextRequest = now + 120;
         Shop.Station station = p.containerMenu instanceof ShopMenu m && m.stillValid(p) ? m.trader().shop() : null;
         boolean remote = p.containerMenu == p.inventoryMenu && tablet(p);
         if (!remote && station == null) return;
+        if (remote && request.action()!=Action.OPEN && request.action()!=Action.TRACK) return;
         var journal = PlayerWallet.journal(p).copy();
         var active = journal.getCompound("active");
         if (request.action()==Action.OPEN) {
@@ -304,7 +304,6 @@ public final class Contracts {
             else sync(p,"");
             return;
         }
-        if (remote && request.action()!=Action.TRACK) return;
         if (request.action()==Action.TRACK && request.revision()==s.revision &&
                 (Delivery.trackable(journal,request.id()) || FieldWork.canTrack(journal,request.id(),now)
                         || TrustTasks.trackable(journal,request.id()))) {
@@ -561,6 +560,10 @@ public final class Contracts {
         run.remove("count");
     }
 
+    private static Kind zoneEvent(ServerPlayer p,Step step,String area) {
+        return step.kind()==Kind.NIGHT && area.equals("PIER") && p.serverLevel().isNight()?Kind.NIGHT:Kind.ZONE;
+    }
+
     private static String advance(ServerPlayer p, CompoundTag journal, InventoryPlan plan, Kind kind, String key, int amount) {
         var active = journal.getCompound("active");
         String message = "";
@@ -571,13 +574,9 @@ public final class Contracts {
             int index = run.getInt("step");
             var step = job.step(index);
             if (step == null || step.delivery()) continue;
-            Kind event = kind;
-            String target = key;
-            if (kind == Kind.ZONE && step.kind() == Kind.NIGHT && key.equals("PIER") && p.serverLevel().isNight()) {
-                event = Kind.NIGHT;
-            }
+            Kind event = kind==Kind.ZONE ? zoneEvent(p,step,key) : kind;
             var before = new Progress(index,run.getInt("count"));
-            var after = job.advance(before,event,target,amount);
+            var after = job.advance(before,event,key,amount);
             if (after.equals(before) || !consumeCargo(p,run,null)) continue;
             if (after.step() == index) {
                 run.putInt("count",after.count());
@@ -684,6 +683,7 @@ public final class Contracts {
     public static void use(net.minecraftforge.event.entity.player.PlayerInteractEvent.RightClickBlock e) {
         if (e.getHand()!=net.minecraft.world.InteractionHand.MAIN_HAND || !(e.getEntity() instanceof ServerPlayer p)
                 || !eligible(p) || p.containerMenu!=p.inventoryMenu || !p.inventoryMenu.getCarried().isEmpty()) return;
+        if (!Antennas.loaded(p.serverLevel(),e.getPos())) return;
         if (DocJobs.use(p,e.getPos()) || BodyanJobs.use(p,e.getPos()) || FieldWork.use(p,e.getPos(),e.getFace()) || Delivery.point(p,e.getPos(),p.isShiftKeyDown())
                 || inspect(p,e.getPos())) {
             e.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
@@ -806,6 +806,29 @@ public final class Contracts {
     public static void tick(TickEvent.PlayerTickEvent e) {
         if (e.phase != TickEvent.Phase.END || !(e.player instanceof ServerPlayer p)
                 || p.tickCount % 2 != 0 || !eligible(p)) return;
+        long started=Performance.Time.CONTRACT_TICK.start();
+        try { tickPlayer(p); }
+        finally { Performance.Time.CONTRACT_TICK.end(started); }
+    }
+
+    // Avoid copying the journal and inventory until a step could advance or cargo was lost.
+    private static String progressArea(ServerPlayer p,CompoundTag active,long now) {
+        boolean checkCargo=p.containerMenu==p.inventoryMenu && p.inventoryMenu.getCarried().isEmpty();
+        String area=null;
+        for (String id:active.getAllKeys()) {
+            var run=active.getCompound(id);
+            var job=book.find(id);
+            if (expired(job,run,now)) continue;
+            boolean lost=checkCargo && run.hasUUID(CARGO) && !consumeCargo(p,run,null);
+            var step=job.step(run.getInt("step"));
+            if (!lost && (step==null || step.kind()!=Kind.ZONE && step.kind()!=Kind.NIGHT)) continue;
+            if (area==null) area=CityBoundaries.contractArea(p.serverLevel(),p.getX(),p.getZ());
+            if (lost || step.matches(zoneEvent(p,step,area),area)) return area;
+        }
+        return null;
+    }
+
+    private static void tickPlayer(ServerPlayer p) {
         long now = System.currentTimeMillis();
         sessions.get(p.getUUID()).doc.tick(p,now);
         if (p.tickCount%10!=0) return;
@@ -821,7 +844,8 @@ public final class Contracts {
         var journal = PlayerWallet.journal(p);
         if (p.tickCount%20==0) Delivery.highlight(p,journal);
         var active = journal.getCompound("active");
-        if (!active.isEmpty()) {
+        String area=active.isEmpty()?null:progressArea(p,active,now);
+        if (area!=null) {
             var next = journal.copy();
             var plan = new InventoryPlan(p.getInventory());
             String message = "";
@@ -841,7 +865,7 @@ public final class Contracts {
                     message = "Груз потерян • вернитесь к точке получения";
                 }
             }
-            String progress = advance(p,next,plan,Kind.ZONE,CityBoundaries.contractArea(p.serverLevel(),p.getX(),p.getZ()),1);
+            String progress = advance(p,next,plan,Kind.ZONE,area,1);
             if (!progress.isEmpty()) message = progress;
             if (!message.isEmpty()) { commit(p,next,plan,message); return; }
         }
@@ -1049,9 +1073,16 @@ public final class Contracts {
     }
 
     static void sync(ServerPlayer p, String message) { publish(p,message,true); }
+    static void refresh(ServerPlayer p) { publish(p,"",false); }
 
     private static void publish(ServerPlayer p, String message, boolean force) {
         if (book == null || !sessions.containsKey(p.getUUID())) return;
+        long started=Performance.Time.CONTRACT_BOARD.start();
+        try { buildBoard(p,message,force); }
+        finally { Performance.Time.CONTRACT_BOARD.end(started); }
+    }
+
+    private static void buildBoard(ServerPlayer p,String message,boolean force) {
         var session = session(p);
         var journal = PlayerWallet.journal(p);
         var active = journal.getCompound("active");
@@ -1067,9 +1098,11 @@ public final class Contracts {
             if (running || done || offered(journal,job,session))
                 cards.add(card(p,journal,job,done,running,now));
         }
-        if (!force && cards.equals(session.last)) return;
-        session.last = List.copyOf(cards);
+        Performance.Snapshot.CONTRACTS.built();
         var reps = ContractBook.TRADERS.stream().map(t -> journal.getInt("rep_"+t)).toList();
+        if (!force && cards.equals(session.last) && reps.equals(session.lastReps)) return;
+        session.last = List.copyOf(cards);
+        session.lastReps = reps;
         ContractNetwork.send(p,new Board(++session.revision,reps,session.last,message,now));
     }
 

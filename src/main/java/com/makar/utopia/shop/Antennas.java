@@ -28,6 +28,7 @@ public final class Antennas {
     private static AntennaStore store;
     private static boolean changing;
     private static long retryAt;
+    private static final Map<String,Set<UUID>> due=new HashMap<>();
 
     enum Phase { IDLE, SEARCHING, LOCKED }
     record Site(String dimension,long at) {
@@ -100,6 +101,7 @@ public final class Antennas {
 
     static void stop() {
         if (store!=null) checkpoint(store.current());
+        due.clear();
         store=null;
         changing=false;
     }
@@ -310,9 +312,8 @@ public final class Antennas {
             if (marker!=null && id.equals(marker.id())) level.removeBlock(pos,false);
         } else if (a.site.equals(Site.of(level,pos)) && level.getGameTime()>=a.expires
                 && System.currentTimeMillis()>=retryAt) {
-            var next=store.current().copy();
-            next.live().remove(id);
-            if (checkpoint(next)) remove(level,a);
+            // Commit all expirations of this level together before removing any block.
+            due.computeIfAbsent(a.site.dimension,unused->new HashSet<>()).add(id);
         }
     }
 
@@ -339,21 +340,29 @@ public final class Antennas {
     @SubscribeEvent
     public static void tick(TickEvent.LevelTickEvent event) {
         if (event.phase!=TickEvent.Phase.END || !(event.level instanceof ServerLevel level)
-                || store==null || changing || level.getGameTime()%20!=0) return;
+                || store==null || changing || store.current().live().isEmpty() && due.isEmpty()) return;
+        boolean sweep=level.getGameTime()%20==0;
+        if (!sweep && due.isEmpty()) return;
+        String dimension=level.dimension().location().toString();
+        var ids=due.remove(dimension);
+        if (!sweep && ids==null) return;
         long now=System.currentTimeMillis();
         if (now<retryAt) return;
-        String dimension=level.dimension().location().toString();
         var expired=new ArrayList<Installation>();
         changing=true;
         try {
-            for (var a:store.current().live().values()) {
-                if (!a.site.dimension.equals(dimension)) continue;
-                if (a.expires<=level.getGameTime() || a.phase==Phase.SEARCHING
-                        && (now>=a.until || a.air!=0 && FieldWork.event(now)!=a.air)) {
-                    expired.add(a);
-                    continue;
+            if (sweep) {
+                for (var a:store.current().live().values()) {
+                    if (!a.site.dimension.equals(dimension)) continue;
+                    if (a.expires<=level.getGameTime() || a.phase==Phase.SEARCHING
+                            && (now>=a.until || a.air!=0 && FieldWork.event(now)!=a.air)) expired.add(a);
+                    else project(level,a);
                 }
-                project(level,a);
+            } else {
+                for (var id:ids) {
+                    var a=store.current().live().get(id);
+                    if (a!=null && a.site.dimension.equals(dimension) && a.expires<=level.getGameTime()) expired.add(a);
+                }
             }
             if (!expired.isEmpty()) {
                 var next=store.current().copy();

@@ -24,7 +24,8 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
 import java.util.HashMap;
-import java.util.List;
+import java.util.Comparator;
+import java.util.TreeSet;
 import java.util.Map;
 
 /** The deadline is serialized in the same chunk record as its block. */
@@ -34,9 +35,18 @@ public final class OpenCrateTimers implements ICapabilitySerializable<ListTag> {
     private static final int OPEN_TICKS = 1200;
     private static final ResourceLocation ID = ResourceLocation.fromNamespaceAndPath(Utopia.MOD_ID, "open_crate_timers");
     private static final Capability<OpenCrateTimers> CAPABILITY = CapabilityManager.get(new CapabilityToken<>() { });
-    private static final Map<ServerLevel, Map<LevelChunk, OpenCrateTimers>> ACTIVE = new HashMap<>();
+    private static final int CLEANUP_BUDGET=64;
+    private static final Map<ServerLevel,Schedule> ACTIVE = new HashMap<>();
 
-    private record Deadline(long tick) { }
+    private record Deadline(long tick,long check) {
+        Deadline(long tick) { this(tick,tick); }
+    }
+    private record Alarm(LevelChunk chunk,OpenCrateTimers timers,BlockPos pos,Deadline deadline) { }
+    private static final class Schedule {
+        final Map<LevelChunk,OpenCrateTimers> chunks=new HashMap<>();
+        final TreeSet<Alarm> queue=new TreeSet<>(Comparator.comparingLong((Alarm a)->a.deadline.check)
+                .thenComparingLong(a->a.pos.asLong()));
+    }
 
     private final LazyOptional<OpenCrateTimers> capability = LazyOptional.of(() -> this);
     private final Map<BlockPos, Deadline> deadlines = new HashMap<>();
@@ -79,13 +89,14 @@ public final class OpenCrateTimers implements ICapabilitySerializable<ListTag> {
         LevelChunk chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
         if (chunk == null) return;
         chunk.getCapability(CAPABILITY).ifPresent(timers -> {
+            Deadline old=timers.deadlines.remove(pos);
+            if (old!=null) untrack(level,new Alarm(chunk,timers,pos,old));
             if (opened) {
-                timers.deadlines.put(pos.immutable(), new Deadline(level.getGameTime() + OPEN_TICKS));
-                track(level, chunk, timers);
-                chunk.setUnsaved(true);
-            } else if (timers.deadlines.remove(pos) != null) {
-                chunk.setUnsaved(true);
+                var deadline=new Deadline(level.getGameTime()+OPEN_TICKS);
+                timers.deadlines.put(pos.immutable(),deadline);
+                track(level,new Alarm(chunk,timers,pos.immutable(),deadline));
             }
+            if (opened || old!=null) chunk.setUnsaved(true);
         });
     }
 
@@ -94,7 +105,7 @@ public final class OpenCrateTimers implements ICapabilitySerializable<ListTag> {
         if (event.getLevel() instanceof ServerLevel level && level.getServer().isSameThread()
                 && event.getChunk() instanceof LevelChunk chunk) {
             chunk.getCapability(CAPABILITY).ifPresent(timers -> {
-                if (!timers.deadlines.isEmpty()) track(level, chunk, timers);
+                timers.deadlines.forEach((pos,deadline)->track(level,new Alarm(chunk,timers,pos,deadline)));
             });
         }
     }
@@ -102,8 +113,11 @@ public final class OpenCrateTimers implements ICapabilitySerializable<ListTag> {
     @SubscribeEvent
     public static void unloaded(ChunkEvent.Unload event) {
         if (event.getLevel() instanceof ServerLevel level && level.getServer().isSameThread()) {
-            var active = ACTIVE.get(level);
-            if (active != null) active.remove(event.getChunk());
+            var schedule=ACTIVE.get(level);
+            if (schedule==null || !(event.getChunk() instanceof LevelChunk chunk)) return;
+            var timers=schedule.chunks.remove(chunk);
+            if (timers!=null) timers.deadlines.forEach(
+                    (pos,deadline)->untrack(level,new Alarm(chunk,timers,pos,deadline)));
         }
     }
 
@@ -115,35 +129,53 @@ public final class OpenCrateTimers implements ICapabilitySerializable<ListTag> {
     @SubscribeEvent
     public static void tick(TickEvent.LevelTickEvent event) {
         if (event.phase != TickEvent.Phase.END || !(event.level instanceof ServerLevel level)) return;
-        var active = ACTIVE.get(level);
-        if (active == null || active.isEmpty()) return;
-        for (LevelChunk chunk : List.copyOf(active.keySet())) {
-            OpenCrateTimers timers = active.get(chunk);
-            if (timers == null || level.getChunkSource().getChunkNow(chunk.getPos().x, chunk.getPos().z) != chunk) continue;
-            timers.expire(level, chunk);
-            if (timers.deadlines.isEmpty()) active.remove(chunk, timers);
+        var schedule=ACTIVE.get(level);
+        if (schedule==null || schedule.queue.isEmpty()) return;
+        var active=schedule.queue;
+        long now=level.getGameTime();
+        for (int i=0;i<CLEANUP_BUDGET && !active.isEmpty() && active.first().deadline.check<=now;i++) {
+            var alarm=active.pollFirst();
+            var chunk=alarm.chunk;
+            var pos=alarm.pos;
+            var deadlines=alarm.timers.deadlines;
+            if (deadlines.get(pos)!=alarm.deadline) continue;
+            var live=level.getChunkSource().getChunkNow(chunk.getPos().x,chunk.getPos().z);
+            if (live!=null && live!=chunk) {
+                schedule.chunks.remove(chunk);
+                continue;
+            }
+            if (live==chunk) {
+                if (chunk.getPos().toLong()!=ChunkPos.asLong(pos) || !IndustrialCrateBlock.isOpen(chunk.getBlockState(pos))) {
+                    deadlines.remove(pos);
+                    if (deadlines.isEmpty()) schedule.chunks.remove(chunk);
+                    chunk.setUnsaved(true);
+                    continue;
+                }
+                if (level.removeBlock(pos,false)) continue;
+            }
+            // A temporarily inaccessible chunk must not starve other deadlines.
+            if (deadlines.get(pos)==alarm.deadline && schedule.chunks.get(chunk)==alarm.timers) {
+                var retry=new Deadline(alarm.deadline.tick,now+1);
+                deadlines.put(pos,retry);
+                active.add(new Alarm(chunk,alarm.timers,pos,retry));
+            }
         }
     }
 
-    private static void track(ServerLevel level, LevelChunk chunk, OpenCrateTimers timers) {
-        ACTIVE.computeIfAbsent(level, unused -> new HashMap<>()).put(chunk, timers);
+    private static void track(ServerLevel level,Alarm alarm) {
+        var schedule=ACTIVE.computeIfAbsent(level,unused->new Schedule());
+        schedule.chunks.put(alarm.chunk,alarm.timers);
+        schedule.queue.remove(alarm);
+        schedule.queue.add(alarm);
     }
 
-    private void expire(ServerLevel level, LevelChunk chunk) {
-        long now = level.getGameTime();
-        var due = new HashMap<BlockPos, Deadline>();
-        deadlines.forEach((pos, deadline) -> {
-            if (deadline.tick <= now) due.put(pos, deadline);
-        });
-        due.forEach((pos, deadline) -> {
-            if (deadlines.get(pos) != deadline) return;
-            if (chunk.getPos().toLong() != ChunkPos.asLong(pos)
-                    || !IndustrialCrateBlock.isOpen(chunk.getBlockState(pos))) {
-                deadlines.remove(pos);
-                chunk.setUnsaved(true);
-            } else {
-                level.removeBlock(pos, false);
-            }
-        });
+    private static void untrack(ServerLevel level,Alarm alarm) {
+        var schedule=ACTIVE.get(level);
+        if (schedule==null) return;
+        if (alarm.timers.deadlines.isEmpty()) schedule.chunks.remove(alarm.chunk);
+        var active=schedule.queue;
+        var previous=active.ceiling(alarm);
+        if (previous!=null && previous.chunk==alarm.chunk && previous.deadline==alarm.deadline
+                && previous.pos.equals(alarm.pos)) active.remove(previous);
     }
 }

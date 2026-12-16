@@ -1,5 +1,6 @@
 package com.makar.utopia.shop;
 
+import com.makar.utopia.Performance;
 import com.google.gson.*;
 import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
@@ -156,27 +157,34 @@ final class MarketStore {
     }
 
     void write(Prepared record, UUID prior) throws IOException {
-        if (unmirrored != null) {
-            DurableFiles.write(backup,unmirrored);
-            unmirrored = null;
-        }
-        var root = JSON.toJsonTree(record).getAsJsonObject();
-        var markers = new JsonObject();
-        tokens.forEach((id,token) -> markers.addProperty(id.toString(),Objects.toString(token,"")));
-        if (record.player()!=null) markers.addProperty(record.player().toString(),Objects.toString(prior,""));
-        root.add("walletTokens",markers);
-        byte[] bytes = JSON.toJson(root).getBytes(StandardCharsets.UTF_8);
-        if (bytes.length > LIMIT) throw new IOException("Market exceeds storage limit");
-        DurableFiles.write(file,bytes);
-        DurableFiles.write(head,digest(bytes).getBytes(StandardCharsets.US_ASCII));
+        long started=Performance.Time.MARKET_WRITE.start();
         try {
-            DurableFiles.write(backup,bytes);
-        } catch (IOException | RuntimeException ex) {
-            unmirrored = bytes;
-            // Do not touch the player without two copies. A standalone change committed at head.
-            if (record.player()!=null) throw ex;
-            PlayerWallet.reportFailure("Market published, mirror repair required before next write",ex);
-        }
+            if (unmirrored != null) {
+                DurableFiles.write(backup,unmirrored);
+                unmirrored = null;
+            }
+            var root = JSON.toJsonTree(record).getAsJsonObject();
+            var markers = new JsonObject();
+            tokens.forEach((id,token) -> markers.addProperty(id.toString(),Objects.toString(token,"")));
+            if (record.player()!=null) markers.addProperty(record.player().toString(),Objects.toString(prior,""));
+            root.add("walletTokens",markers);
+            byte[] bytes = JSON.toJson(root).getBytes(StandardCharsets.UTF_8);
+            if (bytes.length > LIMIT) throw new IOException("Market exceeds storage limit");
+            DurableFiles.write(file,bytes);
+            DurableFiles.write(head,digest(bytes).getBytes(StandardCharsets.US_ASCII));
+            try {
+                DurableFiles.write(backup,bytes);
+            } catch (IOException | RuntimeException ex) {
+                unmirrored = bytes;
+                // Do not touch the player without two copies. A standalone change committed at head.
+                if (record.player()!=null) throw ex;
+                Performance.saveError();
+                PlayerWallet.reportFailure("Market published, mirror repair required before next write",ex);
+            }
+        } catch (IOException|RuntimeException ex) {
+            Performance.saveError();
+            throw ex;
+        } finally { Performance.Time.MARKET_WRITE.end(started); }
     }
 
     private static void require(boolean valid) throws IOException {

@@ -97,9 +97,14 @@ final class AntennaStore {
     }
 
     private void write(Record record) throws IOException {
-        record.next().validate();
-        byte[] bytes=JSON.toJson(record).getBytes(StandardCharsets.UTF_8);
-        if (bytes.length>LIMIT) throw new IOException("Antenna journal exceeds storage limit");
-        DurableFiles.write(file,bytes);
+        try {
+            record.next().validate();
+            byte[] bytes=JSON.toJson(record).getBytes(StandardCharsets.UTF_8);
+            if (bytes.length>LIMIT) throw new IOException("Antenna journal exceeds storage limit");
+            DurableFiles.write(file,bytes);
+        } catch (IOException|RuntimeException ex) {
+            com.makar.utopia.Performance.saveError();
+            throw ex;
+        }
     }
 }

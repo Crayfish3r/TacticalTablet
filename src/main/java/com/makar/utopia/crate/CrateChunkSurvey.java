@@ -5,6 +5,7 @@ import com.makar.utopia.boundary.Polygon;
 import com.makar.utopia.crate.CrateDropConfig.Zone;
 import com.makar.utopia.crate.CrateDropIndex.Closed;
 import com.makar.utopia.shop.BodyanRules;
+import com.makar.utopia.shop.DocRules;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -26,6 +27,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
@@ -98,10 +100,10 @@ final class CrateChunkSurvey {
         }
     }
 
-    private static final class PortScan extends Scan {
+    private static final class PineScan extends Scan {
         final Map<Long,PineCrate.Identity> labels=new HashMap<>();
         final Map<Long,PineCrate.Identity> found=new HashMap<>();
-        PortScan(ChunkPos pos) { super(pos); }
+        PineScan(ChunkPos pos) { super(pos); }
     }
 
     private final ServerLevel level;
@@ -115,7 +117,11 @@ final class CrateChunkSurvey {
     private final Map<Long,PineCrate.Identity> pines = new HashMap<>();
     private final Map<Long,Long> portChecks = new LinkedHashMap<>();
     private final Map<Long,PineCrate.Identity> view = java.util.Collections.unmodifiableMap(pines);
-    private PortScan portScan;
+    private final Map<Long,Long> pharmacyChecks=new LinkedHashMap<>();
+    private final Set<Long> pharmacy=new HashSet<>();
+    private long[] pharmacyBatch;
+    private final Map<Zone,Set<Long>> pending=new java.util.EnumMap<>(Zone.class);
+    private PineScan pineScan;
     private Scan scan;
     private int nextCursor;
     private boolean preferInitial;
@@ -129,14 +135,22 @@ final class CrateChunkSurvey {
         for (int x=BodyanRules.MIN_X>>4;x<=BodyanRules.MAX_X>>4;x++)
             for (int z=BodyanRules.MIN_Z>>4;z<=BodyanRules.MAX_Z>>4;z++)
                 portChecks.put(ChunkPos.asLong(x,z),0L);
+        var vertices=DocRules.AREA.vertices();
+        int left=(int)vertices.stream().mapToDouble(Polygon.Point::x).min().orElseThrow()>>4;
+        int right=(int)vertices.stream().mapToDouble(Polygon.Point::x).max().orElseThrow()>>4;
+        int top=(int)vertices.stream().mapToDouble(Polygon.Point::z).min().orElseThrow()>>4;
+        int bottom=(int)vertices.stream().mapToDouble(Polygon.Point::z).max().orElseThrow()>>4;
+        for (int x=left;x<=right;x++) for (int z=top;z<=bottom;z++)
+            pharmacyChecks.put(ChunkPos.asLong(x,z),0L);
         for (Area area : areas) {
+            pending.put(area.zone,new HashSet<>());
             if (!index.isComplete(area.zone)) cursors.add(new Cursor(area));
         }
     }
 
     void chunkLoaded(LevelChunk chunk) {
-        if (portScan!=null && portScan.pos.equals(chunk.getPos())) portScan.restart=true;
-        if (areas.stream().noneMatch(area -> area.intersects(chunk.getPos()))) return;
+        if (pineScan!=null && pineScan.pos.equals(chunk.getPos())) pineScan.restart=true;
+        if (!markPending(chunk.getPos())) return;
         long key = chunk.getPos().toLong();
         residents.put(key, chunk);
         loadedChecks.add(key);
@@ -159,10 +173,18 @@ final class CrateChunkSurvey {
         }
     }
 
+    private boolean markPending(ChunkPos pos) {
+        boolean found=false;
+        for (Area area:areas) if (area.intersects(pos)) {
+            pending.get(area.zone).add(pos.toLong());
+            found=true;
+        }
+        return found;
+    }
+
     boolean ready(Area area) {
-        if (!index.isComplete(area.zone) || (scan != null && area.intersects(scan.pos))) return false;
-        return loadedChecks.stream().noneMatch(key -> area.intersects(new ChunkPos(key)))
-                && retries.keySet().stream().noneMatch(key -> area.intersects(new ChunkPos(key)));
+        return index.isComplete(area.zone) && pending.get(area.zone).isEmpty()
+                && (scan==null || !area.intersects(scan.pos));
     }
 
     void prepareCheckpoint() {
@@ -180,45 +202,61 @@ final class CrateChunkSurvey {
 
     Map<Long,PineCrate.Identity> portPines() { return portChecks.isEmpty()?view:null; }
 
-    void pineChanged(BlockPos pos,PineCrate.Identity identity) {
-        if (!BodyanRules.port(pos.getX(),pos.getZ())) return;
-        if (identity==null) pines.remove(pos.asLong());
-        else pines.put(pos.asLong(),identity);
-        if (portScan!=null && portScan.pos.toLong()==ChunkPos.asLong(pos)) portScan.restart=true;
+    long[] pharmacyPines() {
+        if (!pharmacyChecks.isEmpty()) return null;
+        if (pharmacyBatch==null) pharmacyBatch=pharmacy.stream().mapToLong(Long::longValue).sorted().toArray();
+        // LongArrayTag retains the supplied array. Never share it between player saves.
+        return pharmacyBatch.clone();
     }
 
-    private void tickPort(long now) {
-        if (portScan==null) {
-            for (var entry:portChecks.entrySet()) if (entry.getValue()<=now) {
-                portScan=new PortScan(new ChunkPos(entry.getKey()));
-                break;
-            }
-            if (portScan==null) return;
+    void pineChanged(BlockPos pos,PineCrate.Identity identity) {
+        if (pineScan!=null && pineScan.pos.toLong()==ChunkPos.asLong(pos)) pineScan.restart=true;
+        long key=pos.asLong();
+        if (BodyanRules.port(pos.getX(),pos.getZ())) {
+            if (portChecks.containsKey(ChunkPos.asLong(pos))) return;
+            if (identity==null) pines.remove(key);
+            else pines.put(key,identity);
+        } else if (DocRules.AREA.contains(pos.getX(),pos.getZ()) && !pharmacyChecks.containsKey(ChunkPos.asLong(pos))) {
+            if (identity==null?pharmacy.remove(key):pharmacy.add(key)) pharmacyBatch=null;
         }
-        var pos=portScan.pos;
+    }
+
+    private static PineScan nextPines(Map<Long,Long> queue,long now) {
+        for (var entry:queue.entrySet()) if (entry.getValue()<=now) return new PineScan(new ChunkPos(entry.getKey()));
+        return null;
+    }
+
+    // One shared pine scan budget, independent of automatic industrial crate quotas.
+    private void tickPines(long now) {
+        if (pineScan==null) pineScan=nextPines(portChecks,now);
+        if (pineScan==null) pineScan=nextPines(pharmacyChecks,now);
+        if (pineScan==null) return;
+        var pos=pineScan.pos;
+        boolean port=portChecks.containsKey(pos.toLong());
+        var queue=port?portChecks:pharmacyChecks;
         try {
             var live=level.getChunkSource().getChunkNow(pos.x,pos.z);
-            if (portScan.restart || portScan.live!=live) portScan=new PortScan(pos);
+            if (pineScan.restart || pineScan.live!=live) pineScan=new PineScan(pos);
             if (live!=null) {
-                portScan.live=live;
-                if (!scanLoaded(portScan)) return;
+                pineScan.live=live;
+                if (!scanLoaded(pineScan)) return;
             } else {
-                if (portScan.read==null) portScan.read=level.getChunkSource().chunkMap.read(pos);
-                if (!portScan.read.isDone() || !scanStored(portScan)) return;
+                if (pineScan.read==null) pineScan.read=level.getChunkSource().chunkMap.read(pos);
+                if (!pineScan.read.isDone() || !scanStored(pineScan)) return;
             }
-            pines.keySet().removeIf(key->ChunkPos.asLong(BlockPos.of(key))==pos.toLong());
-            pines.putAll(portScan.found);
-            portChecks.remove(pos.toLong());
+            if (port) pines.putAll(pineScan.found);
+            else pharmacy.addAll(pineScan.found.keySet());
+            queue.remove(pos.toLong());
         } catch (RuntimeException ex) {
-            Utopia.LOGGER.error("Cannot verify port stock in {}, retrying",pos,ex);
-            portChecks.put(pos.toLong(),now+RETRY_TICKS);
+            Utopia.LOGGER.error("Cannot verify pine crates in {}, retrying",pos,ex);
+            queue.put(pos.toLong(),now+RETRY_TICKS);
         }
-        portScan=null;
+        pineScan=null;
     }
 
     void tick() {
         long now = level.getGameTime();
-        if (!portChecks.isEmpty()) tickPort(now);
+        if (!portChecks.isEmpty() || !pharmacyChecks.isEmpty()) tickPines(now);
         if (scan == null) {
             ChunkPos pos = nextChunk(now);
             if (pos == null) return;
@@ -241,6 +279,7 @@ final class CrateChunkSurvey {
                 if (!scan.read.isDone() || !scanStored(scan)) return;
             }
             index.confirm(key, scan.closed);
+            for (var blocked:pending.values()) blocked.remove(key);
             loadedChecks.remove(key);
             retries.remove(key);
             scan = null;
@@ -248,6 +287,7 @@ final class CrateChunkSurvey {
             Utopia.LOGGER.error("Could not verify Utopia crate counts in {} chunk {}. Drops in affected zones are paused",
                     level.dimension().location(), scan.pos, exception);
             loadedChecks.remove(key);
+            markPending(scan.pos);
             retries.put(key, now + RETRY_TICKS);
             scan = null;
         }
@@ -295,7 +335,7 @@ final class CrateChunkSurvey {
         while (job.nextSection < end) {
             int index = job.nextSection++;
             var section = sections[index];
-            if (job instanceof PortScan) {
+            if (job instanceof PineScan) {
                 if (section.maybeHas(state->state.is(Utopia.PINE.get())))
                     scanSection(job,job.live.getSectionYFromSectionIndex(index),
                             cell->section.getBlockState(cell&15,cell>>8,(cell>>4)&15).is(Utopia.PINE.get()),cell->false);
@@ -332,7 +372,7 @@ final class CrateChunkSurvey {
                 throw new IllegalArgumentException("Missing or misplaced chunk sections");
             }
             job.sections = sections;
-            if (job instanceof PortScan port) for (Tag tag:chunk.getList("block_entities",Tag.TAG_COMPOUND)) {
+            if (job instanceof PineScan port) for (Tag tag:chunk.getList("block_entities",Tag.TAG_COMPOUND)) {
                 var entity=(CompoundTag)tag;
                 if (!"utopia:pine_label".equals(entity.getString("id"))) continue;
                 var pos=new BlockPos(entity.getInt("x"),entity.getInt("y"),entity.getInt("z"));
@@ -351,7 +391,7 @@ final class CrateChunkSurvey {
         if (y < level.getMinBuildHeight() || y >= level.getMaxBuildHeight() || !section.contains("block_states")) {
             return; // Light-only sections carry no block states.
         }
-        decodeStored(section.getCompound("block_states"),job instanceof PortScan,
+        decodeStored(section.getCompound("block_states"),job instanceof PineScan,
                 (closed, limited) -> scanSection(job, sectionY, closed, limited));
     }
 
@@ -396,8 +436,10 @@ final class CrateChunkSurvey {
         for (int cell = 0; cell < 4096; cell++) {
             if (!closed.test(cell)) continue;
             var pos = new BlockPos(x + (cell & 15), y + (cell >> 8), z + ((cell >> 4) & 15));
-            if (job instanceof PortScan port) {
-                if (BodyanRules.port(pos.getX(),pos.getZ())) {
+            if (job instanceof PineScan port) {
+                if (DocRules.AREA.contains(pos.getX(),pos.getZ())) {
+                    port.found.put(pos.asLong(),PineCrate.MAP);
+                } else if (BodyanRules.port(pos.getX(),pos.getZ())) {
                     var identity=job.live==null ? port.labels.getOrDefault(pos.asLong(),PineCrate.MAP)
                             : job.live.getBlockEntity(pos,LevelChunk.EntityCreationType.CHECK) instanceof PineCrate.Label label
                             ? label.identity() : PineCrate.MAP;

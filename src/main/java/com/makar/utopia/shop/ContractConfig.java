@@ -1,5 +1,6 @@
 package com.makar.utopia.shop;
 
+import com.makar.utopia.Performance;
 import com.makar.utopia.Utopia;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.minecraft.commands.Commands;
@@ -72,6 +73,7 @@ public final class ContractConfig {
     @SubscribeEvent
     public static void register(RegisterCommandsEvent event) {
         var root = Commands.literal("utopia").requires(s -> s.hasPermission(2));
+        root.then(Performance.command());
         root.then(Commands.literal("story").then(Commands.literal("reload")
                 .executes(c -> StoryService.reload(c.getSource()))));
         var contracts = Commands.literal("contracts");

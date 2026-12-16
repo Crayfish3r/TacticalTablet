@@ -1,6 +1,7 @@
 package com.makar.utopia.crate;
 
 import com.makar.utopia.Utopia;
+import com.makar.utopia.Performance;
 import com.makar.utopia.crate.CrateChunkSurvey.Area;
 import com.makar.utopia.crate.CrateDropConfig.Zone;
 import com.makar.utopia.crate.CrateDropIndex.Flight;
@@ -106,6 +107,11 @@ public final class CrateDrops {
         return drops==null?null:drops.survey.portPines();
     }
 
+    public static long[] pharmacyPines(ServerLevel level) {
+        var drops=forLevel(level);
+        return drops==null?null:drops.survey.pharmacyPines();
+    }
+
     static void pineChanged(ServerLevel level,BlockPos pos,PineCrate.Identity identity) {
         var drops=forLevel(level);
         if (drops!=null) drops.survey.pineChanged(pos,identity);
@@ -205,7 +211,9 @@ public final class CrateDrops {
     }
 
     private void tick() {
-        survey.tick();
+        long started=Performance.Time.CRATE_SURVEY.start();
+        try { survey.tick(); }
+        finally { Performance.Time.CRATE_SURVEY.end(started); }
         long now = level.getGameTime();
         if (now % 20 == 0) reconcileFlights();
         if (!indexWritable && now % 1200 == 0) indexWritable = index.write(indexFile);

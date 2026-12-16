@@ -1,5 +1,6 @@
 package com.makar.utopia.shop;
 
+import com.makar.utopia.Performance;
 import com.makar.utopia.Utopia;
 import com.makar.utopia.boundary.CityBoundaries;
 import com.makar.utopia.inventory.InventoryPlan;
@@ -217,8 +218,8 @@ final class FieldWork {
         }
         if (hand.is(Utopia.PACKAGE.get()) && p.isShiftKeyDown()) return open(p);
         long now=System.currentTimeMillis();
-        if (hand.is(Utopia.RECEIVER.get()) && !level.getBlockState(pos).is(Utopia.CARGO.get())) {
-            var base=level.getBlockState(pos);
+        if (hand.is(Utopia.RECEIVER.get()) && !state.is(Utopia.CARGO.get())) {
+            var base=state;
             var at=pos.above();
             if (face!=Direction.UP || !base.isFaceSturdy(level,pos,Direction.UP) || level.isOutsideBuildHeight(at)
                     || !level.isEmptyBlock(at) || !level.isUnobstructed(Utopia.ANTENNA.get().defaultBlockState(),at,
@@ -268,7 +269,7 @@ final class FieldWork {
             lock(p,id,null,null);
             return true;
         }
-        if (level.getBlockState(pos).is(Utopia.CARGO.get())) {
+        if (state.is(Utopia.CARGO.get())) {
             if (canTake(EVENT,active.getCompound(EVENT),pos,now)) take(p,EVENT,pos);
             else if (!id.isEmpty() && canTake(id,run,pos,now)) take(p,id,pos);
             else hint(p,"Нет сигнала этого груза");
@@ -282,18 +283,26 @@ final class FieldWork {
     }
 
     static void tick(ServerPlayer p,long now) {
-        long air=event(now);
-        var old=notices.put(p.getUUID(),air);
-        if ((old==null && air!=0) || old!=null && old!=air) {
-            if (air!=0) sound(p,Utopia.EVENT);
-            Contracts.sync(p,air!=0?"Открытый эфир • «Тишина» • сигнал доступен всем":old==null?"":"Эфир закрыт");
-        }
-        updateScan(p,now,true);
-        updateScan(p,now,false);
-        var active=PlayerWallet.journal(p).getCompound("active");
-        updateCargo(p,EVENT,active.getCompound(EVENT),now);
-        var id=current(active);
-        if (!id.isEmpty()) updateCargo(p,id,active.getCompound(id),now);
+        long started=Performance.Time.FIELD_WORK.start();
+        try {
+            long air=event(now);
+            var old=notices.put(p.getUUID(),air);
+            if ((old==null && air!=0) || old!=null && old!=air) {
+                if (air!=0) sound(p,Utopia.EVENT);
+                Contracts.sync(p,air!=0?"Открытый эфир • «Тишина» • сигнал доступен всем":old==null?"":"Эфир закрыт");
+            }
+            var journal=PlayerWallet.journal(p);
+            if (journal.contains(SCAN) || journal.contains(BROADCAST_SCAN) || journal.contains(PERSONAL_SCAN)) {
+                updateScan(p,now,true);
+                updateScan(p,now,false);
+                journal=PlayerWallet.journal(p);
+            }
+            var active=journal.getCompound("active");
+            if (active.isEmpty()) return;
+            if (active.contains(EVENT)) updateCargo(p,EVENT,active.getCompound(EVENT),now);
+            var id=current(active);
+            if (!id.isEmpty()) updateCargo(p,id,active.getCompound(id),now);
+        } finally { Performance.Time.FIELD_WORK.end(started); }
     }
 
     private static void updateScan(ServerPlayer p,long now,boolean shared) {
@@ -325,7 +334,7 @@ final class FieldWork {
                 || p.containerMenu!=p.inventoryMenu) {
             if (p.tickCount%60==0 || left>-600) {
                 hint(p,"Проверьте результат сигнала • "+pos.toShortString());
-                Contracts.sync(p,"");
+                Contracts.refresh(p);
             }
         } else if ((!shared || !active.contains(EVENT)) && !lock(p,job,a,key))
             retries.put(p.getUUID(),now+10000);

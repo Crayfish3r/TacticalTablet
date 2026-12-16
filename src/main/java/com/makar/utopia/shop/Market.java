@@ -1,5 +1,6 @@
 package com.makar.utopia.shop;
 
+import com.makar.utopia.Performance;
 import com.makar.utopia.Utopia;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
@@ -241,11 +242,15 @@ public final class Market {
     static boolean commit(ServerPlayer p, Map<Integer,ItemStack> changes,long balance,CompoundTag journal,Change trade,
                           List<Shop.Station> missed) {
         if (committing || state==null || !PlayerWallet.ready(p) || !consistent(p)) return false;
+        long started=Performance.Time.TRANSACTION.start();
         committing=true;
         try {
-            return apply(p,changes,balance,journal,trade,missed);
+            boolean ok=apply(p,changes,balance,journal,trade,missed);
+            if (ok) Performance.committed();
+            return ok;
         } finally {
             committing=false;
+            Performance.Time.TRANSACTION.end(started);
         }
     }
 

@@ -10,6 +10,10 @@ import java.util.*;
 
 public final class PeoplePanel {
     private static List<People.Row> rows=List.of();
+    private static final Map<UUID,People.Row> roster=new LinkedHashMap<>();
+    private static UUID stream;
+    private static long sequence,retryAt;
+    private static boolean waiting;
     private static final Map<UUID,Deque<People.Message>> chats=new LinkedHashMap<>();
     private static final Set<UUID> unread=new HashSet<>();
     private static long revision;
@@ -27,8 +31,76 @@ public final class PeoplePanel {
         if (loads!=carried) { loads=carried; revision++; }
         if (!rows.equals(list)) { rows=list; revision++; }
     }
-    static void closeRoster() { loads=0; rows=List.of(); revision++; }
-    static void clear() { rows=List.of(); chats.clear(); unread.clear(); revision++; }
+    static void openRoster() {
+        closeRoster();
+        stream=UUID.randomUUID();
+        requestFull(People.Action.OPEN);
+    }
+
+    private static void requestFull(People.Action action) {
+        waiting=true;
+        retryAt=net.minecraft.Util.getMillis()+2500;
+        People.send(action,stream,"");
+    }
+
+    static void retryRoster() {
+        if (stream!=null && waiting && net.minecraft.Util.getMillis()>=retryAt)
+            openRoster();
+    }
+
+    private static void resync() {
+        if (waiting) return;
+        // Never keep showing old coordinates after a missing revocation or dimension change.
+        roster.clear();
+        update(List.of(),0);
+        requestFull(People.Action.RESYNC);
+    }
+
+    private static boolean delta(UUID session,long next) {
+        if (waiting || !session.equals(stream) || next<=sequence) return false;
+        if (next!=sequence+1) { resync(); return false; }
+        return true;
+    }
+
+    public static void accept(People.Roster packet) {
+        if (!packet.stream().equals(stream) || packet.revision()<=sequence) return;
+        if (packet.full()) roster.clear();
+        else if (!delta(packet.stream(),packet.revision())) return;
+        for (var id:packet.removed()) roster.remove(id);
+        for (var change:packet.changes()) {
+            UUID id=change.row().id();
+            var old=roster.get(id);
+            var row=change.merge(old);
+            if (row==null || old==null && roster.size()>=People.LIMIT) { resync(); return; }
+            roster.put(id,row);
+        }
+        sequence=packet.revision();
+        waiting=false;
+        update(List.copyOf(roster.values()),packet.loads()<0?loads:packet.loads());
+    }
+
+    public static void accept(People.Positions packet) {
+        if (!delta(packet.stream(),packet.revision())) return;
+        for (var pos:packet.changes()) {
+            var old=roster.get(pos.id());
+            if (old==null || pos.visible() && !(old.sent() && old.received())) { resync(); return; }
+            roster.put(pos.id(),old.move(pos));
+        }
+        sequence=packet.revision();
+        update(List.copyOf(roster.values()),loads);
+    }
+
+    static void unsubscribe() {
+        if (stream!=null) People.send(People.Action.CLOSE,stream,"");
+    }
+    static void closeRoster() {
+        stream=null;
+        sequence=0;
+        waiting=false;
+        roster.clear();
+        update(List.of(),0);
+    }
+    static void clear() { closeRoster(); chats.clear(); unread.clear(); revision++; }
 
     public static void receive(People.Message message) {
         var mc=Minecraft.getInstance();

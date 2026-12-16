@@ -1,6 +1,8 @@
 package com.makar.utopia.shop;
 
 import com.makar.utopia.inventory.InventoryPlan;
+import com.makar.utopia.Performance;
+import com.makar.utopia.network.RequestLimits;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
@@ -48,6 +50,7 @@ public final class ShopMenu extends AbstractContainerMenu {
     private final Offer[] offers = new Offer[Inventory.INVENTORY_SIZE];
     private long revision;
     private long lastRequest;
+    private boolean replyDue;
     private Result lastResult = Result.NONE;
     private long lastSyncTick = -1;
     private long lastBalance = -1;
@@ -131,7 +134,12 @@ public final class ShopMenu extends AbstractContainerMenu {
         super.broadcastChanges();
         if (owner == null || !stillValid(owner)) return;
         long tick = owner.level().getGameTime();
-        if (lastSyncTick < 0 || tick - lastSyncTick >= 8) sync();
+        if (lastSyncTick < 0 || tick - lastSyncTick >= 8) {
+            if (replyDue) {
+                refresh();
+                send(lastRequest,lastResult);
+            } else sync();
+        }
     }
 
     void sync() {
@@ -140,7 +148,18 @@ public final class ShopMenu extends AbstractContainerMenu {
 
     void handle(ShopNetwork.Request request, ServerPlayer player) {
         if (player.containerMenu != this || player != owner || request.menuId() != containerId
-                || !session.equals(request.session()) || !stillValid(player) || request.id() <= 0) return;
+                || !session.equals(request.session()) || request.id() <= 0) return;
+        if (!RequestLimits.allow(player,RequestLimits.Action.TRADE)) {
+            // The UI allows only one outstanding request. Coalesce rejections and never
+            // execute a rejected ID later, even if a duplicate arrives after refill.
+            if (request.id()>lastRequest) {
+                lastRequest=request.id();
+                lastResult=Result.INVALID;
+            }
+            if (request.id()==lastRequest) replyDue=true;
+            return;
+        }
+        if (!stillValid(player)) return;
         if (request.id() <= lastRequest) {
             refresh();
             send(request.id(), request.id() == lastRequest ? lastResult : Result.INVALID);
@@ -250,6 +269,11 @@ public final class ShopMenu extends AbstractContainerMenu {
     }
 
     private void send(long reply, Result result) {
+        if (replyDue && reply==0) {
+            reply=lastRequest;
+            result=lastResult;
+        }
+        if (reply==lastRequest) replyDue=false;
         List<Purchase> purchases = new ArrayList<>();
         for (int id = 0; id < catalog.size(); id++) {
             var price=prices.get(id);
@@ -263,6 +287,7 @@ public final class ShopMenu extends AbstractContainerMenu {
             if (offer != null) rows.add(offer.row);
         }
         view = new Snapshot(containerId, session, reply, result, lastBalance, List.copyOf(purchases), List.copyOf(rows));
+        Performance.Snapshot.SHOP.built();
         ShopNetwork.send(owner, view);
     }
 }

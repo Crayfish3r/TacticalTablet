@@ -1,6 +1,7 @@
 package com.makar.utopia.shop;
 
 import com.makar.utopia.Utopia;
+import com.makar.utopia.crate.CrateDrops;
 import com.makar.utopia.inventory.InventoryPlan;
 import com.makar.utopia.shop.ContractBook.Job;
 import com.makar.utopia.shop.ContractBook.Point;
@@ -20,7 +21,6 @@ import net.minecraftforge.registries.ForgeRegistries;
 
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.stream.LongStream;
 
 import static com.makar.utopia.shop.DocRules.*;
 
@@ -106,6 +106,8 @@ final class DocJobs {
                 }
             } else if (!meeting.closerToCenterThan(p.position(),24)) {
                 arrivals.remove(key);
+            } else if (!run.getBoolean("missing") && !Antennas.loaded(p.serverLevel(),crate)) {
+                continue;
             } else if (!run.getBoolean("missing") && (p.serverLevel().isEmptyBlock(crate)
                     || p.serverLevel().getBlockState(crate).is(Utopia.PINE.get()))) {
                 if (p.serverLevel().isEmptyBlock(crate)) crates|=1<<index;
@@ -133,7 +135,7 @@ final class DocJobs {
             var at=pos(SITES.get(i).crate());
             if ((crates & bit)!=0 && ((shown & bit)==0 || p.tickCount%20==0))
                 p.connection.send(new ClientboundBlockUpdatePacket(at,Utopia.PINE.get().defaultBlockState()));
-            if ((shown & bit)!=0 && (crates & bit)==0 && p.serverLevel().hasChunkAt(at))
+            if ((shown & bit)!=0 && (crates & bit)==0 && Antennas.loaded(p.serverLevel(),at))
                 p.connection.send(new ClientboundBlockUpdatePacket(p.serverLevel(),at));
         }
         shown=crates;
@@ -203,24 +205,17 @@ final class DocJobs {
         return new Point(site.meeting().x(),site.meeting().z(),ARRIVAL);
     }
 
-    private static long[] batch(ServerPlayer p) {
-        var positions=LongStream.builder();
-        for (int cx=-188>>4;cx<=-130>>4;cx++) for (int cz=-359>>4;cz<=-291>>4;cz++) {
-            var chunk=p.serverLevel().getChunk(cx,cz);
-            chunk.findBlocks(state->state.is(Utopia.PINE.get()),(pos,state)->{
-                if (AREA.contains(pos.getX(),pos.getZ())) positions.add(pos.asLong());
-            });
-        }
-        return positions.build().sorted().toArray();
-    }
-
     private static void collect(ServerPlayer p,BlockPos at) {
         var next=PlayerWallet.journal(p).copy();
         var run=next.getCompound("active").getCompound(PHARMACY);
         var job=Contracts.book.find(PHARMACY);
         if (!available(job)) { hint(p,"Недоступны медикаменты Modern Damage Control"); return; }
         if (!run.hasUUID(KEY)) start(next,job,run);
-        if (!run.contains("batch")) run.putLongArray("batch",batch(p));
+        if (!run.contains("batch")) {
+            long[] batch=CrateDrops.pharmacyPines(p.serverLevel());
+            if (batch==null) { hint(p,"Проверяем ящики аптеки. Попробуйте чуть позже"); return; }
+            run.putLongArray("batch",batch);
+        }
         int index=Arrays.binarySearch(run.getLongArray("batch"),at.asLong());
         var seen=BitSet.valueOf(run.getLongArray("seen"));
         if (index<0 || seen.get(index)) { hint(p,"В этом ящике больше ничего нет"); return; }

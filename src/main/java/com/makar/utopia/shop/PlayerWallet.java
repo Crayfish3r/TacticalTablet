@@ -1,5 +1,6 @@
 package com.makar.utopia.shop;
 
+import com.makar.utopia.Performance;
 import com.makar.utopia.Utopia;
 import com.makar.utopia.persistence.DurableFiles;
 import net.minecraft.nbt.CompoundTag;
@@ -156,7 +157,12 @@ final class PlayerWallet {
     static boolean persist(ServerPlayer player, Map<Integer, ItemStack> changes, long balance, CompoundTag journal,java.util.UUID tx) {
         if (balance < 0 || !ready(player)) return false;
         var data = persisted(player);
-        var updated = data.copy();
+        // Keep the rollback snapshot untouched without copying a journal about to be replaced.
+        var updated = new CompoundTag();
+        for (String key : data.getAllKeys()) {
+            if (key.equals(CENTS) || journal != null && key.equals("UtopiaContracts") || tx != null && key.equals(TX)) continue;
+            updated.put(key,data.get(key).copy());
+        }
         if (tx != null) updated.putUUID(TX,tx);
         if (journal != null) updated.put("UtopiaContracts",journal);
         updated.putLong(CENTS,balance);
@@ -193,11 +199,22 @@ final class PlayerWallet {
         try {
             Files.createDirectories(dir);
             temporary = Files.createTempFile(dir, player.getStringUUID() + "-", ".tmp");
-            var data = NbtUtils.addCurrentDataVersion(player.saveWithoutId(new CompoundTag()));
-            NbtIo.writeCompressed(data, temporary.toFile());
-            DurableFiles.publish(temporary, destination);
+            CompoundTag data;
+            long started=Performance.Time.PLAYER_SERIALIZE.start();
+            try {
+                data=NbtUtils.addCurrentDataVersion(player.saveWithoutId(new CompoundTag()));
+            } finally { Performance.Time.PLAYER_SERIALIZE.end(started); }
+            started=Performance.Time.NBT_COMPRESS_WRITE.start();
+            try (var output=new java.io.BufferedOutputStream(Files.newOutputStream(temporary),32768)) {
+                NbtIo.writeCompressed(data,output);
+            } finally { Performance.Time.NBT_COMPRESS_WRITE.end(started); }
+            started=Performance.Time.PLAYER_PUBLISH.start();
+            try {
+                DurableFiles.publish(temporary,destination);
+            } finally { Performance.Time.PLAYER_PUBLISH.end(started); }
             return true;
         } catch (IOException | RuntimeException exception) {
+            Performance.saveError();
             reportFailure("Could not save player transaction to "+destination,exception);
             return false;
         } finally {

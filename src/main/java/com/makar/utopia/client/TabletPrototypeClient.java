@@ -39,7 +39,7 @@ public final class TabletPrototypeClient {
         mc.options.hideGui = false;
         mc.options.keyPlayerList.setDown(false);
         mc.setScreen(new TabletPrototypeScreen(level.dimension()));
-        com.makar.utopia.shop.People.send(com.makar.utopia.shop.People.Action.OPEN,mc.player.getUUID(),"");
+        PeoplePanel.openRoster();
         com.makar.utopia.shop.ContractNetwork.request(com.makar.utopia.shop.ContractNetwork.Action.OPEN,"",0);
     }
 

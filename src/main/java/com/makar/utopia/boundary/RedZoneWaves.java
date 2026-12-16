@@ -171,6 +171,7 @@ public final class RedZoneWaves {
     }
 
     private MapNetwork.WaveTimers timers() {
+        com.makar.utopia.Performance.Snapshot.WAVES.built();
         return new MapNetwork.WaveTimers(remaining(MapDistrict.PIER), remaining(MapDistrict.FACTORY));
     }
 

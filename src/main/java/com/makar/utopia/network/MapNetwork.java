@@ -1,6 +1,7 @@
 package com.makar.utopia.network;
 
 import com.makar.utopia.Utopia;
+import com.makar.utopia.Performance;
 import com.makar.utopia.boundary.CityZone;
 import com.makar.utopia.boundary.MapDistrict;
 import com.makar.utopia.boundary.Polygon;
@@ -42,6 +43,7 @@ public final class MapNetwork {
     public record Incident(Polygon area,String title,String status,String detail,int x,int z) {}
     public static void sendIncident(ServerPlayer player,Incident info) {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),info);
+        Performance.Snapshot.INCIDENT.sent();
     }
 
     private record Snapshot(Geometry geometry, Status status) { }
@@ -100,15 +102,21 @@ public final class MapNetwork {
     }
 
     public static void sendGeometry(ServerPlayer player, Geometry geometry, Status status) {
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Snapshot(geometry, status));
+        var snapshot=new Snapshot(geometry,status);
+        Performance.Snapshot.MAP.built();
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),snapshot);
+        Performance.Snapshot.MAP.sent();
     }
 
     public static void sendStatus(ServerPlayer player, Status status) {
+        Performance.Snapshot.MAP_STATUS.built();
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), status);
+        Performance.Snapshot.MAP_STATUS.sent();
     }
 
     public static void sendWaves(ServerPlayer player, WaveTimers timers) {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), timers);
+        Performance.Snapshot.WAVES.sent();
     }
 
     private static int readWaveTicks(FriendlyByteBuf buffer) {

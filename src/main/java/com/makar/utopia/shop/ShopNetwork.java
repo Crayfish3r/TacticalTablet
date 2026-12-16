@@ -1,6 +1,8 @@
 package com.makar.utopia.shop;
 
 import com.makar.utopia.Utopia;
+import com.makar.utopia.Performance;
+import com.makar.utopia.network.RequestLimits;
 import com.makar.utopia.shop.client.ShopClient;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
@@ -43,9 +45,13 @@ public final class ShopNetwork {
                 }).decoder(b -> new Conversation.Selection(b.readVarInt(),b.readUUID(),b.readVarInt(),b.readByte()))
                 .consumerMainThread((r,c) -> {
                     var player = c.get().getSender();
-                    if (player != null && player.containerMenu instanceof ShopMenu menu) menu.choose(player,r);
-                    else if (player != null && player.containerMenu instanceof TrainingMenu menu) menu.choose(player,r);
-                    else if (player != null && r.menu()==-1) Contracts.answerRadio(player,r);
+                    if (player==null) return;
+                    if (player.containerMenu instanceof ShopMenu menu) {
+                        if (RequestLimits.allow(player,RequestLimits.Action.DIALOGUE)) menu.choose(player,r);
+                    } else if (player.containerMenu instanceof TrainingMenu menu) {
+                        if (RequestLimits.allow(player,RequestLimits.Action.TRAINING)) menu.choose(player,r);
+                    } else if (r.menu()==-1 && RequestLimits.allow(player,RequestLimits.Action.RADIO))
+                        Contracts.answerRadio(player,r);
                 }).add();
         CHANNEL.messageBuilder(Conversation.Page.class, 3, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(ShopNetwork::writePage).decoder(ShopNetwork::readPage)
@@ -116,6 +122,7 @@ public final class ShopNetwork {
 
     static void send(ServerPlayer player, ShopMenu.Snapshot snapshot) {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), snapshot);
+        Performance.Snapshot.SHOP.sent();
     }
 
     private static void encodeRequest(Request request, FriendlyByteBuf buffer) {

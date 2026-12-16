@@ -227,7 +227,7 @@ public final class PortStore {
         var lease=Market.port();
         long now=System.currentTimeMillis();
         boolean live=lease!=null && lease.live(now);
-        if (level.hasChunkAt(door)) {
+        if (Antennas.loaded(level,door)) {
             var state=level.getBlockState(door);
             if (state.isAir() && level.getBlockState(door.above()).isAir()
                     && level.getBlockState(door.below()).isFaceSturdy(level,door.below(),Direction.UP)) {
@@ -242,7 +242,7 @@ public final class PortStore {
         if (lease==null) return;
         for (int i=0;i<3;i++) {
             var pos=boxes.get(i);
-            if (!level.hasChunkAt(pos)) continue;
+            if (!Antennas.loaded(level,pos)) continue;
             var state=level.getBlockState(pos);
             boolean rare=i==lease.spare();
             boolean present=lease.available(i,now);

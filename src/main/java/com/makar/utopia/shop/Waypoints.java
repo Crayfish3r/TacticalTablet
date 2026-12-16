@@ -1,6 +1,8 @@
 package com.makar.utopia.shop;
 
 import com.makar.utopia.client.MapMarkers;
+import com.makar.utopia.Performance;
+import com.makar.utopia.network.RequestLimits;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
@@ -86,12 +88,16 @@ public final class Waypoints {
         List<Pin> pins=new ArrayList<>();
         var saved=PlayerWallet.journal(p);
         var original=saved.getList(KEY,Tag.TAG_COMPOUND);
-        var list=original.copy();
+        var list=original;
         boolean migrated=false;
         for (int i=0;i<list.size() && pins.size()<LIMIT;i++) {
             var n=list.getCompound(i);
             if (!dim.equals(n.getString("dim"))) continue;
             if (!n.contains("y",Tag.TAG_INT)) {
+                if (!migrated) {
+                    list=original.copy();
+                    n=list.getCompound(i);
+                }
                 n.putInt("y",height(p,n.getInt("x"),n.getInt("z")));
                 migrated=true;
             }
@@ -107,18 +113,18 @@ public final class Waypoints {
                 return;
             }
         }
-        channel.send(PacketDistributor.PLAYER.with(()->p),new View(dim,pins));
+        var view=new View(dim,pins);
+        Performance.Snapshot.WAYPOINTS.built();
+        channel.send(PacketDistributor.PLAYER.with(()->p),view);
+        Performance.Snapshot.WAYPOINTS.sent();
     }
 
     private static void handle(ServerPlayer p, Edit request) {
-        if (p==null || !People.viewing(p) || p.containerMenu!=p.inventoryMenu || !p.isAlive() || p.isSpectator()
+        if (!RequestLimits.allow(p,RequestLimits.Action.WAYPOINT) || !People.viewing(p) || p.containerMenu!=p.inventoryMenu || !p.isAlive() || p.isSpectator()
                 || !p.level().dimension().location().toString().equals(request.dimension)) return;
         Pin pin=request.pin;
         if (pin.title.isBlank() || pin.title.chars().anyMatch(c->Character.isISOControl(c) || c==167)
                 || Math.abs((long)pin.x)>29999984 || Math.abs((long)pin.z)>29999984) return;
-        long tick=p.server.overworld().getGameTime();
-        if (tick<p.getPersistentData().getLong("utopiaNextPin")) return;
-        p.getPersistentData().putLong("utopiaNextPin",tick+3);
         if (!PlayerWallet.initialize(p)) return;
         var journal=PlayerWallet.journal(p).copy();
         ListTag list=journal.getList(KEY,Tag.TAG_COMPOUND);
@@ -147,7 +153,8 @@ public final class Waypoints {
             list.add(n);
         }
         journal.put(KEY,list);
-        if (PlayerWallet.commit(p,Map.of(),PlayerWallet.balance(p),journal)) {
+        if (list.equals(PlayerWallet.journal(p).getList(KEY,Tag.TAG_COMPOUND))
+                || PlayerWallet.commit(p,Map.of(),PlayerWallet.balance(p),journal)) {
             sync(p);
             if (!request.delete && pin.visible) FieldWork.sound(p,com.makar.utopia.Utopia.BEEP);
         }

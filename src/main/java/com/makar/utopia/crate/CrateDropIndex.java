@@ -268,6 +268,7 @@ final class CrateDropIndex extends SavedData {
             setDirty(false);
             return true;
         } catch (IOException exception) {
+            com.makar.utopia.Performance.saveError();
             Utopia.LOGGER.error("Could not save the Utopia crate index to {}", file, exception);
             return false;
         }

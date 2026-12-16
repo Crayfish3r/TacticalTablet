@@ -2,6 +2,7 @@ package com.makar.utopia.boundary;
 
 import com.google.gson.Gson;
 import com.makar.utopia.Utopia;
+import com.makar.utopia.Performance;
 import com.makar.utopia.crate.IndustrialCrateBlock;
 import com.makar.utopia.network.MapNetwork;
 import com.makar.utopia.persistence.DurableFiles;
@@ -111,6 +112,7 @@ public final class Incidents {
             state=next;
             return true;
         } catch (IOException|RuntimeException ex) {
+            Performance.saveError();
             if (!failed) Utopia.LOGGER.error("Cannot save incidents, suspending",ex);
             failed=true;
             return false;
@@ -239,8 +241,10 @@ public final class Incidents {
     private void announce(String text) {
         level.getServer().getPlayerList().broadcastSystemMessage(Component.literal("§6Лесецк • §f"+text),false);
     }
-    private List<ServerPlayer> players() {
-        return level.players().stream().filter(p -> !(p instanceof FakePlayer) && !p.isSpectator()).toList();
+    private int playerCount() {
+        int count=0;
+        for (var player:level.players()) if (!(player instanceof FakePlayer) && !player.isSpectator()) count++;
+        return count;
     }
 
     private boolean warn(IncidentSite site) {
@@ -402,8 +406,11 @@ public final class Incidents {
 
     @SubscribeEvent
     public static void tick(TickEvent.LevelTickEvent e) {
-        if (active!=null && e.level==active.level && e.phase==TickEvent.Phase.END && e.level.getGameTime()%20==0)
-            active.update();
+        if (active!=null && e.level==active.level && e.phase==TickEvent.Phase.END && e.level.getGameTime()%20==0) {
+            long started=Performance.Time.INCIDENT_TICK.start();
+            try { active.update(); }
+            finally { Performance.Time.INCIDENT_TICK.end(started); }
+        }
     }
 
     private void update() {
@@ -413,7 +420,7 @@ public final class Incidents {
             return;
         }
         if (s.phase==Phase.CANCEL) { finish("Происшествие завершено"); return; }
-        advance(players().size());
+        advance(playerCount());
     }
 
     private void advance(int count) {
@@ -423,9 +430,16 @@ public final class Incidents {
         switch (s.phase) {
             case WAIT -> {
                 if (s.seconds==0 && count>=2 && BanditConfig.ENABLED.get()) choose();
-                else { if (s.seconds>0 && s.seconds%60==0) save(s); return; }
+                else if (s.seconds>0 && s.seconds%60==0) save(s);
+                return; // warn() publishes and synchronizes the transition itself.
             }
-            case WARNING -> { if (s.seconds==0) begin(count); }
+            case WARNING -> {
+                if (s.seconds==0) {
+                    begin(count);
+                    if (!failed && state.phase!=Phase.WAIT) sync();
+                    return;
+                }
+            }
             case FIGHT -> {
                 if (s.alive.isEmpty() || s.seconds==0) {
                     boolean won=s.alive.isEmpty();
@@ -435,6 +449,8 @@ public final class Incidents {
                     s.seconds=600;
                     if (!save(s)) return;
                     announce(s.site.title()+" • Зачистка завершена. Ящики доступны 10 минут, PvP остаётся активным");
+                    sync();
+                    return;
                 } else if (!mobs.update(level,s.id,s.site,s.alive)) {
                     finish("Ошибка появления NPC. Отмена без потерь");
                     return;
@@ -464,6 +480,7 @@ public final class Incidents {
                 }+" • "+String.format(Locale.ROOT,"%02d:%02d",s.seconds/60,s.seconds%60),
                         s.phase==Phase.LOOT?"Откройте промышленные ящики монтировкой":consequence(),
                         s.site.center().get(0),s.site.center().get(2));
+        Performance.Snapshot.INCIDENT.built();
         Set<UUID> current=new HashSet<>();
         for (var player:level.players()) {
             if (player instanceof FakePlayer) continue;

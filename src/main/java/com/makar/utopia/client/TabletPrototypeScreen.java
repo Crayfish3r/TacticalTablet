@@ -32,6 +32,7 @@ final class TabletPrototypeScreen extends Screen {
 
     @Override
     public void tick() {
+        if (minecraft.getConnection()!=null) PeoplePanel.retryRoster();
         if (minecraft.player != null && minecraft.level != null) map.tick(minecraft.level, minecraft.player);
     }
 
@@ -40,7 +41,7 @@ final class TabletPrototypeScreen extends Screen {
     @Override
     public void removed() {
         if (minecraft.player!=null && minecraft.getConnection()!=null)
-            com.makar.utopia.shop.People.send(com.makar.utopia.shop.People.Action.CLOSE,minecraft.player.getUUID(),"");
+            PeoplePanel.unsubscribe();
         PeoplePanel.closeRoster();
         map.close();
         TabletDisplayTarget.release();

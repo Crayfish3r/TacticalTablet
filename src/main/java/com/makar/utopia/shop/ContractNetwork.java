@@ -1,6 +1,8 @@
 package com.makar.utopia.shop;
 
 import com.makar.utopia.client.ContractPanel;
+import com.makar.utopia.Performance;
+import com.makar.utopia.network.RequestLimits;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
@@ -33,7 +35,16 @@ public final class ContractNetwork {
                 .decoder(b -> new Request(b.readEnum(Action.class), b.readUtf(32), b.readLong()))
                 .consumerMainThread((r,c) -> {
                     var p = c.get().getSender();
-                    if (p != null) Contracts.request(p,r);
+                    var category=switch (r.action) {
+                        case OPEN -> RequestLimits.Action.BOARD_OPEN;
+                        case TRACK -> RequestLimits.Action.TRACK;
+                        default -> RequestLimits.Action.CONTRACT;
+                    };
+                    if (RequestLimits.allow(p,category)) {
+                        long started=Performance.Time.CONTRACT_REQUEST.start();
+                        try { Contracts.request(p,r); }
+                        finally { Performance.Time.CONTRACT_REQUEST.end(started); }
+                    }
                 }).add();
         CHANNEL.messageBuilder(Board.class, 1, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(ContractNetwork::write).decoder(ContractNetwork::read)
@@ -47,6 +58,7 @@ public final class ContractNetwork {
 
     static void send(ServerPlayer player, Board data) {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), data);
+        Performance.Snapshot.CONTRACTS.sent();
     }
 
     private static void write(Board data, FriendlyByteBuf b) {
