@@ -72,6 +72,10 @@ public final class PlayerRules {
         var state = event.getLevel().getBlockState(event.getPos());
         var block = state.getBlock();
         boolean allowed = block instanceof DoorBlock || block instanceof TrapDoorBlock
+                || state.is(net.minecraft.world.level.block.Blocks.BARREL)
+                && com.makar.utopia.shop.Pressure.barrel(event.getPos())
+                && (event.getLevel().isClientSide || event.getLevel() instanceof net.minecraft.server.level.ServerLevel level
+                    && com.makar.utopia.shop.Pressure.accessible(level))
                 || block instanceof FenceGateBlock || block instanceof ButtonBlock
                 || state.is(Utopia.PINE.get()) || state.is(Utopia.LIMITED.get())
                 || ((state.is(Utopia.INDUSTRIAL_CRATE.get()) || state.is(Utopia.INCIDENT_CRATE.get())) && event.getItemStack().is(Utopia.CROWBAR.get()));

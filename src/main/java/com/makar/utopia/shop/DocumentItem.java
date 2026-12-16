@@ -27,6 +27,10 @@ public final class DocumentItem extends Item {
 
     @Override
     public void appendHoverText(ItemStack stack, Level level, List<Component> lines, TooltipFlag flag) {
+        if (PortStore.rental(stack)) {
+            for (String line : PortStore.HINT.split("\n")) lines.add(Component.literal(line).withStyle(ChatFormatting.GRAY));
+            return;
+        }
         lines.add(Component.translatable("tooltip.utopia.read").withStyle(ChatFormatting.GOLD));
     }
 
@@ -36,7 +40,10 @@ public final class DocumentItem extends Item {
         if (player instanceof ServerPlayer p && p.isAlive() && !p.isSpectator() && p.containerMenu == p.inventoryMenu
                 && stack.is(this) && !p.getCooldowns().isOnCooldown(this)) {
             p.getCooldowns().addCooldown(this, 5);
-            ShopNetwork.sendStory(p,new Conversation.Reading(null,id,StoryService.current().documents().get(id)));
+            var document=stack.hasTag() && stack.getTag().hasUUID(Pressure.KEY) ? Pressure.NOTE : PortStore.rental(stack)
+                    ? new StoryBook.Document("Карта доступа Порта","","",PortStore.HINT,"")
+                    : StoryService.current().documents().get(id);
+            ShopNetwork.sendStory(p,new Conversation.Reading(null,id,document));
         }
         return InteractionResultHolder.sidedSuccess(stack,level.isClientSide);
     }

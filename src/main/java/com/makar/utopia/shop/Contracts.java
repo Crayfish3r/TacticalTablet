@@ -44,6 +44,7 @@ public final class Contracts {
         long revision;
         long period = Long.MIN_VALUE;
         long nextRequest;
+        long portPaymentUntil;
         long reserveUntil;
         BlockPos portCrate;
         long openingUntil;
@@ -63,6 +64,7 @@ public final class Contracts {
         book = ContractConfig.load(e.getServer());
         FieldLoot.load();
         Market.start(e.getServer());
+        PortStore.load(e.getServer());
     }
 
     @SubscribeEvent
@@ -131,6 +133,7 @@ public final class Contracts {
     }
 
     private static boolean offered(CompoundTag journal, Job j, Session session) {
+        if (j.id().equals(Pressure.ID) && !Pressure.enabled) return false;
         if (j.id().equals(FieldWork.EVENT)) return false;
         if (completed(journal,j,session.period)) return false;
         if (ContractBook.FIELD.contains(j.id()) || ContractBook.SALVAGE.contains(j.id())) return true;
@@ -148,7 +151,7 @@ public final class Contracts {
                 || run.getInt("step") < 0 || run.getInt("step") > j.steps().size();
     }
 
-    private static void remove(CompoundTag journal, String id) {
+    static void remove(CompoundTag journal, String id) {
         journal.getCompound("active").remove(id);
         if (id.equals(journal.getString("track"))) journal.remove("track");
     }
@@ -178,10 +181,15 @@ public final class Contracts {
 
     private static boolean save(ServerPlayer p, CompoundTag next, InventoryPlan plan, long balance, String notice,
                                 List<Shop.Station> missed) {
+        var oldLease=Market.port();
+        var oldPressure=Market.pressure();
         if (!Market.commit(p,plan.changes(),balance,next,null,missed)) {
             error(p,"Не удалось сохранить прогресс");
             return false;
         }
+        if (oldLease!=Market.port() && CityBoundaries.isLesetsk(p.serverLevel())) PortStore.refresh(p.serverLevel());
+        if (oldPressure!=Market.pressure() && CityBoundaries.isLesetsk(p.serverLevel()))
+            Pressure.barrels(p.serverLevel(),Market.pressure(),System.currentTimeMillis());
         p.inventoryMenu.broadcastChanges();
         if (p.containerMenu instanceof ShopMenu menu && menu.stillValid(p)) {
             menu.sync();
@@ -281,16 +289,23 @@ public final class Contracts {
             long fee=100L*ContractBook.fee(job.id());
             if (PlayerWallet.balance(p)<fee) { error(p,"Недостаточно денег за частоту"); return; }
             accept(journal,job,now);
+            if (job.id().equals(Pressure.ID) && !Pressure.issue(p,journal,plan,false)) return;
+            if (portJob(job) && !PortStore.issue(p,journal,plan)) return;
             journal.remove("kept_"+job.id());
             if (local) advance(p,journal,plan,Kind.TALK,station.name(),1);
-            if (save(p,journal,plan,PlayerWallet.balance(p)-fee,"Принят контракт «" + job.title() + "»"))
+            if (save(p,journal,plan,PlayerWallet.balance(p)-fee,"Принят контракт «" + job.title() + "»")) {
+                if (portJob(job) && PortStore.run(journal).getBoolean("bonus"))
+                    p.sendSystemMessage(Component.literal(PortStore.LINE));
                 FieldWork.sound(p,Utopia.NOTICE);
+            }
             return;
         }
         if (!active.contains(job.id()) || expired(job,run,now)) { sync(p,""); return; }
         switch (request.action()) {
             case CANCEL -> {
                 if (job.story()) return;
+                if (portJob(job)) PortStore.returned(p,journal,plan,false);
+                Pressure.takeNote(p,run,plan);
                 consumeCargo(p,run,plan);
                 remove(journal,job.id());
                 var loss=job.id().equals(FieldWork.EVENT) && run.getInt("step")<2 ? ""
@@ -303,6 +318,10 @@ public final class Contracts {
                 commit(p,journal,plan,"");
             }
             case CLAIM -> {
+                if (run.hasUUID(Pressure.KEY)) {
+                    if (local && p.containerMenu instanceof ShopMenu menu) menu.refreshConversation();
+                    return;
+                }
                 if (local) claim(p,journal,job,run,plan,now);
             }
             default -> { }
@@ -313,13 +332,46 @@ public final class Contracts {
         return SupplyRules.quest(p.getUUID(),job.id(),job.story()?0:rotationAt(now));
     }
 
+    static void answerPressure(ServerPlayer p,String answer) {
+        var journal=PlayerWallet.journal(p).copy();
+        var run=Pressure.run(journal);
+        var scene=Pressure.scene(run);
+        var current=Market.pressure();
+        if (!eligible(p) || !(p.containerMenu instanceof ShopMenu menu) || !menu.stillValid(p)
+                || menu.trader().shop()!=Shop.Station.HILL || scene==null || !scene.options().get(0).id().equals(answer)
+                || current==null || !current.id().equals(run.getUUID(Pressure.KEY)) || !p.getUUID().equals(current.owner())) return;
+        var plan=new InventoryPlan(p.getInventory());
+        if (answer.equals("pressure_yes")) {
+            run.putBoolean("briefed",true);
+            commit(p,journal,plan,"Прочитайте записку Бодяна");
+        } else if (answer.equals("pressure_done") && run.getInt("step")==1) {
+            claim(p,journal,book.find(Pressure.ID),run,plan,System.currentTimeMillis());
+        }
+    }
+
+    private static Step objective(Job job,CompoundTag run,int index) {
+        if (index==0 && portJob(job)) {
+            var port=Market.port();
+            if (!run.hasUUID(PortStore.KEY) || port!=null && !port.bulk() && port.id().equals(run.getUUID(PortStore.KEY)))
+                return new Step(Kind.ITEM,"minecraft:gunpowder",64,"Принесите найденный порох",null);
+        }
+        if (index==0 && job.id().equals(Pressure.ID) && !run.hasUUID(Pressure.KEY))
+            return new Step(Kind.ITEM,"utopia:energy_drink",3,"Принесите найденные энергетики",null);
+        return job.step(index);
+    }
+
     private static void claim(ServerPlayer p, CompoundTag journal, Job job, CompoundTag run,
                               InventoryPlan plan, long now) {
         if (!job.id().equals(FieldWork.EVENT) && completed(journal,job,rotationAt(now))) return;
-        var step = job.step(run.getInt("step"));
-        if (step != null && (!step.delivery() || delivery(p,step,plan) < step.count())) {
+        var step = objective(job,run,run.getInt("step"));
+        Pressure.takeNote(p,run,plan);
+        if (step != null && (!step.delivery() || delivery(p,step,plan,run) < step.count())) {
             error(p,"Выполните все цели и принесите предметы");
             return;
+        }
+        if (run.hasUUID(PortStore.KEY)) {
+            if (PortStore.card(p,run)<0) { error(p,"Верните карту Порта"); return; }
+            PortStore.returned(p,journal,plan,false);
         }
         if (!consumeCargo(p,run,plan)) { error(p,"Вернитесь за потерянным грузом"); return; }
         if (job.reward() != null) {
@@ -363,13 +415,17 @@ public final class Contracts {
         if (!stack.isEmpty()) stack.getOrCreateTag().putBoolean(FOUND,true);
     }
 
-    private static int delivery(ServerPlayer p, Step step, InventoryPlan plan) {
+    private static boolean portJob(Job job) { return job.id().equals("junk") && job.trader().equals("HILL"); }
+
+    private static int delivery(ServerPlayer p, Step step, InventoryPlan plan,CompoundTag run) {
         int count = 0;
         Set<UUID> owners = new HashSet<>();
         for (int i=0; i<36 && count < step.count(); i++) {
             var stack = p.getInventory().getItem(i);
             var tag = stack.getTag();
             if (stack.isEmpty() || tag == null) continue;
+            if (run.hasUUID(PortStore.KEY) && (!tag.hasUUID(PortStore.KEY)
+                    || !run.getUUID(PortStore.KEY).equals(tag.getUUID(PortStore.KEY)))) continue;
             if (step.kind() == Kind.TAGS) {
                 if (!stack.is(Utopia.DOG_TAG.get()) || !tag.hasUUID("Owner") || !tag.hasUUID("Death")
                         || p.getUUID().equals(tag.getUUID("Owner")) || !owners.add(tag.getUUID("Owner"))) continue;
@@ -677,7 +733,15 @@ public final class Contracts {
             publish(p,"",false);
     }
 
-    private static boolean settleExpired(ServerPlayer p,long now) {
+    static boolean confirmPortPayment(ServerPlayer p,long now) {
+        var session=sessions.get(p.getUUID());
+        if (session==null) return false;
+        boolean confirmed=p.isShiftKeyDown() && now<session.portPaymentUntil;
+        session.portPaymentUntil=confirmed?0:now+15000;
+        return confirmed;
+    }
+
+    static boolean settleExpired(ServerPlayer p,long now) {
         var current=PlayerWallet.journal(p);
         var active=current.getCompound("active");
         var overdue=active.getAllKeys().stream().filter(id->expired(book.find(id),active.getCompound(id),now)).toList();
@@ -692,6 +756,8 @@ public final class Contracts {
         for (String id:overdue) {
             var job=book.find(id);
             var run=active.getCompound(id);
+            if (id.equals("junk")) PortStore.returned(p,next,plan,true);
+            Pressure.takeNote(p,run,plan);
             consumeCargo(p,run,plan);
             remove(next,id);
             if (id.equals(FieldWork.EVENT) && run.getInt("step")<2) notices.add("Сигнал общего эфира погас");
@@ -710,6 +776,7 @@ public final class Contracts {
             notices.add(miss(next,Shop.Station.valueOf(episode.from()),episode.title(),missed));
         }
         String notice=notices.get(0);
+        if (next.getBoolean(PortStore.DEBT) && !current.getBoolean(PortStore.DEBT)) notice+=" • Долг Бодяну $30";
         if (notices.size()>1) notice+=" • ещё "+(notices.size()-1);
         save(p,next,plan,PlayerWallet.balance(p),notice,missed);
         return true;
@@ -731,10 +798,10 @@ public final class Contracts {
     private static Card card(ServerPlayer p, CompoundTag journal, Job job, boolean done, boolean running, long now) {
         var run = running ? journal.getCompound("active").getCompound(job.id()) : new CompoundTag();
         int index = done ? job.steps().size() : run.getInt("step");
-        var current = job.step(index);
-        int count = current != null && current.delivery() ? delivery(p,current,null) : run.getInt("count");
+        var current = running?objective(job,run,index):job.step(index);
+        int count = current != null && current.delivery() ? delivery(p,current,null,run) : run.getInt("count");
         boolean ready = running && (current == null || current.delivery() && count >= current.count())
-                && consumeCargo(p,run,null);
+                && consumeCargo(p,run,null) && (!run.hasUUID(PortStore.KEY) || PortStore.card(p,run)>=0);
         var status = done ? Status.DONE : ready ? Status.READY : running ? Status.ACTIVE : Status.OFFER;
         var lines = new ArrayList<String>();
         for (Step step : job.steps()) {
@@ -753,6 +820,7 @@ public final class Contracts {
             case NIGHT -> location("PIER");
             default -> null;
         };
+        if (portJob(job)) pin=null;
         String reward = "$" + job.dollars() + "   +" + job.reputation() + " реп.";
         if (ContractBook.FIELD.contains(job.id())) {
             if (running && !ready) pin=FieldWork.pin(job,run,lines);
@@ -776,7 +844,22 @@ public final class Contracts {
         if (job.id().equals(FieldWork.EVENT) && running && !ready)
             end=Math.min(end,run.getLong("event")*FieldWork.HOUR+FieldWork.WINDOW);
         if (reward.length() > 160) reward = reward.substring(0,159)+"…";
-        return new Card(job.id(),ContractBook.TRADERS.indexOf(job.trader()),job.title(),job.brief(),job.chapter(),status,
+        String brief=job.brief();
+        if (job.id().equals(Pressure.ID)) {
+            if (!running && !done) lines.set(0,"");
+            else if (running && !run.hasUUID(Pressure.KEY)) lines.set(0,"Принесите найденные энергетики  "+count+"/3");
+            else if (running && !ready) {
+                pin=new Point(175,-99,49);
+                lines.set(0,"Прочитай записку и проверь четвёртый этаж");
+            }
+        }
+        if (running && portJob(job) && current!=null) lines.set(0,current.text()+"  "+count+"/"+current.count());
+        if (running && portJob(job) && !run.hasUUID(PortStore.KEY)) {
+            // Pre-0.4.7 players never received a card and retain their original deadline.
+            brief="Прежний заказ без аренды карты. Собери порох из городских ящиков и добычи NPC.";
+            lines.set(0,"Принесите найденный порох  "+count+"/64");
+        }
+        return new Card(job.id(),ContractBook.TRADERS.indexOf(job.trader()),job.title(),brief,job.chapter(),status,
                 index,lines,reward,end,job.id().equals(journal.getString("track")),
                 pin == null ? 0 : pin.x(),pin == null ? 0 : pin.z(),pin == null ? 0 : pin.radius());
     }
@@ -818,12 +901,25 @@ public final class Contracts {
             if (FieldWork.contractCount(active) >= 3 || active.contains(id)
                     || completed(journal,job,rotationAt(System.currentTimeMillis()))) return false;
             accept(journal,job,System.currentTimeMillis());
+            if (id.equals(Pressure.ID) && !Pressure.issue(p,journal,plan,true)) return false;
+            if (portJob(job) && !PortStore.issue(p,journal,plan)) return false;
         } else {
+            Pressure.takeNote(p,active.getCompound(id),plan);
+            if (portJob(job)) {
+                PortStore.returned(p,journal,plan,false);
+                journal.remove(PortStore.DEBT);
+            }
             consumeCargo(p,active.getCompound(id),plan);
             remove(journal,id);
             journal.remove("done_"+id);
         }
-        return commit(p,journal,plan,give ? "Выдано • "+job.title() : "Сброшено • "+job.title());
+        boolean saved=commit(p,journal,plan,give ? "Выдано • "+job.title() : "Сброшено • "+job.title());
+        if (saved && give && id.equals(Pressure.ID)) {
+            p.sendSystemMessage(Component.literal("Бодян: "+Pressure.INTRO+"\n— Да, конечно, не вопрос.\n"+Pressure.REPLY));
+        }
+        if (saved && give && portJob(job) && PortStore.run(journal).getBoolean("bonus"))
+            p.sendSystemMessage(Component.literal(PortStore.LINE));
+        return saved;
     }
 
     static void reload(ContractBook next, List<ServerPlayer> players,Map<String,Delivery.Site> positions) {

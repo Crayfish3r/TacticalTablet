@@ -118,7 +118,8 @@ public final class ShopMenu extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
-        return owner == null || (player == owner && trader != null && trader.allows(owner));
+        return owner == null || (player == owner && trader != null && trader.allows(owner)
+                && (trader.shop()!=Shop.Station.HILL || !PortStore.blocked(owner)));
     }
 
     @Override

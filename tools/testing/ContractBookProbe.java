@@ -46,7 +46,7 @@ public final class ContractBookProbe {
         for (int i=0;i<5;i++) progress=port.advance(progress,Kind.OPEN,"PORT",1);
         expect(progress.step()==1,"five port crates");
         expect(book.find("haul").oneLife() && book.find("haul").step(0).count()==10,"one life");
-        expect(book.find("junk").step(0).count()==64 && book.find("snacks").step(0).count()==20,"deliveries");
+        expect(book.find("junk").step(0).count()==320 && book.find("snacks").step(0).count()==20,"deliveries");
         long boundary=ContractBook.rotationEnd(0);
         expect(ContractBook.rotationAt(boundary-1)==0 && ContractBook.rotationAt(boundary)==1,"rotation boundary");
         expect(!port.expired(0,boundary+600000,boundary) && port.expired(0,boundary+600000,boundary+600000),

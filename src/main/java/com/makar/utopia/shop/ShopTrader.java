@@ -86,6 +86,7 @@ public final class ShopTrader extends PathfinderMob {
             serverPlayer.sendSystemMessage(Component.translatable(ShopMenu.Result.SAVE_FAILED.key()));
             return InteractionResult.CONSUME;
         }
+        if (shop()==Shop.Station.HILL && PortStore.collectDebt(serverPlayer)) return InteractionResult.CONSUME;
         if (shop()==Shop.Station.HILL && !player.isShiftKeyDown() && Shipment.deliver(serverPlayer))
             return InteractionResult.CONSUME;
         UUID session = UUID.randomUUID();

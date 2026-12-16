@@ -56,17 +56,17 @@
      "steps":[
        {"kind":"OPEN","target":"*","text":"Вскройте промышленные ящики","count":3}]},
     {"id":"junk","trader":"HILL","title":"Полезный мусор","dollars":50,"reputation":8,
-     "brief":"Собери порох из городских ящиков и добычи NPC.",
+     "brief":"Возьми карту напрокат. Вскрой монтировкой два ящика и верни карту с порохом. Утеря или просрочка — $30. До оплаты Бодян не торгует и не разговаривает.",
      "steps":[
-       {"kind":"ITEM","target":"minecraft:gunpowder","text":"Принесите найденный порох","count":64}]},
+       {"kind":"ITEM","target":"minecraft:gunpowder","text":"Порох со склада и карта Бодяну","count":320}]},
     {"id":"snacks","trader":"HILL","title":"Вкусняшки","dollars":20,"reputation":5,
      "brief":"У Бодяна закончился запас галет. Ищи их в промышленных ящиках.",
      "steps":[
        {"kind":"ITEM","target":"utopia:hardtack","text":"Принесите найденные галеты","count":20}]},
     {"id":"pressure","trader":"HILL","title":"Гипертония","dollars":30,"reputation":8,
-     "brief":"Ночной смене нужны энергетики из городских поставок.",
+     "brief":"…",
      "steps":[
-       {"kind":"ITEM","target":"utopia:energy_drink","text":"Принесите найденные энергетики","count":3}]},
+       {"kind":"FIELD","target":"*","text":"Проверь квартиру на четвёртом этаже","count":1}]},
     {"id":"tools","trader":"HILL","title":"Рабочий инструмент","dollars":12,"reputation":5,
      "brief":"Бодян принимает даже изношенный инструмент из ящиков.",
      "steps":[

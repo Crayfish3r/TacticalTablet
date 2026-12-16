@@ -1,4 +1,5 @@
 {
+  "angry_citizen.roar": {"sounds":["utopia:roar"]},
   "industrial_crate.open_1": {
     "subtitle": "subtitles.utopia.industrial_crate.open",
     "sounds": [

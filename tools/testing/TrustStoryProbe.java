@@ -45,7 +45,7 @@ public final class TrustStoryProbe {
         check(colors.size()==7 && colors.stream().map(t->t.color).distinct().count()==7,"palette");
         check(QuestType.of("broadcast")==QuestType.EVENT && QuestType.of("signal_event")==QuestType.EVENT,"global events");
         check(QuestType.of("last")==QuestType.RARE && QuestType.of("restricted")==QuestType.HARD,"special jobs");
-        check(QuestType.of("junk")==QuestType.EASY && QuestType.of("stocks")==QuestType.MEDIUM,"normal jobs");
+        check(QuestType.of("junk")==QuestType.MEDIUM && QuestType.of("stocks")==QuestType.MEDIUM,"normal jobs");
         for (boolean quiet:List.of(false,true)) {
             var j=new CompoundTag();
             j.putString(Delivery.KEY,"PORT");

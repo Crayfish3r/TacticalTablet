@@ -1,6 +1,7 @@
 package com.makar.utopia.crate;
 
 import com.makar.utopia.Utopia;
+import com.makar.utopia.shop.PortStore;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -66,6 +67,8 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
         }
         if (level.isClientSide) return InteractionResult.SUCCESS;
         if (!(player instanceof ServerPlayer serverPlayer) || !(level instanceof ServerLevel serverLevel)
+                || state.is(Utopia.INDUSTRIAL_CRATE.get()) && PortStore.at(serverLevel,pos)
+                && (serverLevel.getBlockTicks().hasScheduledTick(pos,this) || !PortStore.pry(serverPlayer,pos))
                 || !startOpening(serverLevel, pos, state)) {
             return InteractionResult.PASS;
         }
@@ -78,6 +81,7 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
     private boolean startOpening(ServerLevel level, BlockPos pos, BlockState state) {
         // An old tick can remain at this position if a crate was removed mid-opening.
         if (level.getBlockTicks().hasScheduledTick(pos, this)) return false;
+        if (state.is(Utopia.LIMITED.get()) && !com.makar.utopia.shop.PortStore.allowRare(level,pos)) return false;
         if (!level.setBlock(pos, state.setValue(LID, Lid.OPENING), UPDATE_ALL)) return false;
         // A lid change keeps the same block. Release its quotas even if placement hooks were skipped.
         CrateDrops.blockChanged(level, pos, level.getBlockState(pos));
@@ -107,7 +111,7 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
             } else if (state.is(Utopia.INCIDENT_CRATE.get())) {
                 for (var item:com.makar.utopia.boundary.Incidents.claim(level,pos))
                     Block.popResource(level,pos.above(),item);
-            } else CrateOpeningLoot.eject(level, pos, opened.getValue(FACING), random);
+            } else if (!PortStore.at(level,pos)) CrateOpeningLoot.eject(level, pos, opened.getValue(FACING), random);
         }
     }
 

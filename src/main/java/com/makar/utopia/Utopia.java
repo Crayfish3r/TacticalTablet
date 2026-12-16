@@ -61,6 +61,7 @@ public final class Utopia {
 
     public static final RegistryObject<Item> TABLET = ITEMS.register("tablet", TabletItem::new);
     public static final RegistryObject<SoundEvent> CRATE_OPEN_1 = registerSound("industrial_crate.open_1");
+    public static final RegistryObject<SoundEvent> ROAR = registerSound("angry_citizen.roar");
     public static final RegistryObject<SoundEvent> CRATE_OPEN_2 = registerSound("industrial_crate.open_2");
     public static final RegistryObject<SoundEvent> TRADE=registerSound("field.trade"), ALT=registerSound("field.trade_alt"),
             LARGE=registerSound("field.large"), NOTICE=registerSound("field.notice"), EVENT=registerSound("field.event"),
@@ -76,6 +77,11 @@ public final class Utopia {
     public static final RegistryObject<Item> PACKAGE=ITEMS.register("special_cargo",
             () -> new Item(new Item.Properties().stacksTo(1)));
     public static final RegistryObject<Block> PINE=BLOCKS.register("pine_supply_crate",com.makar.utopia.crate.PineCrate::new);
+    private static final RegistryObject<Item> PINE_ITEM=ITEMS.register("pine_supply_crate",
+            () -> new BlockItem(PINE.get(),new Item.Properties()));
+    public static final RegistryObject<Block> JAIL_DOOR=BLOCKS.register("jail_door",com.makar.utopia.shop.JailDoor::new);
+    private static final RegistryObject<Item> JAIL_DOOR_ITEM=ITEMS.register("jail_door",
+            () -> new net.minecraft.world.item.DoubleHighBlockItem(JAIL_DOOR.get(),new Item.Properties()));
     public static final RegistryObject<IndustrialCrateBlock> INCIDENT_CRATE =
             BLOCKS.register("incident_crate", IndustrialCrateBlock::new);
     public static final RegistryObject<IndustrialCrateBlock> LIMITED=BLOCKS.register("limited_crate",IndustrialCrateBlock::new);

@@ -21,9 +21,12 @@ import static com.makar.utopia.shop.MarketRules.*;
 public final class Market {
     private static final Gson JSON=new Gson();
     private static final String TX="UtopiaMarketTxn";
-    record Ledger(Map<String,Stock> goods,Map<String,Long> orders,long event) {
-        Ledger copy() { return new Ledger(new HashMap<>(goods),new HashMap<>(orders),event); }
-        Ledger award(long id) { return id<=event?null:new Ledger(goods,orders,id); }
+    record Ledger(Map<String,Stock> goods,Map<String,Long> orders,long event,PortLease port,PressureRun pressure) {
+        Ledger(Map<String,Stock> goods,Map<String,Long> orders,long event) { this(goods,orders,event,null,null); }
+        Ledger copy() { return new Ledger(new HashMap<>(goods),new HashMap<>(orders),event,port,pressure); }
+        Ledger award(long id) { return id<=event?null:new Ledger(goods,orders,id,port,pressure); }
+        Ledger withPort(PortLease lease) { return new Ledger(goods,orders,event,lease,pressure); }
+        Ledger withPressure(PressureRun run) { return new Ledger(goods,orders,event,port,run); }
     }
     record Prepared(Ledger previous,Ledger next,UUID player,UUID token) {
         Ledger recover(CompoundTag persisted) {
@@ -52,8 +55,20 @@ public final class Market {
                 }
                 Objects.requireNonNull(state.goods);
                 Objects.requireNonNull(state.orders);
+                var backup=file.resolveSibling("utopia-market.before-048.json");
+                if (Files.notExists(backup)) {
+                    var tmp=Files.createTempFile(file.getParent(),"before-port-",".tmp");
+                    try {
+                        Files.copy(file,tmp,StandardCopyOption.REPLACE_EXISTING);
+                        Files.move(tmp,backup,StandardCopyOption.ATOMIC_MOVE);
+                    } finally { Files.deleteIfExists(tmp); }
+                }
             }
             long now=System.currentTimeMillis();
+            if (state.port!=null && !state.port.bulk() && state.port.taken()==0) {
+                var port=state.port;
+                state=state.withPort(new PortLease(port.id(),port.until(),port.spare(),port.bonus(),port.stocked(),0));
+            }
             var random=ThreadLocalRandom.current();
             boolean changed=false;
             for (var t:Shop.Station.values()) {
@@ -229,6 +244,17 @@ public final class Market {
 
     static boolean eventClaimed(long id) { return state.event>=id; }
 
+    static PortLease port() { return state==null?null:state.port; }
+    public static PressureRun pressure() { return state==null?null:state.pressure; }
+
+    static boolean updatePort(PortLease lease) {
+        var next=state.withPort(lease);
+        try { write(new Prepared(null,next,null,null)); }
+        catch (IOException ex) { Utopia.LOGGER.error("Cannot save port store",ex); return false; }
+        state=next;
+        return true;
+    }
+
     static boolean commit(ServerPlayer p, Map<Integer,ItemStack> changes,long balance,CompoundTag journal,Change trade) {
         return commit(p,changes,balance,journal,trade,List.of());
     }
@@ -251,6 +277,45 @@ public final class Market {
                 TrustStory.work(journal,false,System.currentTimeMillis());
         }
         if (journal!=null) {
+            var oldRun=PortStore.run(before);
+            var oldPressure=Pressure.run(before);
+            var newPressure=Pressure.run(journal);
+            var current=state.pressure;
+            if (!oldPressure.hasUUID(Pressure.KEY) && newPressure.hasUUID(Pressure.KEY)) {
+                if (current!=null && current.live(now)) return false;
+                next=next.withPressure(new PressureRun(newPressure.getUUID(Pressure.KEY),p.getUUID(),newPressure.getLong("until"),0));
+                modified=true;
+            } else if (current!=null && oldPressure.hasUUID(Pressure.KEY)
+                    && current.id().equals(oldPressure.getUUID(Pressure.KEY)) && current.owner().equals(p.getUUID())) {
+                if (!newPressure.hasUUID(Pressure.KEY)) {
+                    next=next.withPressure(current.release());
+                    modified=true;
+                } else if (oldPressure.getInt("step")==0 && newPressure.getInt("step")==1) {
+                    if (!current.searching(now)) return false;
+                    next=next.withPressure(current.finish(now));
+                    modified=true;
+                }
+            }
+            var newRun=PortStore.run(journal);
+            if (newRun.hasUUID(PortStore.KEY) && !oldRun.hasUUID(PortStore.KEY)) {
+                if (state.port!=null && state.port.live(now)) return false;
+                next=next.withPort(new PortLease(newRun.getUUID(PortStore.KEY),newRun.getLong("until"),
+                        ThreadLocalRandom.current().nextInt(3),newRun.getBoolean("bonus"),false,0));
+                modified=true;
+            } else if (oldRun.hasUUID(PortStore.KEY) && !newRun.hasUUID(PortStore.KEY)
+                    && state.port!=null && state.port.id().equals(oldRun.getUUID(PortStore.KEY))) {
+                next=next.withPort(state.port.end());
+                modified=true;
+            }
+            if (journal.hasUUID("portPickup") && (!before.hasUUID("portPickup")
+                    || !journal.getUUID("portPickup").equals(before.getUUID("portPickup"))
+                    || journal.getInt("portSlot")!=before.getInt("portSlot"))) {
+                int slot=journal.getInt("portSlot");
+                if (state.port==null || !state.port.fits(journal.getUUID("portPickup"),now)
+                        || !state.port.available(slot,now) || slot==state.port.spare()) return false;
+                next=next.withPort(state.port.take(slot,now));
+                modified=true;
+            }
             if (journal.hasUUID(Shipment.RUN) && (!before.hasUUID(Shipment.RUN)
                     || !before.getUUID(Shipment.RUN).equals(journal.getUUID(Shipment.RUN))
                     || before.getInt(Shipment.SLOT)!=journal.getInt(Shipment.SLOT))) {

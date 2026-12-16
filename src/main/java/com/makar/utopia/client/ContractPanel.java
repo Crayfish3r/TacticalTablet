@@ -222,6 +222,7 @@ public final class ContractPanel {
         var brief=Component.literal(c.brief()).withStyle(style -> style.withColor(MUTED & 0xffffff));
         if (c.status()==Status.OFFER) lines.addAll(font().split(brief,w-5));
         for (int i=0;i<c.lines().size();i++) {
+            if (c.lines().get(i).isBlank()) continue;
             boolean done=i<c.step() || c.status()==Status.READY && !personal(c);
             var line=Component.literal((done?"✓ ":i==c.step()?"› ":"  ")+c.lines().get(i));
             int ink=done ? GREEN : i==c.step() ? PAPER : MUTED;

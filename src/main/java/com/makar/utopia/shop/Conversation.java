@@ -38,6 +38,10 @@ public final class Conversation {
 
     private Delivery.Scene current(ServerPlayer p) {
         var journal=PlayerWallet.journal(p);
+        if (station==Shop.Station.HILL) {
+            var special=Pressure.scene(Pressure.run(journal));
+            if (special!=null) { topic=null; return special; }
+        }
         var story=TrustStory.state(journal);
         if (topic!=null && topic.equals(story) && story.at(station.name())) return TrustTasks.scene(story);
         topic=null;
@@ -57,11 +61,14 @@ public final class Conversation {
         var scene=current(p);
         var answers=new ArrayList<Answer>();
         offered=scene.options();
+        boolean special=offered.size()==1 && offered.get(0).id().startsWith("pressure_");
+        if (special) { prefix=""; next=View.TALK; }
         for (var option:offered) {
             var type=topic!=null || TrustStory.belongs(option.id())?QuestType.TRUST:QuestType.TRAINING;
-            answers.add(new Answer(option.label(),"",option.id().equals("read"),type));
+            answers.add(new Answer(option.label(),"",option.id().equals("read"),special?QuestType.RARE:type));
         }
         String speech=prefix.isEmpty()?scene.text():prefix+"\n"+scene.text();
+        if (prefix.equals(Pressure.REPLY)) speech=prefix;
         prefix="";
         ShopNetwork.sendStory(p,new Page(session,++revision,speaker.name(),speaker.role(),speech,
                 List.copyOf(answers),topic==null,next));
@@ -86,6 +93,11 @@ public final class Conversation {
         else {
             if (n>=offered.size() || !offered.equals(current(p).options())) return;
             String id=offered.get(n).id();
+            if (id.startsWith("pressure_")) {
+                prefix=id.equals("pressure_yes")?Pressure.REPLY:"";
+                Contracts.answerPressure(p,id);
+                return;
+            }
             if (TrustStory.belongs(id)) topic=TrustStory.state(PlayerWallet.journal(p));
             else if (topic!=null) {
                 var e=topic.episode();

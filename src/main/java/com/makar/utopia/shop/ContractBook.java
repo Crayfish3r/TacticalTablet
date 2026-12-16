@@ -136,6 +136,18 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs) {
         var steps=new ArrayList<>(job.steps);
         String title=job.title,brief=job.brief;
         switch(job.id) {
+            case "junk" -> {
+                if (!job.trader.equals("HILL")) return job;
+                return new Job(job.id,job.trader,title,
+                        "Возьми карту напрокат. Вскрой монтировкой два ящика и верни карту с порохом. Утеря или просрочка — $30. До оплаты Бодян не торгует и не разговаривает.",
+                        0,job.dollars,job.reputation,false,35,job.reward,job.amount,
+                        List.of(new Step(Kind.ITEM,"minecraft:gunpowder",320,"Порох со склада и карта Бодяну",null)));
+            }
+            case "pressure" -> {
+                if (!job.trader.equals("HILL")) return job;
+                return new Job(job.id,job.trader,title,"",0,job.dollars,job.reputation,false,90,job.reward,job.amount,
+                        List.of(new Step(Kind.FIELD,"*",1,"Проверь квартиру на четвёртом этаже",null)));
+            }
             case "restricted" -> {
                 if (steps.size()!=2 || !steps.stream().allMatch(s->s.kind==Kind.ZONE)) return job;
                 steps.set(0,new Step(Kind.OPEN,"PIER",1,"Вскрыть ящик на Причале",null));

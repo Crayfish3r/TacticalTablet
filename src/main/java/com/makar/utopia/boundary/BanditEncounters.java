@@ -97,6 +97,8 @@ public final class BanditEncounters {
         MinecraftForge.EVENT_BUS.register(BanditEncounters.class);
         MinecraftForge.EVENT_BUS.register(RedZoneWaves.class);
         MinecraftForge.EVENT_BUS.register(Incidents.class);
+        MinecraftForge.EVENT_BUS.register(AngryCitizen.class);
+        com.makar.utopia.shop.Pressure.enabled=true;
     }
 
     @SubscribeEvent

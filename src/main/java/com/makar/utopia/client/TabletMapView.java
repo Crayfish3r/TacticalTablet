@@ -185,6 +185,8 @@ final class TabletMapView implements AutoCloseable {
                 } else if (entity instanceof net.minecraft.world.entity.LivingEntity
                         && !(entity instanceof com.makar.utopia.shop.ShopTrader)) {
                     var type=net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getKey(entity.getType());
+                    if (type!=null && type.getNamespace().contains("npc") && entity.hasCustomName()
+                            && "Художник".equals(entity.getCustomName().getString())) continue;
                     if (entity instanceof net.minecraft.world.entity.monster.Enemy
                             || type!=null && (type.getNamespace().contains("npc") || type.getPath().contains("npc")))
                         next.add(new Contact(entity.getBlockX(),entity.getBlockZ(),0xffff674e,"NPC"));
@@ -335,12 +337,17 @@ final class TabletMapView implements AutoCloseable {
                         bearing(graphics,x,y,height,color,target.title(),target.x(),target.z());
                     markers.hit(x,y,target.x(),target.z(),target.title(),color,false);
                     if (x >= -r && x < WIDTH+r && y >= -r && y < bottom+r) {
-                        for (int i=0;i<64;i++) {
-                            int dx=(int)Math.round(r*Math.cos(i*Math.PI/32));
-                            int dy=(int)Math.round(r*Math.sin(i*Math.PI/32));
-                            graphics.fill(x+dx,y+dy,x+dx+2,y+dy+2,color);
+                        if ("pressure".equals(target.id()) && target.radius()==49) {
+                            graphics.fill(x-r,y-r,x+r,y+r,(color & 0x00ffffff) | 0x22000000);
+                            graphics.renderOutline(x-r,y-r,r*2,r*2,color);
+                        } else {
+                            for (int i=0;i<64;i++) {
+                                int dx=(int)Math.round(r*Math.cos(i*Math.PI/32));
+                                int dy=(int)Math.round(r*Math.sin(i*Math.PI/32));
+                                graphics.fill(x+dx,y+dy,x+dx+2,y+dy+2,color);
+                            }
+                            graphics.drawCenteredString(Minecraft.getInstance().font,"◆",x,y-4,color);
                         }
-                        graphics.drawCenteredString(Minecraft.getInstance().font,"◆",x,y-4,color);
                     }
                 }
                 if (frame.incident!=null) {
