@@ -12,6 +12,16 @@ final class SupplyPrices {
         }
     }
 
+    static long trainerBid(String id) {
+        return switch (id) {
+            case "energy_drink" -> 305;
+            case "monster_original" -> 350;
+            case "monster_white" -> 390;
+            case "monster_vr45" -> 520;
+            default -> 0;
+        };
+    }
+
     static final List<Offer> MARKET_FOOD = List.of(
             new Offer("canned_salo", 1, 400, 150),
             new Offer("hardtack", 1, 75, 25),

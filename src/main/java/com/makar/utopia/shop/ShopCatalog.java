@@ -200,7 +200,9 @@ final class ShopCatalog {
         Stream<Product> stock = switch (station) {
             case HILL -> Stream.concat(PRODUCTS.stream(), HILL_FOOD.stream());
             case MEDICAL -> MEDICAL.stream();
-            case MARKET -> Stream.concat(BLACK_MARKET.stream(), MARKET_FOOD.stream());
+            case MARKET -> Stream.concat(Stream.concat(BLACK_MARKET.stream(), MARKET_FOOD.stream()),
+                    Stream.of(gear("utopia:trainer_token",5500,0)));
+            case EDIK -> Stream.empty();
         };
         return stock.filter(product -> product.buyCents > 0 && !product.newStack().isEmpty()).toList();
     }
@@ -210,10 +212,12 @@ final class ShopCatalog {
     }
 
     static List<Product> special(Shop.Station station) {
+        if (station==Shop.Station.EDIK) return List.of();
         var extra=switch(station) {
             case HILL -> product(ShopMenu.Category.FOOD,"utopia:canned_salo","",null,3,550,150);
             case MEDICAL -> product(ShopMenu.Category.GEAR,"moderndamage:israeli_bandage","",null,6,550,50);
             case MARKET -> gear("utopia:crowbar",550,300);
+            case EDIK -> throw new IllegalArgumentException("Edik does not sell items");
         };
         var list=new java.util.ArrayList<>(purchases(station));
         if (!extra.newStack().isEmpty()) list.add(extra);
@@ -225,6 +229,7 @@ final class ShopCatalog {
             case HILL -> HILL_SALES;
             case MEDICAL -> DOC_SALES;
             case MARKET -> MARKET_SALES;
+            case EDIK -> List.of();
         };
     }
 

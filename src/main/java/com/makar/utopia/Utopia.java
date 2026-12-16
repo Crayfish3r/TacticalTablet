@@ -53,6 +53,7 @@ public final class Utopia {
     public static final RegistryObject<Block> DEATH_CRATE_MODEL = BLOCKS.register("death_crate",
             () -> new Block(BlockBehaviour.Properties.of().noOcclusion().noLootTable().noCollission()));
     public static final RegistryObject<Item> RAIDER_TAG = ITEMS.register("raider_tag", () -> new Item(new Item.Properties()));
+    public static final RegistryObject<Item> TRAINER_TOKEN = ITEMS.register("trainer_token", () -> new Item(new Item.Properties()));
     public static final RegistryObject<Item> NORTH_TAG = ITEMS.register("north_tag", () -> new Item(new Item.Properties()));
     public static final RegistryObject<Item> LOOTER_TAG = ITEMS.register("looter_tag", () -> new Item(new Item.Properties()));
     public static final RegistryObject<Item> DOG_TAG = ITEMS.register("player_dog_tag", PlayerDeathLoot.DogTag::new);

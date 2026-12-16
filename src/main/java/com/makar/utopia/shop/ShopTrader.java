@@ -51,6 +51,7 @@ public final class ShopTrader extends PathfinderMob {
     Shop.Station shop() {
         if (getType() == Shop.MEDIC.get()) return Shop.Station.MEDICAL;
         if (getType() == Shop.DARK_TRADER.get()) return Shop.Station.MARKET;
+        if (getType() == Shop.EDIK.get()) return Shop.Station.EDIK;
         return Shop.Station.HILL;
     }
 
@@ -84,6 +85,10 @@ public final class ShopTrader extends PathfinderMob {
         if (serverPlayer.containerMenu instanceof ShopMenu menu && menu.trader() == this) return InteractionResult.CONSUME;
         if (!PlayerWallet.initialize(serverPlayer)) {
             serverPlayer.sendSystemMessage(Component.translatable(ShopMenu.Result.SAVE_FAILED.key()));
+            return InteractionResult.CONSUME;
+        }
+        if (shop()==Shop.Station.EDIK) {
+            TrainingMenu.open(serverPlayer,this);
             return InteractionResult.CONSUME;
         }
         if (shop()==Shop.Station.HILL && PortStore.collectDebt(serverPlayer)) return InteractionResult.CONSUME;

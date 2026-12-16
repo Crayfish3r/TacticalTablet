@@ -78,6 +78,7 @@ public final class FieldLoot {
         if (limited) {
             var food=Supplies.loot(random,SupplyRules.Source.LIMITED);
             if (!food.isEmpty()) rewards.add(food);
+            if (random.nextInt(5)==0) rewards.add(new ItemStack(Utopia.TRAINER_TOKEN.get()));
         }
         rewards.forEach(Contracts::markFound);
         return rewards;

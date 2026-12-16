@@ -474,6 +474,7 @@ final class TabletMapView implements AutoCloseable {
             case HILL -> 0xffffd479;
             case MEDICAL -> 0xff92f6b6;
             case MARKET -> MapDistrict.BLACK_MARKET.color();
+            case EDIK -> 0xff69c8ff;
         };
     }
 
@@ -487,7 +488,11 @@ final class TabletMapView implements AutoCloseable {
         }
         graphics.fill(x - SHOP_PIN_SIZE, y - SHOP_PIN_SIZE, x + SHOP_PIN_SIZE + 1, y + SHOP_PIN_SIZE + 1, MARKER_OUTLINE);
         graphics.renderOutline(x - SHOP_PIN_SIZE, y - SHOP_PIN_SIZE, 2 * SHOP_PIN_SIZE + 1, 2 * SHOP_PIN_SIZE + 1, color);
-        String symbol = pin.station == Shop.Station.MEDICAL ? "+" : "$";
+        String symbol = switch (pin.station) {
+            case MEDICAL -> "+";
+            case EDIK -> "↑";
+            default -> "$";
+        };
         graphics.drawCenteredString(Minecraft.getInstance().font, symbol, x, y - 4, color);
     }
 

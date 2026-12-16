@@ -1,4 +1,6 @@
 {
+  "entity.utopia.edik": "Эдик",
+  "item.utopia.trainer_token": "Жетон тренера",
   "block.utopia.jail_door": "Решётчатая дверь",
   "item.utopia.tablet": "Планшет Utopia",
   "item.utopia.contract_cargo": "Контрактный груз",

@@ -125,12 +125,14 @@ final class Delivery {
                 case HILL -> "Я внёс аванс. Еду выставлю на полки, лекарства Вите отдам по себестоимости. Мне ещё сына искать, а это тоже денег стоит.";
                 case MEDICAL -> "Если лекарства выставят на продажу, половине моих пациентов они не достанутся. Долг за партию возьму на себя.";
                 case MARKET -> "Я оплачу дорогу, товар уйдёт на рынок. Тогда есть шанс, что на следующей неделе сюда опять пойдёт машина.";
+                case EDIK -> throw new IllegalArgumentException("Edik has a separate training dialogue");
             };
             return say(pitch+"\n"+side.terms()+". Решение окончательное.",
                     line("give_"+t.name(),switch(t) {
                         case HILL -> "[Передать] Груз твой. Ты внёс аванс.";
                         case MEDICAL -> "[Передать] Оставлю припасы в медпункте.";
                         case MARKET -> "[Передать] Забирай. Рассчитываемся.";
+                        case EDIK -> throw new IllegalArgumentException("Edik does not receive shipments");
                     }));
         }
         if (t==HILL) {
@@ -173,7 +175,8 @@ final class Delivery {
         return say(j.getInt("rep_"+t.name())>=100 ? "Своим всегда рад. Что сегодня нужно?" :
                 switch(t) { case HILL -> "Товар на полках. За работой загляни в контракты.";
                     case MEDICAL -> "Как самочувствие? Припасы на столе.";
-                    case MARKET -> "Я Спектр. Покупаешь или продаёшь?"; });
+                    case MARKET -> "Я Спектр. Покупаешь или продаёшь?";
+                    case EDIK -> throw new IllegalArgumentException("Edik has a separate training dialogue"); });
     }
 
     private static boolean canPrepare(CompoundTag j) {

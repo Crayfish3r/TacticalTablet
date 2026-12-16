@@ -17,7 +17,7 @@ import java.util.List;
 import java.util.UUID;
 
 public final class ShopNetwork {
-    private static final String VERSION = "6";
+    private static final String VERSION = "7";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             ResourceLocation.fromNamespaceAndPath(Utopia.MOD_ID, "shop"), () -> VERSION, VERSION::equals, VERSION::equals);
 
@@ -44,6 +44,7 @@ public final class ShopNetwork {
                 .consumerMainThread((r,c) -> {
                     var player = c.get().getSender();
                     if (player != null && player.containerMenu instanceof ShopMenu menu) menu.choose(player,r);
+                    else if (player != null && player.containerMenu instanceof TrainingMenu menu) menu.choose(player,r);
                 }).add();
         CHANNEL.messageBuilder(Conversation.Page.class, 3, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(ShopNetwork::writePage).decoder(ShopNetwork::readPage)

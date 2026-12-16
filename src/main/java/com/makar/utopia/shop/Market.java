@@ -55,6 +55,14 @@ public final class Market {
                 }
                 Objects.requireNonNull(state.goods);
                 Objects.requireNonNull(state.orders);
+                var trainingBackup=file.resolveSibling("utopia-market.before-050.json");
+                if (!state.goods.containsKey("MARKET/utopia:trainer_token/") && Files.notExists(trainingBackup)) {
+                    var tmp=Files.createTempFile(file.getParent(),"before-training-",".tmp");
+                    try {
+                        Files.copy(file,tmp,StandardCopyOption.REPLACE_EXISTING);
+                        Files.move(tmp,trainingBackup,StandardCopyOption.ATOMIC_MOVE);
+                    } finally { Files.deleteIfExists(tmp); }
+                }
                 var backup=file.resolveSibling("utopia-market.before-048.json");
                 if (Files.notExists(backup)) {
                     var tmp=Files.createTempFile(file.getParent(),"before-port-",".tmp");

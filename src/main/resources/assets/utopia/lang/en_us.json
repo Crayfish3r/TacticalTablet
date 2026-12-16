@@ -1,4 +1,6 @@
 {
+  "entity.utopia.edik": "Edik",
+  "item.utopia.trainer_token": "Trainer Token",
   "block.utopia.jail_door": "Barred door",
   "item.utopia.tablet": "Utopia Tablet",
   "item.utopia.contract_cargo": "Contract cargo",

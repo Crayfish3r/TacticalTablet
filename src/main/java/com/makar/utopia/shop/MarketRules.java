@@ -20,6 +20,7 @@ final class MarketRules {
         Stock(int count,long tick) { this(count,tick,0); }
     }
     static Policy policy(String owner,String category,String name,int unit) {
+        if (name.equals("trainer_token")) return new Policy(unit,unit,4,false);
         if (Set.of("monster_white","monster_original","snikers").contains(name))
             return new Policy(unit*2,unit,2,false);
         if (name.equals("monster_vr45") || name.equals("jack_daniels")) return new Policy(unit,unit,3,false);

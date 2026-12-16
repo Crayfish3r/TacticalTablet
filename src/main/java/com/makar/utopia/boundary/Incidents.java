@@ -243,6 +243,7 @@ public final class Incidents {
             case MARKET -> state.phase==Phase.WARNING?"Спектр приостановит торговлю":"Спектр закрыт. Риск потери половины склада";
             case HILL -> "Под угрозой поставки Бодяна";
             case MEDICAL -> "Под угрозой запас медикаментов Дока";
+            case EDIK -> throw new IllegalStateException("Incidents do not target the trainer");
         };
     }
 

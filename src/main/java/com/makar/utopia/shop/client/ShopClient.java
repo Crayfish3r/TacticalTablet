@@ -6,6 +6,7 @@ import com.makar.utopia.shop.Conversation;
 import com.makar.utopia.shop.DocumentItem;
 import com.makar.utopia.shop.ShopMenu;
 import com.makar.utopia.shop.ShopTrader;
+import com.makar.utopia.shop.TrainingMenu;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.MenuScreens;
 import net.minecraft.client.model.PlayerModel;
@@ -25,7 +26,10 @@ public final class ShopClient {
 
     @SubscribeEvent
     public static void menu(FMLClientSetupEvent event) {
-        event.enqueueWork(() -> MenuScreens.register(Shop.MENU.get(), ShopScreen::new));
+        event.enqueueWork(() -> {
+            MenuScreens.register(Shop.MENU.get(), ShopScreen::new);
+            MenuScreens.register(Shop.TRAINING_MENU.get(), TrainingScreen::new);
+        });
     }
 
     @SubscribeEvent
@@ -33,6 +37,7 @@ public final class ShopClient {
         event.registerEntityRenderer(Shop.TRADER.get(), ctx -> new Renderer(ctx, "hill_trader", true));
         event.registerEntityRenderer(Shop.MEDIC.get(), ctx -> new Renderer(ctx, "medic", false));
         event.registerEntityRenderer(Shop.DARK_TRADER.get(), ctx -> new Renderer(ctx, "dark_trader", false));
+        event.registerEntityRenderer(Shop.EDIK.get(), ctx -> new Renderer(ctx, "edik", false));
     }
 
     public static void accept(ShopMenu.Snapshot snapshot) {
@@ -43,6 +48,7 @@ public final class ShopClient {
     public static void accept(Conversation.Page page) {
         var player = Minecraft.getInstance().player;
         if (player != null && player.containerMenu instanceof ShopMenu menu) menu.accept(page);
+        else if (player != null && player.containerMenu instanceof TrainingMenu menu) menu.accept(page);
     }
 
     public static void accept(Conversation.Reading reading) {

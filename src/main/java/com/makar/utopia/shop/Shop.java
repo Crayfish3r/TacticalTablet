@@ -54,6 +54,9 @@ public final class Shop {
                     .clientTrackingRange(8).updateInterval(2).build("utopia:hill_trader"));
     public static final RegistryObject<EntityType<ShopTrader>> MEDIC = registerTrader("medic");
     public static final RegistryObject<EntityType<ShopTrader>> DARK_TRADER = registerTrader("dark_trader");
+    public static final RegistryObject<EntityType<ShopTrader>> EDIK = registerTrader("edik");
+    public static final RegistryObject<MenuType<TrainingMenu>> TRAINING_MENU =
+            MENUS.register("edik_training", () -> IForgeMenuType.create(TrainingMenu::new));
     public static final RegistryObject<MenuType<ShopMenu>> MENU =
             MENUS.register("hill_shop", () -> IForgeMenuType.create(ShopMenu::new));
 
@@ -62,7 +65,8 @@ public final class Shop {
     public enum Station {
         HILL("hill_shop", POSITION, TRADER),
         MEDICAL("medic_shop", new BlockPos(53, 85, 21), MEDIC),
-        MARKET("black_market_shop", new BlockPos(-304, 63, -223), DARK_TRADER);
+        MARKET("black_market_shop", new BlockPos(-304, 63, -223), DARK_TRADER),
+        EDIK("edik_training", new BlockPos(-134, 63, 127), Shop.EDIK);
 
         final String id;
         final BlockPos position;
