@@ -24,6 +24,7 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraftforge.event.BuildCreativeModeTabContentsEvent;
 import net.minecraftforge.fml.ModList;
@@ -43,6 +44,8 @@ public final class Utopia {
     private static final DeferredRegister<ParticleType<?>> PARTICLES=DeferredRegister.create(ForgeRegistries.PARTICLE_TYPES,MOD_ID);
     public static final RegistryObject<SimpleParticleType> AIRDROP_SMOKE=PARTICLES.register("airdrop_smoke",()->new SimpleParticleType(true));
     private static final DeferredRegister<Block> BLOCKS = DeferredRegister.create(ForgeRegistries.BLOCKS, MOD_ID);
+    private static final DeferredRegister<BlockEntityType<?>> BLOCK_ENTITIES =
+            DeferredRegister.create(ForgeRegistries.BLOCK_ENTITY_TYPES, MOD_ID);
     private static final DeferredRegister<Item> ITEMS = DeferredRegister.create(ForgeRegistries.ITEMS, MOD_ID);
     private static final DeferredRegister<SoundEvent> SOUNDS = DeferredRegister.create(ForgeRegistries.SOUND_EVENTS, MOD_ID);
 
@@ -77,11 +80,17 @@ public final class Utopia {
             com.makar.utopia.shop.FieldBlock::new);
     public static final RegistryObject<Block> CARGO=BLOCKS.register("special_cargo",
             com.makar.utopia.shop.FieldBlock.Cargo::new);
+    public static final RegistryObject<BlockEntityType<com.makar.utopia.shop.FieldBlock.Marker>> FIELD_MARKER =
+            BLOCK_ENTITIES.register("field_marker", () -> BlockEntityType.Builder.of(
+                    com.makar.utopia.shop.FieldBlock.Marker::new,ANTENNA.get(),PLACED_ANTENNA.get(),CARGO.get()).build(null));
     public static final RegistryObject<Item> RECEIVER=ITEMS.register("portable_signal_antenna",
             () -> new Item(new Item.Properties().stacksTo(8)));
     public static final RegistryObject<Item> PACKAGE=ITEMS.register("special_cargo",
             () -> new Item(new Item.Properties().stacksTo(1)));
     public static final RegistryObject<Block> PINE=BLOCKS.register("pine_supply_crate",com.makar.utopia.crate.PineCrate::new);
+    public static final RegistryObject<BlockEntityType<com.makar.utopia.crate.PineCrate.Label>> PINE_LABEL =
+            BLOCK_ENTITIES.register("pine_label",()->BlockEntityType.Builder.of(
+                    com.makar.utopia.crate.PineCrate.Label::new,PINE.get()).build(null));
     private static final RegistryObject<Item> PINE_ITEM=ITEMS.register("pine_supply_crate",
             () -> new BlockItem(PINE.get(),new Item.Properties()));
     public static final RegistryObject<Block> JAIL_DOOR=BLOCKS.register("jail_door",com.makar.utopia.shop.JailDoor::new);
@@ -107,6 +116,7 @@ public final class Utopia {
             BanditEncounters.register();
         }
         BLOCKS.register(bus);
+        BLOCK_ENTITIES.register(bus);
         PARTICLES.register(bus);
         QuestItem.register(ITEMS);
         ITEMS.register(bus);

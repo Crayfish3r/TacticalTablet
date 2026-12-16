@@ -258,7 +258,8 @@ public final class ContractPanel {
         else titles.add(c.tracked()?"Снять":"Следить");
         if (trader<0 && c.radius()>0) titles.add("Карта");
         if (trader>=0 && c.chapter()==0 && (QuestType.of(c.id())!=QuestType.EVENT || c.status()==Status.READY))
-            titles.add(c.id().equals(confirm) && Util.getMillis()<confirmUntil?"−2 реп.?":"Отказ");
+            titles.add(c.id().equals(confirm) && Util.getMillis()<confirmUntil
+                    ? (c.id().equals("stocks")?"Отказаться?":"−2 реп.?"):"Отказ");
         return titles;
     }
 

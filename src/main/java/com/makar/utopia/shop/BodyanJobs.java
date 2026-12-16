@@ -1,6 +1,7 @@
 package com.makar.utopia.shop;
 
 import com.makar.utopia.Utopia;
+import com.makar.utopia.crate.CrateDrops;
 import com.makar.utopia.inventory.InventoryPlan;
 import com.makar.utopia.survival.Supplies;
 import net.minecraft.core.BlockPos;
@@ -12,15 +13,14 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 
 import java.util.Arrays;
-import java.util.BitSet;
 import java.util.List;
 import java.util.UUID;
-import java.util.stream.LongStream;
 
 import static com.makar.utopia.shop.BodyanRules.*;
 
 final class BodyanJobs {
     private static final String CALL="quietCall", DEBT="quietBetrayal", DECLINED="quietDeclined";
+    private static final String LATER="quietLaterPenalties";
     private static final String CARGO=Contracts.CARGO;
     private BodyanJobs() {}
 
@@ -36,7 +36,7 @@ final class BodyanJobs {
         if (!pos.closerToCenterThan(p.position(),6)) return false;
         int x=pos.getX(), z=pos.getZ();
         var state=p.serverLevel().getBlockState(pos);
-        boolean stocks=state.is(Utopia.PINE.get()) && port(x,z);
+        boolean stocks=p.isShiftKeyDown() && p.getMainHandItem().isEmpty() && state.is(Utopia.PINE.get()) && port(x,z);
         if (!stocks && !(state.is(Blocks.BARREL) && QUIET_AREA.contains(x,z))) return false;
         String id=stocks?"stocks":"quiet";
         long now=System.currentTimeMillis();
@@ -52,37 +52,32 @@ final class BodyanJobs {
         p.displayClientMessage(Component.literal(text),true);
     }
 
-    // Freeze the batch at first inspection. Chunk palettes skip sections without pine crates.
-    private static long[] batch(ServerPlayer p) {
-        var positions=LongStream.builder();
-        for (int cx=MIN_X>>4;cx<=MAX_X>>4;cx++) for (int cz=MIN_Z>>4;cz<=MAX_Z>>4;cz++) {
-            var chunk=p.serverLevel().getChunk(cx,cz);
-            chunk.findBlocks(state->state.is(Utopia.PINE.get()),(pos,state)->{
-                if (port(pos.getX(),pos.getZ())) positions.add(pos.asLong());
-            });
-        }
-        return positions.build().sorted().toArray();
-    }
-
     private static void count(ServerPlayer p,BlockPos pos,CompoundTag journal,CompoundTag run) {
-        if (!run.contains("batch")) {
-            if (run.getInt("step")>0) { hint(p,"Прежний заказ выполнен • вернитесь к Бодяну"); return; }
-            if (run.contains("count")) run.putInt("openedBefore051",run.getInt("count"));
-            run.putLongArray("batch",batch(p));
-        }
-        int index=Arrays.binarySearch(run.getLongArray("batch"),pos.asLong());
-        if (index<0) { hint(p,"Этот ящик не из партии Бодяна"); return; }
-        var seen=BitSet.valueOf(run.getLongArray("seen"));
+        if (StockBatch.legacyDone(run)) { hint(p,"Прежний заказ выполнен • вернитесь к Бодяну"); return; }
+        if (StockBatch.needsMigration(run)) { hint(p,"Партия ещё проверяется"); return; }
+        int index=StockBatch.slot(p.serverLevel(),run,pos);
+        if (index<0) { hint(p,"Этот ящик не из вашей партии"); return; }
+        var seen=StockBatch.seen(run);
         if (seen.get(index)) { hint(p,"Уже учтён • всего посчитано "+seen.cardinality()); return; }
         seen.set(index);
         run.putLongArray("seen",seen.toLongArray());
         run.putInt("step",1);
         run.putInt("count",seen.cardinality());
-        Contracts.commit(p,journal,new InventoryPlan(p.getInventory()),"Складские остатки • посчитано "+seen.cardinality());
+        Contracts.commit(p,journal,new InventoryPlan(p.getInventory()),"Складские остатки • "+seen.cardinality()+"/"+run.getLongArray("batch").length+" • ПКМ без Shift — взять груз");
     }
 
-    static Report result(CompoundTag run) {
-        return report(run.getInt("count"),run.getLongArray("batch").length);
+    static boolean migrateStocks(ServerPlayer p,CompoundTag current) {
+        var old=run(current,"stocks");
+        if (!StockBatch.needsMigration(old)) return true;
+        if (CrateDrops.portPines(p.serverLevel())==null) return true;
+        var next=current.copy();
+        var copy=run(next,"stocks");
+        if (!StockBatch.bind(p.serverLevel(),copy,true)) return false;
+        if (!next.contains("stocksBefore052")) next.put("stocksBefore052",old.copy());
+        int count=StockBatch.seen(copy).cardinality();
+        copy.putInt("count",count);
+        copy.putInt("step",count>0?1:0);
+        return Contracts.commit(p,next,new InventoryPlan(p.getInventory()),"");
     }
 
     private static ItemStack trinket(ServerPlayer p) {
@@ -118,7 +113,6 @@ final class BodyanJobs {
             notice="Тайник найден • можно сдать Бодяну или продолжить поиск";
         }
         if (loot) {
-            var parcel=plan.changes();
             var item=trinket(p);
             Contracts.markFound(item);
             if (plan.add(item)) {
@@ -126,9 +120,6 @@ final class BodyanJobs {
                 journal.putInt("quietLoot",mask | (1<<index));
                 notice+=(found?" • ":"В бочке • ")+item.getHoverName().getString()+" ×"+item.getCount();
             } else if (found) {
-                // InventoryPlan.add may have staged part of a stack. Keep only the parcel.
-                plan=new InventoryPlan(p.getInventory());
-                parcel.forEach(plan::set);
                 notice+=" • мелочь осталась в бочке";
             } else {
                 hint(p,"Освободите место для находок");
@@ -143,16 +134,35 @@ final class BodyanJobs {
         return "Отнеси свёрток Бодяну. Остальные бочки ещё можно проверить";
     }
 
+    private static void schedulePenalty(CompoundTag journal,long deadline) {
+        if (journal.getLong(DEBT)<=0) journal.putLong(DEBT,deadline);
+        else {
+            // A second rotation can begin before the first five-minute delay has elapsed.
+            var later=journal.getLongArray(LATER);
+            var appended=Arrays.copyOf(later,later.length+1);
+            appended[later.length]=deadline;
+            journal.putLongArray(LATER,appended);
+        }
+    }
+
+    static boolean settlePenalty(ServerPlayer p,long now) {
+        var journal=PlayerWallet.journal(p);
+        if (!due(journal.getLong(DEBT),now)) return true;
+        var next=journal.copy();
+        var later=next.getLongArray(LATER);
+        next.remove(DEBT);
+        next.remove(LATER);
+        if (later.length>0) next.putLong(DEBT,later[0]);
+        if (later.length>1) next.putLongArray(LATER,Arrays.copyOfRange(later,1,later.length));
+        String loss=Contracts.penalty(next,Shop.Station.HILL,LOSS);
+        if (!Contracts.commit(p,next,new InventoryPlan(p.getInventory()),"Бодян узнал о сделке со Спектром"+loss))
+            return false;
+        p.sendSystemMessage(Component.literal("Бодян: Я знаю, кому ты отдал мой свёрток."+loss));
+        return true;
+    }
+
     static void tick(ServerPlayer p,long now) {
         var journal=PlayerWallet.journal(p);
-        if (due(journal.getLong(DEBT),now)) {
-            var next=journal.copy();
-            next.remove(DEBT);
-            String loss=Contracts.penalty(next,Shop.Station.HILL,LOSS);
-            if (Contracts.commit(p,next,new InventoryPlan(p.getInventory()),"Бодян узнал о сделке со Спектром"+loss))
-                p.sendSystemMessage(Component.literal("Бодян: Я знаю, кому ты отдал мой свёрток."+loss));
-            return;
-        }
         var run=run(journal,"quiet");
         if (!run.hasUUID(CARGO) || run.getBoolean(DECLINED) || run.getBoolean("called")
                 || !live(run,"quiet",now) || run.contains(CALL) && !due(run.getLong(CALL),now)
@@ -216,7 +226,7 @@ final class BodyanJobs {
             if (balance>Long.MAX_VALUE-100L*SALE) { hint(p,"Достигнут предел баланса"); return; }
             balance+=100L*SALE;
             next.putInt("rep_MARKET",DeliveryRules.reputation(next.getInt("rep_MARKET"),TRUST));
-            next.putLong(DEBT,now+DELAY);
+            schedulePenalty(next,now+DELAY);
             notice="Сделка со Спектром • $35 • +10 реп.";
         } else if (selection.answer()==2) {
             var photo=new ItemStack(QuestItem.OLD_PHOTO.item());
@@ -228,7 +238,7 @@ final class BodyanJobs {
             }
             notice="Компромат на Спектра • Фотография мамы (ПКМ) и электронная плата";
         } else return;
-        Contracts.recordCompletion(next,"quiet",run,now);
+        Contracts.recordAlternative(next,"quiet",run,now);
         Contracts.remove(next,"quiet");
         next.putString("quietOutcome",selection.answer()==0?"Спектр • $35 • +10 реп.":"Свёрток вскрыт • без оплаты");
         Contracts.save(p,next,plan,balance,notice);

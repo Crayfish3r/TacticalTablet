@@ -49,6 +49,9 @@ public final class Contracts {
         long period = Long.MIN_VALUE;
         long nextRequest;
         long retryExpiryAt;
+        long retryPenaltyAt;
+        long retryStocksAt;
+        long stockVerificationUntil;
         long nextSaveNotice;
         long portPaymentUntil;
         long reserveUntil;
@@ -70,11 +73,13 @@ public final class Contracts {
         book = ContractConfig.load(e.getServer());
         FieldLoot.load();
         Market.start(e.getServer());
+        Antennas.start(e.getServer());
         PortStore.load(e.getServer());
     }
 
     @SubscribeEvent
     public static void stop(ServerStoppedEvent e) {
+        Antennas.stop();
         Market.stop();
         FieldWork.clear();
         sessions.clear();
@@ -93,7 +98,8 @@ public final class Contracts {
     public static void login(PlayerEvent.PlayerLoggedInEvent e) {
         if (e.getEntity() instanceof ServerPlayer p && !(p instanceof FakePlayer) && book != null) {
             long now=System.currentTimeMillis();
-            if (!PlayerWallet.initialize(p) || !Delivery.migrate(p) || !startSchedule(p,now)) {
+            if (!PlayerWallet.initialize(p) || !Delivery.migrate(p) || !startSchedule(p,now)
+                    || !FieldWork.migrate(p,now)) {
                 p.sendSystemMessage(Component.literal("Не удалось сохранить журнал. Перезайдите после проверки диска."));
                 return;
             }
@@ -101,6 +107,8 @@ public final class Contracts {
             sessions.put(p.getUUID(), new Session());
             FieldWork.join(p);
             Waypoints.sync(p);
+            if (!BodyanJobs.settlePenalty(p,now)) sessions.get(p.getUUID()).retryPenaltyAt=now+10000;
+            if (!BodyanJobs.migrateStocks(p,PlayerWallet.journal(p))) sessions.get(p.getUUID()).retryStocksAt=now+10000;
             var stage=Delivery.stage(PlayerWallet.journal(p));
             if (settleExpired(p,now)==Settlement.UNCHANGED)
                 sync(p,stage==DeliveryRules.Stage.INTRO ? "Холм • Загляни к Бодяну за работой. ПКМ — разговор, Shift + ПКМ — магазин" : "");
@@ -158,17 +166,30 @@ public final class Contracts {
     }
 
     static void remove(CompoundTag journal, String id) {
+        if (FIELD.contains(id)) {
+            var run=journal.getCompound("active").getCompound(id);
+            for (String key:FieldWork.SCANS) {
+                var scan=journal.getCompound(key);
+                if (id.equals(scan.getString("job")) && run.hasUUID(Antennas.ATTEMPT)
+                        && scan.hasUUID(Antennas.ATTEMPT)
+                        && run.getUUID(Antennas.ATTEMPT).equals(scan.getUUID(Antennas.ATTEMPT))) journal.remove(key);
+            }
+        }
         journal.getCompound("active").remove(id);
         if (id.equals(journal.getString("track"))) journal.remove("track");
     }
 
-    private static void accept(CompoundTag journal, Job job, long now) {
+    private static boolean accept(ServerPlayer p,CompoundTag journal, Job job, long now) {
         var active = journal.getCompound("active");
         var run = new CompoundTag();
         run.putLong("until",now+MINUTE*job.duration());
         if (job.id().equals("quiet")) journal.remove("quietOutcome");
-        if (job.id().equals("stocks")) journal.remove("stocksOutcome");
+        if (job.id().equals("stocks")) {
+            if (!StockBatch.bind(p.serverLevel(),run,false)) return false;
+            journal.remove("stocksOutcome");
+        }
         if (ContractBook.FIELD.contains(job.id()) && !job.id().equals(FieldWork.EVENT)) {
+            run.putUUID(Antennas.ATTEMPT,UUID.randomUUID());
             var route=FieldRules.route(java.util.concurrent.ThreadLocalRandom.current());
             run.putInt("roofIndex",route.start());
             run.putInt("cacheIndex",route.cache());
@@ -177,6 +198,7 @@ public final class Contracts {
         active.put(job.id(),run);
         journal.put("active",active);
         journal.putString("track",job.id());
+        return true;
     }
 
     private static void error(ServerPlayer p, String message) {
@@ -185,14 +207,18 @@ public final class Contracts {
     }
 
     static boolean save(ServerPlayer p, CompoundTag next, InventoryPlan plan, long balance, String notice) {
-        return save(p,next,plan,balance,notice,List.of());
+        return save(p,next,plan,balance,notice,List.of(),null);
+    }
+
+    static boolean saveField(ServerPlayer p, CompoundTag next, InventoryPlan plan, String notice, Antennas.Change change) {
+        return save(p,next,plan,PlayerWallet.balance(p),notice,List.of(),change);
     }
 
     private static boolean save(ServerPlayer p, CompoundTag next, InventoryPlan plan, long balance, String notice,
-                                List<Shop.Station> missed) {
+                                List<Shop.Station> missed,Antennas.Change change) {
         var oldLease=Market.port();
         var oldPressure=Market.pressure();
-        if (!Market.commit(p,plan.changes(),balance,next,null,missed)) {
+        if (!Antennas.commit(p,next,change,()->Market.commit(p,plan.changes(),balance,next,null,missed))) {
             var session=sessions.get(p.getUUID());
             long now=System.currentTimeMillis();
             if (session==null || now>=session.nextSaveNotice) {
@@ -303,7 +329,10 @@ public final class Contracts {
             long fee=100L*ContractBook.fee(job.id());
             if (PlayerWallet.balance(p)<fee) { error(p,"Недостаточно денег за частоту"); return; }
             if (!DocJobs.available(job)) { error(p,"Для заказа нужны медикаменты Modern Damage Control"); return; }
-            accept(journal,job,now);
+            if (!accept(p,journal,job,now)) {
+                error(p,"Сейчас нет подтверждённой партии в Порту. Загляните позже.");
+                return;
+            }
             if (job.id().equals(Pressure.ID) && !Pressure.issue(p,journal,plan,false)) return;
             if (portJob(job) && !PortStore.issue(p,journal,plan)) return;
             journal.remove("kept_"+job.id());
@@ -319,6 +348,11 @@ public final class Contracts {
         switch (request.action()) {
             case CANCEL -> {
                 if (job.story()) return;
+                if (job.id().equals("stocks")) {
+                    var state=StockBatch.state(p.serverLevel(),run);
+                    if (state==StockBatch.State.VERIFYING) { error(p,"Партия ещё проверяется"); return; }
+                    if (state==StockBatch.State.INTERRUPTED) { closeStocks(p,journal,run,now); return; }
+                }
                 if (portJob(job)) PortStore.returned(p,journal,plan,false);
                 Pressure.takeNote(p,run,plan);
                 consumeCargo(p,run,plan);
@@ -384,6 +418,19 @@ public final class Contracts {
                               InventoryPlan plan, long now) {
         if (expired(job,run,now)) return;
         if (!job.id().equals(FieldWork.EVENT) && completed(journal,job,rotationAt(now))) return;
+        BodyanRules.Report report=null;
+        if (job.id().equals("stocks") && !StockBatch.legacyDone(run)) {
+            var state=StockBatch.state(p.serverLevel(),run);
+            if (state==StockBatch.State.VERIFYING) { error(p,"Партия ещё проверяется"); return; }
+            int counted=StockBatch.seen(run).cardinality();
+            int total=run.getLongArray("batch").length;
+            if (counted>0) report=BodyanRules.report(counted,total);
+            if (state==StockBatch.State.INTERRUPTED && (report==null || report.reputation()<0)) {
+                closeStocks(p,journal,run,now);
+                return;
+            }
+            if (report==null) { error(p,"Сначала посчитайте хотя бы один ящик"); return; }
+        }
         var step = objective(job,run,run.getInt("step"));
         Pressure.takeNote(p,run,plan);
         if (step != null && (!step.delivery() || delivery(p,step,plan,run) < step.count())) {
@@ -408,7 +455,6 @@ public final class Contracts {
             }
         }
         if (!PlayerWallet.initialize(p)) { error(p,"Не удалось открыть кошелёк"); return; }
-        var report=job.id().equals("stocks") && run.contains("batch") ? BodyanJobs.result(run) : null;
         var medicines=pharmacy?DocJobs.result(run):null;
         boolean oldPharmacy=job.id().equals("pharmacy") && !pharmacy;
         int dollars=job.dollars(), reputation=job.reputation();
@@ -426,6 +472,7 @@ public final class Contracts {
         int old = journal.getInt(key);
         int rep = DeliveryRules.reputation(old,reputation);
         journal.putInt(key,rep);
+        if (job.id().equals("quiet") || job.id().equals("stocks")) journal.remove("kept_"+job.id());
         recordCompletion(journal,job.id(),run,now);
         var oldStory=TrustStory.state(journal);
         if (report==null || dollars>0) TrustStory.order(journal,job.trader(),now);
@@ -449,6 +496,20 @@ public final class Contracts {
 
     static void recordCompletion(CompoundTag journal,String id,CompoundTag run,long now) {
         journal.putLong("done_"+id,id.equals(FieldWork.EVENT)?run.getLong("event"):rotationAt(now));
+    }
+
+    // Market and People already exclude kept_* outcomes from supply and completed deliveries.
+    static void recordAlternative(CompoundTag journal,String id,CompoundTag run,long now) {
+        if (!journal.contains("completedCount")) journal.putInt("completedCount",People.contracts(journal));
+        recordCompletion(journal,id,run,now);
+        journal.putBoolean("kept_"+id,true);
+    }
+
+    private static void closeStocks(ServerPlayer p,CompoundTag journal,CompoundTag run,long now) {
+        recordAlternative(journal,"stocks",run,now);
+        remove(journal,"stocks");
+        journal.putString("stocksOutcome","Партия недоступна • без выплаты и штрафа");
+        commit(p,journal,new InventoryPlan(p.getInventory()),"Партия недоступна • заказ закрыт без выплаты и штрафа");
     }
 
     public static void markFound(ItemStack stack) {
@@ -748,7 +809,11 @@ public final class Contracts {
         long now = System.currentTimeMillis();
         sessions.get(p.getUUID()).doc.tick(p,now);
         if (p.tickCount%10!=0) return;
-        boolean rotated = sessions.get(p.getUUID()).period != rotationAt(now);
+        var session=sessions.get(p.getUUID());
+        boolean rotated = session.period != rotationAt(now);
+        if (now>=session.retryPenaltyAt && !BodyanJobs.settlePenalty(p,now)) session.retryPenaltyAt=now+10000;
+        if (now>=session.retryStocksAt && !BodyanJobs.migrateStocks(p,PlayerWallet.journal(p)))
+            session.retryStocksAt=now+10000;
         if (settleExpired(p,now)==Settlement.SAVED) return;
         BodyanJobs.tick(p,now);
         FieldWork.tick(p,now);
@@ -801,7 +866,15 @@ public final class Contracts {
         // complete during the retry interval, so retaining a failed inventory plan is unsafe.
         var current=PlayerWallet.journal(p);
         var active=current.getCompound("active");
-        var overdue=active.getAllKeys().stream().filter(id->expired(book.find(id),active.getCompound(id),now)).toList();
+        var overdue=new ArrayList<>(active.getAllKeys().stream()
+                .filter(id->expired(book.find(id),active.getCompound(id),now)).toList());
+        // A player can reconnect before the port survey finishes. Delay only this
+        // settlement, without extending eligibility to count crates or claim a reward.
+        if (overdue.contains("stocks")
+                && StockBatch.state(p.serverLevel(),active.getCompound("stocks"))==StockBatch.State.VERIFYING) {
+            if (session.stockVerificationUntil==0) session.stockVerificationUntil=now+MINUTE;
+            if (now<session.stockVerificationUntil) overdue.remove("stocks");
+        } else session.stockVerificationUntil=0;
         boolean training=Delivery.expired(current,now);
         var trust=TrustStory.state(current);
         boolean personal=trust.running() && TrustStory.expired(current,now);
@@ -818,7 +891,9 @@ public final class Contracts {
             consumeCargo(p,run,plan);
             DocJobs.cancel(p,run,plan);
             remove(next,id);
-            if (id.equals(FieldWork.EVENT) && run.getInt("step")<2) notices.add("Сигнал общего эфира погас");
+            if (id.equals("stocks") && StockBatch.state(p.serverLevel(),run)!=StockBatch.State.AVAILABLE)
+                notices.add("Партия недоступна • заказ закрыт без штрафа");
+            else if (id.equals(FieldWork.EVENT) && run.getInt("step")<2) notices.add("Сигнал общего эфира погас");
             else if (job!=null && deadlinePassed(run.getLong("until"),now))
                 notices.add(miss(next,Shop.Station.valueOf(job.trader()),job.title(),missed));
             else notices.add("Контракт больше недоступен");
@@ -836,7 +911,7 @@ public final class Contracts {
         String notice=notices.get(0);
         if (next.getBoolean(PortStore.DEBT) && !current.getBoolean(PortStore.DEBT)) notice+=" • Долг Бодяну $30";
         if (notices.size()>1) notice+=" • ещё "+(notices.size()-1);
-        if (!save(p,next,plan,PlayerWallet.balance(p),notice,missed)) {
+        if (!save(p,next,plan,PlayerWallet.balance(p),notice,missed,null)) {
             session.retryExpiryAt=System.currentTimeMillis()+EXPIRY_RETRY_MS;
             return Settlement.SAVE_FAILED;
         }
@@ -866,6 +941,9 @@ public final class Contracts {
                 && consumeCargo(p,run,null) && (!run.hasUUID(PortStore.KEY) || PortStore.card(p,run)>=0);
         boolean pharmacy=job.id().equals("pharmacy");
         if (ready && pharmacy && run.hasUUID(DocRules.KEY)) ready=DocJobs.handIn(p,run,null);
+        var stocks=running && job.id().equals("stocks") ? StockBatch.state(p.serverLevel(),run) : null;
+        if (stocks==StockBatch.State.INTERRUPTED) ready=true;
+        if (stocks==StockBatch.State.VERIFYING) ready=false;
         var status = done ? Status.DONE : ready ? Status.READY : running ? Status.ACTIVE : Status.OFFER;
         var lines = new ArrayList<String>();
         for (Step step : job.steps()) {
@@ -925,8 +1003,18 @@ public final class Contracts {
         if (job.id().equals("stocks")) {
             if (done && journal.contains("stocksOutcome")) reward=journal.getString("stocksOutcome");
             else if (!done && !(ready && !run.contains("batch"))) reward="До $50 и +20 реп. • возможен штраф";
-            if (running && run.contains("batch"))
-                lines.set(0,"Посчитано: "+count+" • продолжить подсчёт или сдать Бодяну");
+            if (stocks==StockBatch.State.VERIFYING) lines.set(0,"Проверяем партию в Порту");
+            else if (running && run.contains("batch")) {
+                int total=run.getLongArray("batch").length;
+                int seen=StockBatch.seen(run).cardinality();
+                boolean interrupted=stocks==StockBatch.State.INTERRUPTED;
+                var earned=seen>0?BodyanRules.report(seen,total):null;
+                if (interrupted && (earned==null || earned.reputation()<0)) reward="Без выплаты и штрафа";
+                else if (earned!=null) reward="$"+earned.dollars()+" • "+(earned.reputation()>0?"+":"")
+                        +earned.reputation()+" реп."+(earned.gift()?" • "+SupplyRules.Bonus.BAR.title:"");
+                lines.set(0,"Посчитано "+seen+"/"+total+(interrupted?" • часть партии недоступна, можно закрыть без штрафа"
+                        :" • Shift + ПКМ пустой рукой"+(seen>0?" или сдать Бодяну":"")));
+            }
             if (!ready && !done) pin=new Point(120,214,51);
         }
         if (job.id().equals("quiet")) {
@@ -997,7 +1085,7 @@ public final class Contracts {
             if (FieldWork.contractCount(active) >= 3 || active.contains(id)
                     || completed(journal,job,rotationAt(System.currentTimeMillis()))) return false;
             if (!DocJobs.available(job)) return false;
-            accept(journal,job,System.currentTimeMillis());
+            if (!accept(p,journal,job,System.currentTimeMillis())) return false;
             if (id.equals(Pressure.ID) && !Pressure.issue(p,journal,plan,true)) return false;
             if (portJob(job) && !PortStore.issue(p,journal,plan)) return false;
         } else {

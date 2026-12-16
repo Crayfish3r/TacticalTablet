@@ -27,14 +27,19 @@ final class FieldWork {
             new BlockPos(-556,63,-92),new BlockPos(-37,69,-465),new BlockPos(-612,63,-71),new BlockPos(36,67,-456));
     private static final Point ROOF=new Point(-1,-275,12), CLINIC=new Point(-147,132,11);
     private static final String SCAN="radioScan", BROADCAST_SCAN="broadcastScan", PERSONAL_SCAN="personalScan";
+    static final List<String> SCANS=List.of(SCAN,BROADCAST_SCAN,PERSONAL_SCAN);
+    private static final long SEARCH_MS=18_000;
     private static BlockPos point(FieldRules.Site site) { return new BlockPos(site.x(),site.y(),site.z()); }
     private static final Map<UUID,Long> notices=new HashMap<>();
+    private static final Map<UUID,Long> retryBroadcast=new HashMap<>(),retryPersonal=new HashMap<>();
     private FieldWork() {}
 
     static void leave(ServerPlayer p) {
         notices.remove(p.getUUID());
+        retryBroadcast.remove(p.getUUID());
+        retryPersonal.remove(p.getUUID());
     }
-    static void clear() { notices.clear(); }
+    static void clear() { notices.clear(); retryBroadcast.clear(); retryPersonal.clear(); }
     static void join(ServerPlayer p) { notices.put(p.getUUID(),0L); }
     static void sound(ServerPlayer p,RegistryObject<SoundEvent> s) {
         p.playNotifySound(s.get(),SoundSource.PLAYERS,0.65f,1);
@@ -57,6 +62,69 @@ final class FieldWork {
     static String scanKey(CompoundTag journal,boolean shared) {
         if (journal.contains(SCAN) && shared==EVENT.equals(journal.getCompound(SCAN).getString("job"))) return SCAN;
         return shared?BROADCAST_SCAN:PERSONAL_SCAN;
+    }
+
+    /** Old scans have no installation identity. Keep their original NBT and only adopt
+     * a searching block after checking the route, time window and current attempt. */
+    static boolean migrate(ServerPlayer p,long now) {
+        var original=PlayerWallet.journal(p);
+        var active=original.getCompound("active");
+        boolean runs=FIELD.stream().anyMatch(id->active.contains(id) && !active.getCompound(id).hasUUID(Antennas.ATTEMPT));
+        boolean scans=SCANS.stream().anyMatch(key->original.contains(key) && !original.getCompound(key).hasUUID(Antennas.ID));
+        if (!runs && !scans) return true;
+        var journal=original.copy();
+        var backup=new CompoundTag();
+        var entries=Antennas.snapshot();
+        var level=p.serverLevel();
+        for (var candidate:p.server.getAllLevels()) if (CityBoundaries.isLesetsk(candidate)) level=candidate;
+        for (String id:FIELD) {
+            if (!active.contains(id) || active.getCompound(id).hasUUID(Antennas.ATTEMPT)) continue;
+            backup.put(id,active.getCompound(id).copy());
+            journal.getCompound("active").getCompound(id).putUUID(Antennas.ATTEMPT,UUID.randomUUID());
+        }
+        for (String key:SCANS) {
+            if (!original.contains(key)) continue;
+            var old=original.getCompound(key);
+            if (old.hasUUID(Antennas.ID)) continue;
+            backup.put(key,original.get(key).copy());
+            journal.remove(key);
+            var id=old.getString("job");
+            boolean shared=EVENT.equals(id);
+            if (!FIELD.contains(id) || !key.equals(scanKey(original,shared)) || old.contains(Antennas.ID)
+                    || old.contains(Antennas.ATTEMPT) || !old.contains("at",net.minecraft.nbt.Tag.TAG_LONG)
+                    || !old.contains("ready",net.minecraft.nbt.Tag.TAG_LONG)) continue;
+            var pos=BlockPos.of(old.getLong("at"));
+            var site=Antennas.Site.of(level,pos);
+            if (entries.live().values().stream().anyMatch(a->a.site().equals(site))) continue;
+            long start=old.getLong("ready")-SEARCH_MS;
+            long air=old.getLong("air");
+            var run=journal.getCompound("active").getCompound(id);
+            if (start<=0 || start>now || level.isOutsideBuildHeight(pos)) continue;
+            if (shared) {
+                if (air==0 || air!=event(now) || air!=event(start) || run.getLong("event")==air
+                        || !FieldRules.listens(air,pos.getX(),pos.getY(),pos.getZ())) continue;
+            } else {
+                var job=Contracts.book.find(id);
+                if (air!=0 || !active.contains(id) || active.getCompound(id).contains(Antennas.ATTEMPT)
+                        || run.getInt("step")!=0 || Contracts.expired(job,run,now)
+                        || start<run.getLong("until")-job.duration()*MINUTE) continue;
+                if (run.contains("roofIndex")) {
+                    int roof=run.getInt("roofIndex");
+                    if (roof<0 || roof>=FieldRules.STARTS.size()
+                            || !FieldRules.STARTS.get(roof).covers(pos.getX(),pos.getY(),pos.getZ())) continue;
+                } else if (COLD.equals(id) || pos.getY()<75
+                        || !"TISHINA".equals(CityBoundaries.contractArea(level,pos.getX(),pos.getZ()))) continue;
+            }
+            var a=new Antennas.Installation(UUID.randomUUID(),p.getUUID(),site,id,
+                    shared?UUID.randomUUID():run.getUUID(Antennas.ATTEMPT),Antennas.Phase.SEARCHING,
+                    old.getLong("ready"),level.getGameTime()+Antennas.SEARCH_TICKS,
+                    shared?air*HOUR+WINDOW:run.getLong("until"),air,true);
+            entries.live().put(a.id(),a);
+            journal.put(key,a.scan());
+        }
+        if (!journal.contains("fieldBefore052")) journal.put("fieldBefore052",backup);
+        return Antennas.transact(p,journal,entries,null,
+                ()->PlayerWallet.commit(p,Map.of(),PlayerWallet.balance(p),journal));
     }
 
     static void broadcast(List<Card> cards,CompoundTag journal,long now) {
@@ -144,16 +212,7 @@ final class FieldWork {
         var level=p.serverLevel();
         var state=level.getBlockState(pos);
         if (p.isShiftKeyDown() && state.is(Utopia.PLACED_ANTENNA.get()) && !state.getValue(FieldBlock.LOCKED)) {
-            var plan=new InventoryPlan(p.getInventory());
-            if (!plan.add(new ItemStack(Utopia.RECEIVER.get()))) {
-                hint(p,"Освободите место для антенны");
-                return true;
-            }
-            if (level.removeBlock(pos,false)
-                    && !Contracts.save(p,journal.copy(),plan,PlayerWallet.balance(p),"Антенна возвращена")
-                    && level.setBlock(pos,state,Block.UPDATE_ALL)) {
-                level.scheduleTick(pos,Utopia.PLACED_ANTENNA.get(),3000);
-            }
+            Antennas.pickup(p,pos);
             return true;
         }
         if (hand.is(Utopia.PACKAGE.get()) && p.isShiftKeyDown()) return open(p);
@@ -185,31 +244,28 @@ final class FieldWork {
                 return true;
             }
             boolean working=shared || personal;
-            var block=working?Utopia.ANTENNA.get():Utopia.PLACED_ANTENNA.get();
-            if (!PlayerWallet.initialize(p) || !level.setBlock(at,block.defaultBlockState(),Block.UPDATE_ALL)) return true;
+            if (!PlayerWallet.initialize(p)) return true;
             var next=journal.copy();
             var plan=new InventoryPlan(p.getInventory());
             plan.set(p.getInventory().selected,hand.copyWithCount(hand.getCount()-1));
+            if (working && !shared && !run.hasUUID(Antennas.ATTEMPT)) return true;
+            var installation=new Antennas.Installation(UUID.randomUUID(),p.getUUID(),Antennas.Site.of(level,at),
+                    shared?EVENT:working?id:"",working && !shared?run.getUUID(Antennas.ATTEMPT):UUID.randomUUID(),
+                    working?Antennas.Phase.SEARCHING:Antennas.Phase.IDLE,working?now+SEARCH_MS:0,
+                    level.getGameTime()+(working?Antennas.SEARCH_TICKS:Antennas.PROP_TICKS),
+                    shared?air*HOUR+WINDOW:working?run.getLong("until"):0,shared?air:0,false);
             if (working) {
-                var scan=new CompoundTag();
-                scan.putLong("at",at.asLong());
-                scan.putLong("ready",now+18000);
-                scan.putString("job",shared?EVENT:id);
-                scan.putLong("air",shared?air:0);
-                next.put(key,scan);
+                next.put(key,installation.scan());
                 if (shared) next.putString("track",AD);
             }
-            if (!Contracts.save(p,next,plan,PlayerWallet.balance(p),working?"Приём • вернитесь к антенне через 18 с":"Нет сигнала • Shift + ПКМ — забрать антенну")) {
-                level.removeBlock(at,false);
-                return true;
-            }
-            level.scheduleTick(at,block,working?36000:3000);
-            if (working) sound(p,Utopia.SCAN);
+            if (Contracts.saveField(p,next,plan,working?"Приём • вернитесь к антенне через 18 с":
+                    "Нет сигнала • Shift + ПКМ — забрать антенну",new Antennas.Change(installation,null))
+                    && working) sound(p,Utopia.SCAN);
             return true;
         }
         if (id.equals(COLD) && !run.contains("roofIndex") && run.getInt("step")==0 && CLINIC.contains(pos.getX(),pos.getZ())
                 && !Contracts.expired(Contracts.book.find(id),run,now) && hand.isEmpty() && p.isShiftKeyDown()) {
-            lock(p,id,0,null);
+            lock(p,id,null,null);
             return true;
         }
         if (level.getBlockState(pos).is(Utopia.CARGO.get())) {
@@ -232,57 +288,54 @@ final class FieldWork {
             if (air!=0) sound(p,Utopia.EVENT);
             Contracts.sync(p,air!=0?"Открытый эфир • «Тишина» • сигнал доступен всем":old==null?"":"Эфир закрыт");
         }
-        updateScan(p,now,air,true);
-        updateScan(p,now,air,false);
+        updateScan(p,now,true);
+        updateScan(p,now,false);
         var active=PlayerWallet.journal(p).getCompound("active");
         updateCargo(p,EVENT,active.getCompound(EVENT),now);
         var id=current(active);
         if (!id.isEmpty()) updateCargo(p,id,active.getCompound(id),now);
     }
 
-    private static void updateScan(ServerPlayer p,long now,long air,boolean shared) {
+    private static void updateScan(ServerPlayer p,long now,boolean shared) {
         var journal=PlayerWallet.journal(p);
         String key=scanKey(journal,shared);
-        if (journal.contains(key)) {
-            var scan=journal.getCompound(key);
-            if (shared!=EVENT.equals(scan.getString("job"))) return;
-            var level=p.serverLevel();
-            var active=journal.getCompound("active");
-            var pos=BlockPos.of(scan.getLong("at"));
-            String job=scan.getString("job");
-            // Let expiry commit first. Otherwise a failed settlement also retries scan
-            // cleanup against the same journal every ten ticks.
-            if (!shared && active.contains(job)
-                    && Contracts.expired(Contracts.book.find(job),active.getCompound(job),now)) return;
-            boolean valid=shared?air!=0 && air==scan.getLong("air"):
-                    active.contains(job) && active.getCompound(job).getInt("step")==0;
-            boolean loaded=level.hasChunkAt(pos);
-            if (!valid || loaded && !level.getBlockState(pos).is(Utopia.ANTENNA.get())) {
-                var next=journal.copy();
-                next.remove(key);
-                if (Contracts.save(p,next,new InventoryPlan(p.getInventory()),PlayerWallet.balance(p),"Сигнал недоступен")
-                        && loaded && level.getBlockState(pos).is(Utopia.ANTENNA.get())) level.removeBlock(pos,false);
-                return;
-            }
-            long left=scan.getLong("ready")-now;
-            if (left>0) hint(p,"Поиск сигнала • "+((left+999)/1000)+" с");
-            else if (!loaded || !pos.closerToCenterThan(p.position(),7) || p.containerMenu!=p.inventoryMenu) {
-                if (p.tickCount%60==0 || left>-600) {
-                    hint(p,"Проверьте результат сигнала • "+pos.toShortString());
-                    Contracts.sync(p,"");
-                }
-            } else if (lock(p,job,scan.getLong("air"),key)) {
-                level.setBlock(pos,Utopia.PLACED_ANTENNA.get().defaultBlockState().setValue(FieldBlock.LOCKED,true),Block.UPDATE_ALL);
-                level.scheduleTick(pos,Utopia.PLACED_ANTENNA.get(),3000);
-            }
+        if (!journal.contains(key)) return;
+        var retries=shared?retryBroadcast:retryPersonal;
+        if (now<retries.getOrDefault(p.getUUID(),0L)) return;
+        var scan=journal.getCompound(key);
+        var a=Antennas.find(p,scan);
+        var level=p.serverLevel();
+        var active=journal.getCompound("active");
+        String job=scan.getString("job");
+        if (!shared && active.contains(job)
+                && Contracts.expired(Contracts.book.find(job),active.getCompound(job),now)) return;
+        boolean valid=a!=null && a.current(journal,now) && a.expires()>level.getGameTime()
+                && a.site().dimension().equals(level.dimension().location().toString());
+        if (!valid || !Antennas.reconcile(level,a)) {
+            var next=journal.copy();
+            next.remove(key);
+            if (!Contracts.save(p,next,new InventoryPlan(p.getInventory()),PlayerWallet.balance(p),"Сигнал недоступен"))
+                retries.put(p.getUUID(),now+10000);
+            return;
         }
+        var pos=a.site().pos();
+        long left=a.ready()-now;
+        if (left>0) hint(p,"Поиск сигнала • "+((left+999)/1000)+" с");
+        else if (!Antennas.present(level,a) || !pos.closerToCenterThan(p.position(),7)
+                || p.containerMenu!=p.inventoryMenu) {
+            if (p.tickCount%60==0 || left>-600) {
+                hint(p,"Проверьте результат сигнала • "+pos.toShortString());
+                Contracts.sync(p,"");
+            }
+        } else if ((!shared || !active.contains(EVENT)) && !lock(p,job,a,key))
+            retries.put(p.getUUID(),now+10000);
     }
 
     private static void updateCargo(ServerPlayer p,String id,CompoundTag run,long now) {
         if (run.getInt("step")!=1 || Contracts.expired(Contracts.book.find(id),run,now)) return;
         var level=p.serverLevel();
         var pos=target(run);
-        if (!pos.closerToCenterThan(p.position(),28) || !level.hasChunkAt(pos)) return;
+        if (!pos.closerToCenterThan(p.position(),28) || !Antennas.loaded(level,pos)) return;
         if (level.isEmptyBlock(pos) && level.getBlockState(pos.below()).isFaceSturdy(level,pos.below(),Direction.UP)
                 && level.isUnobstructed(Utopia.CARGO.get().defaultBlockState(),pos,net.minecraft.world.phys.shapes.CollisionContext.empty())) {
             if (level.setBlock(pos,Utopia.CARGO.get().defaultBlockState(),Block.UPDATE_ALL)) level.scheduleTick(pos,Utopia.CARGO.get(),600);
@@ -293,15 +346,19 @@ final class FieldWork {
         }
     }
 
-    private static boolean lock(ServerPlayer p,String id,long air,String scanKey) {
+    private static boolean lock(ServerPlayer p,String id,Antennas.Installation antenna,String scanKey) {
         var j=PlayerWallet.journal(p).copy();
         var plan=new InventoryPlan(p.getInventory());
         var active=j.getCompound("active");
+        long now=System.currentTimeMillis();
+        long air=antenna==null?0:antenna.air();
+        if (antenna!=null && (!antenna.current(j,now) || antenna.ready()>now
+                || !Antennas.present(p.serverLevel(),antenna))) return false;
         if (id.equals(EVENT)) {
-            long now=System.currentTimeMillis();
             if (air==0 || air!=event(now) || active.contains(EVENT)) return false;
             var fresh=new CompoundTag();
             fresh.putLong("event",air);
+            fresh.putUUID(Antennas.ATTEMPT,antenna.attempt());
             fresh.putLong("until",now+Contracts.book.find(EVENT).duration()*MINUTE);
             j.remove("kept_"+EVENT);
             active.put(id,fresh);
@@ -316,7 +373,8 @@ final class FieldWork {
         if (id.equals(EVENT)) run.putInt("airCargo",FieldRules.cargo(air));
         run.putInt("step",1);
         j.putString("track",id);
-        if (!Contracts.save(p,j,plan,PlayerWallet.balance(p),"Метка груза • "+target(run).toShortString())) return false;
+        var change=antenna==null?null:new Antennas.Change(antenna.locked(p.serverLevel().getGameTime()),null);
+        if (!Contracts.saveField(p,j,plan,"Метка груза • "+target(run).toShortString(),change)) return false;
         sound(p,id.equals(COLD)?Utopia.BEEP:Utopia.LOCKED);
         return true;
     }
@@ -325,6 +383,9 @@ final class FieldWork {
         var j=PlayerWallet.journal(p).copy();
         var run=j.getCompound("active").getCompound(id);
         var plan=new InventoryPlan(p.getInventory());
+        if (!canTake(id,run,pos,System.currentTimeMillis()) || !p.serverLevel().getBlockState(pos).is(Utopia.CARGO.get())) return;
+        if (id.equals(EVENT) && run.getLong("event")<=j.getLong("radioWin")) return;
+        var physical=p.serverLevel().getBlockEntity(pos);
         var cargo=new ItemStack(Utopia.PACKAGE.get());
         UUID token=UUID.randomUUID();
         cargo.getOrCreateTag().putUUID(TOKEN,token);
@@ -336,7 +397,8 @@ final class FieldWork {
         if (id.equals(EVENT)) j.putLong("radioWin",run.getLong("event"));
         if (Contracts.save(p,j,plan,PlayerWallet.balance(p),id.equals(COLD)?"Термоконтейнер • доставь Доку":
                 "Сдай заказчику или вскрой сам • Shift + ПКМ с грузом")) {
-            p.serverLevel().removeBlock(pos,false);
+            if (p.serverLevel().getBlockState(pos).is(Utopia.CARGO.get())
+                    && p.serverLevel().getBlockEntity(pos)==physical) p.serverLevel().removeBlock(pos,false);
             sound(p,Utopia.BEEP);
         }
     }
@@ -359,8 +421,7 @@ final class FieldWork {
         for (var item:FieldLoot.roll(net.minecraft.util.RandomSource.create(run.getUUID(TOKEN).getLeastSignificantBits()),false)) {
             if (!plan.add(item)) { hint(p,"Освободи три слота"); return true; }
         }
-        j.getCompound("active").remove(id);
-        if (id.equals(j.getString("track"))) j.remove("track");
+        Contracts.remove(j,id);
         Contracts.recordCompletion(j,id,run,System.currentTimeMillis());
         j.putBoolean("kept_"+id,true);
         if (Contracts.save(p,j,plan,PlayerWallet.balance(p),"Пломба сорвана • содержимое твоё, выплаты не будет")) sound(p,Utopia.ALT);

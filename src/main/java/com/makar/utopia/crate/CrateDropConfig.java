@@ -7,6 +7,7 @@ import net.minecraftforge.common.ForgeConfigSpec;
 
 public final class CrateDropConfig {
     public static final ForgeConfigSpec SPEC;
+    static final ForgeConfigSpec.IntValue DEATH_LIFETIME_MINUTES;
 
     static {
         var builder = new ForgeConfigSpec.Builder();
@@ -15,6 +16,11 @@ public final class CrateDropConfig {
         for (Zone zone : Zone.values()) {
             zone.limit = builder.defineInRange(zone.id, zone.defaultLimit, 0, Integer.MAX_VALUE);
         }
+        builder.pop();
+        builder.push("deathCrates");
+        DEATH_LIFETIME_MINUTES=builder.comment("Non-empty death crate lifetime in server game minutes. "
+                        +"0 disables this limit. Empty crates still disappear after three minutes.")
+                .defineInRange("maxLifetimeMinutes",60,0,Integer.MAX_VALUE);
         builder.pop();
         SPEC = builder.build();
     }

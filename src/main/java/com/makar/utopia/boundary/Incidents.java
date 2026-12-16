@@ -319,6 +319,14 @@ public final class Incidents {
         };
     }
 
+    public record Supply(UUID id,List<Long> boxes) {}
+
+    public static Supply supply(ServerLevel level) {
+        var a=active;
+        return a!=null && a.level==level && a.state.phase==Phase.SUPPLY
+                ? new Supply(a.state.id,List.copyOf(a.state.boxes)) : null;
+    }
+
     public static boolean collect(ServerPlayer player,BlockPos pos,boolean pry) {
         var a=active;
         if (a==null || a.failed || a.level!=player.level() || a.state.phase!=Phase.SUPPLY
@@ -353,8 +361,9 @@ public final class Incidents {
             var target=block.defaultBlockState();
             target=target.setValue(com.makar.utopia.crate.PineCrate.OPEN,
                     (Market.collected(state.id)&(1L<<state.boxes.indexOf(key)))!=0);
-            if (level.getBlockState(p)==target) continue;
-            if ((!level.isEmptyBlock(p) && !level.getBlockState(p).is(block)) || !level.setBlockAndUpdate(p,target)) return false;
+            if (level.getBlockState(p)!=target && ((!level.isEmptyBlock(p) && !level.getBlockState(p).is(block))
+                    || !level.setBlockAndUpdate(p,target))) return false;
+            com.makar.utopia.crate.PineCrate.shipment(level,p,state.id);
         }
         return true;
     }

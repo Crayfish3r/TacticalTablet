@@ -5,11 +5,11 @@ import com.makar.utopia.boundary.Polygon.Point;
 
 import java.util.List;
 
-final class BodyanRules {
+public final class BodyanRules {
     private BodyanRules() {}
 
-    static final int MIN_X=111, MAX_X=129, MIN_Z=164, MAX_Z=264;
-    static boolean port(int x,int z) {
+    public static final int MIN_X=111, MAX_X=129, MIN_Z=164, MAX_Z=264;
+    public static boolean port(int x,int z) {
         return x>=MIN_X && x<=MAX_X && z>=MIN_Z && z<=MAX_Z;
     }
 

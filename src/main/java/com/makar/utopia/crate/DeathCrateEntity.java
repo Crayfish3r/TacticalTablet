@@ -7,6 +7,7 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.InteractionHand;
@@ -38,6 +39,9 @@ public final class DeathCrateEntity extends Entity {
     };
     private String ownerName = "";
     private long emptyDeadline = -1;
+    private long createdAt = -1;
+    private boolean closing;
+    private boolean interacting;
 
     public DeathCrateEntity(EntityType<? extends DeathCrateEntity> type, Level level) {
         super(type, level);
@@ -47,6 +51,7 @@ public final class DeathCrateEntity extends Entity {
 
     void fill(String name, List<ItemStack> contents) {
         ownerName = name;
+        createdAt = level().getGameTime();
         reserve.addAll(contents);
         refill();
     }
@@ -59,10 +64,37 @@ public final class DeathCrateEntity extends Entity {
 
     @Override public void tick() {
         super.tick();
-        if (level().isClientSide) return;
+        if (!(level() instanceof ServerLevel server) || interacting) return;
+        if (createdAt < 0) createdAt = server.getGameTime();
+        if (closing) {
+            if (!closeMenus(server)) discard();
+            return;
+        }
         refill();
         updateDeadline();
-        if (emptyDeadline >= 0 && level().getGameTime() >= emptyDeadline) discard();
+        if (expired()) {
+            // End all container transactions first. No new interaction can extend the deadline.
+            closing=true;
+            if (!closeMenus(server)) discard();
+        }
+    }
+
+    private boolean expired() {
+        long now=level().getGameTime();
+        if (emptyDeadline>=0) return now>=emptyDeadline;
+        int minutes=CrateDropConfig.DEATH_LIFETIME_MINUTES.get();
+        return minutes>0 && createdAt>=0 && now-createdAt>=minutes*1200L;
+    }
+
+    private boolean closeMenus(ServerLevel server) {
+        boolean found=false;
+        for (var player:List.copyOf(server.getServer().getPlayerList().getPlayers())) {
+            if (player.containerMenu instanceof ChestMenu menu && menu.getContainer()==storage) {
+                found=true;
+                player.closeContainer();
+            }
+        }
+        return found;
     }
 
     private void updateDeadline() {
@@ -74,27 +106,38 @@ public final class DeathCrateEntity extends Entity {
     }
 
     private boolean canOpen(Player player) {
-        return isAlive() && player.isAlive() && !player.isSpectator() && player.level() == level()
+        return !closing && (level().isClientSide || !expired())
+                && isAlive() && player.isAlive() && !player.isSpectator() && player.level() == level()
                 && distanceToSqr(player) <= 36;
     }
 
     @Override
     public InteractionResult interact(Player player, InteractionHand hand) {
-        if (!canOpen(player)) return InteractionResult.PASS;
+        if (interacting || !canOpen(player)) return InteractionResult.PASS;
         if (level().isClientSide) return InteractionResult.SUCCESS;
         if (!(player instanceof ServerPlayer serverPlayer)) return InteractionResult.PASS;
+        interacting=true;
+        try {
+            return interactServer(serverPlayer,hand);
+        } finally {
+            interacting=false;
+        }
+    }
+
+    private InteractionResult interactServer(ServerPlayer player,InteractionHand hand) {
         InteractionHand toolHand = hand == InteractionHand.MAIN_HAND && player.getMainHandItem().isEmpty()
                 && player.getOffhandItem().is(Utopia.CROWBAR.get()) ? InteractionHand.OFF_HAND : hand;
         ItemStack held = player.getItemInHand(toolHand);
         if (held.is(Utopia.CROWBAR.get())) {
+            closeMenus(player.serverLevel());
             if (spill()) {
                 playSound(SoundEvents.ZOMBIE_BREAK_WOODEN_DOOR, 1, 1);
-                ((CrowbarItem) held.getItem()).wearFromOpening(held, serverPlayer, toolHand);
+                ((CrowbarItem) held.getItem()).wearFromOpening(held, player, toolHand);
                 discard();
             }
         } else {
             refill();
-            serverPlayer.openMenu(new SimpleMenuProvider(
+            player.openMenu(new SimpleMenuProvider(
                     (id, inventory, ignored) -> ChestMenu.sixRows(id, inventory, storage),
                     Component.translatable("container.utopia.death_crate", ownerName)));
         }
@@ -134,6 +177,7 @@ public final class DeathCrateEntity extends Entity {
 
     @Override protected void addAdditionalSaveData(CompoundTag tag) {
         tag.putString("OwnerName", ownerName);
+        tag.putLong("CreatedAt",createdAt<0?level().getGameTime():createdAt);
         tag.putLong("EmptyDeadline", emptyDeadline);
         var slots = new ListTag();
         for (int slot = 0; slot < storage.getContainerSize(); slot++) {
@@ -147,6 +191,8 @@ public final class DeathCrateEntity extends Entity {
 
     @Override protected void readAdditionalSaveData(CompoundTag tag) {
         ownerName = tag.getString("OwnerName");
+        // A pre-upgrade crate receives one full lifetime from its first load.
+        createdAt = tag.contains("CreatedAt", Tag.TAG_LONG) ? tag.getLong("CreatedAt") : level().getGameTime();
         var slots = tag.getList("Slots", Tag.TAG_COMPOUND);
         storage.clearContent();
         for (int slot = 0; slot < Math.min(slots.size(), storage.getContainerSize()); slot++) {

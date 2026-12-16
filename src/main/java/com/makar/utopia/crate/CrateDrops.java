@@ -100,6 +100,17 @@ public final class CrateDrops {
         return active != null && active.level == level ? active : null;
     }
 
+    /** Null until the complete port rectangle has been verified, including unloaded chunks. */
+    public static Map<Long,PineCrate.Identity> portPines(ServerLevel level) {
+        var drops=forLevel(level);
+        return drops==null?null:drops.survey.portPines();
+    }
+
+    static void pineChanged(ServerLevel level,BlockPos pos,PineCrate.Identity identity) {
+        var drops=forLevel(level);
+        if (drops!=null) drops.survey.pineChanged(pos,identity);
+    }
+
     @SubscribeEvent
     public static void chunkLoaded(ChunkEvent.Load event) {
         if (!(event.getLevel() instanceof ServerLevel level) || !level.getServer().isSameThread()
