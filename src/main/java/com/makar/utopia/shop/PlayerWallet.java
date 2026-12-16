@@ -1,6 +1,7 @@
 package com.makar.utopia.shop;
 
 import com.makar.utopia.Utopia;
+import com.makar.utopia.persistence.DurableFiles;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtUtils;
@@ -11,22 +12,86 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.LevelResource;
 
 import java.io.IOException;
-import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 /** The wallet and the changed inventory are published as one vanilla player save. */
 final class PlayerWallet {
     private static final String CENTS = "UtopiaWalletCents";
+    static final String TX = "UtopiaMarketTxn";
+    private static long nextLog;
+    private static boolean saving;
 
     private PlayerWallet() { }
 
     private static CompoundTag persisted(ServerPlayer player) {
         return player.getPersistentData().getCompound(Player.PERSISTED_NBT_TAG);
+    }
+
+    static void reportFailure(String message, Exception failure) {
+        long now = System.currentTimeMillis();
+        if (now < nextLog) return;
+        nextLog = now + 30_000;
+        Utopia.LOGGER.error(message, failure);
+    }
+
+    private static boolean valid(CompoundTag data) {
+        if (data.contains(TX) && !data.hasUUID(TX)) return false;
+        if (data.contains("UtopiaContracts") && !data.contains("UtopiaContracts",Tag.TAG_COMPOUND)) return false;
+        var journal = data.getCompound("UtopiaContracts");
+        if (journal.contains(Delivery.KEY)) {
+            try { DeliveryRules.Stage.valueOf(journal.getString(Delivery.KEY)); }
+            catch (IllegalArgumentException ex) { return false; }
+        }
+        if (journal.contains("active") && !journal.contains("active", Tag.TAG_COMPOUND)) return false;
+        var active = journal.getCompound("active");
+        for (String id : active.getAllKeys()) if (!active.contains(id,Tag.TAG_COMPOUND)) return false;
+        for (String key : journal.getAllKeys())
+            if (key.startsWith("rep_") && !journal.contains(key,Tag.TAG_INT)) return false;
+        return data.contains(CENTS, Tag.TAG_LONG) && data.getLong(CENTS) >= 0;
+    }
+
+    static CompoundTag readWallet(Path dir, UUID id) throws IOException {
+        var root = NbtIo.readCompressed(dir.resolve(id+".dat").toFile());
+        return checkedWallet(root,id);
+    }
+
+    private static CompoundTag checkedWallet(CompoundTag root, UUID id) throws IOException {
+        var data = root.getCompound("ForgeData").getCompound(Player.PERSISTED_NBT_TAG);
+        if (!root.hasUUID("UUID") || !id.equals(root.getUUID("UUID"))
+                || !root.contains("Inventory",Tag.TAG_LIST) || !valid(data))
+            throw new IOException("Invalid player save for market transaction " + id);
+        return data;
+    }
+
+    // Only during bootstrap, migration or backup recovery. Include players absent from
+    // the candidate ledger, e.g. a first trade made after an old world backup.
+    static Map<UUID,UUID> savedTokens(Path dir) throws IOException {
+        Map<UUID,UUID> result = new HashMap<>();
+        if (Files.notExists(dir)) return result;
+        try (var files = Files.newDirectoryStream(dir,"*.dat")) {
+            for (var file : files) {
+                String name = file.getFileName().toString();
+                if (name.length()!=40) continue;
+                UUID player = UUID.fromString(name.substring(0,36));
+                var root = NbtIo.readCompressed(file.toFile());
+                if (root.getCompound("ForgeData").getCompound(Player.PERSISTED_NBT_TAG).contains(TX))
+                    result.put(player,checkedWallet(root,player).getUUID(TX));
+            }
+        }
+        return result;
+    }
+
+    static UUID token(ServerPlayer player) {
+        var data = persisted(player);
+        return data.hasUUID(TX) ? data.getUUID(TX) : null;
+    }
+
+    static boolean ready(ServerPlayer player) {
+        return !saving && valid(persisted(player));
     }
 
     static long balance(ServerPlayer player) {
@@ -53,12 +118,14 @@ final class PlayerWallet {
     }
 
     static boolean initialize(ServerPlayer player) {
+        if (saving || !Market.consistent(player)) return false;
         var forgeData = player.getPersistentData();
         Tag previous = forgeData.get(Player.PERSISTED_NBT_TAG);
         var data = persisted(player);
-        if (data.contains(CENTS)) {
-            if (data.contains(CENTS, Tag.TAG_LONG) && balance(player) >= 0) return true;
-            Utopia.LOGGER.warn("Invalid Utopia wallet for player {}", player.getUUID());
+        if ((previous != null && !(previous instanceof CompoundTag))
+                || data.contains(CENTS) || data.contains(TX) || data.contains("UtopiaContracts")) {
+            if (valid(data)) return true;
+            reportFailure("Invalid Utopia wallet for player "+player.getUUID(), new IOException("Malformed wallet"));
             return false;
         }
         var updated = data.copy();
@@ -87,30 +154,33 @@ final class PlayerWallet {
     }
 
     static boolean persist(ServerPlayer player, Map<Integer, ItemStack> changes, long balance, CompoundTag journal,java.util.UUID tx) {
-        if (balance < 0) return false;
+        if (balance < 0 || !ready(player)) return false;
         var data = persisted(player);
-        if (!data.contains(CENTS, Tag.TAG_LONG) || data.getLong(CENTS) < 0) return false;
-        long originalBalance = data.getLong(CENTS);
-        Tag previousTx=data.get("UtopiaMarketTxn");
-        if (tx!=null) data.putUUID("UtopiaMarketTxn",tx);
-        Tag previous = data.get("UtopiaContracts");
-        if (journal != null) data.put("UtopiaContracts", journal);
+        var updated = data.copy();
+        if (tx != null) updated.putUUID(TX,tx);
+        if (journal != null) updated.put("UtopiaContracts",journal);
+        updated.putLong(CENTS,balance);
+        if (!valid(updated)) return false;
         var inventory = player.getInventory();
         Map<Integer, ItemStack> original = new HashMap<>();
-        changes.forEach((slot, stack) -> {
+        for (int slot : changes.keySet()) {
+            if (slot < 0 || slot >= inventory.getContainerSize() || changes.get(slot) == null) return false;
             original.put(slot, inventory.getItem(slot));
-            inventory.setItem(slot, stack);
-        });
-        data.putLong(CENTS, balance);
-        if (!save(player)) {
-            original.forEach(inventory::setItem);
-            data.putLong(CENTS, originalBalance);
-            if (previousTx==null) data.remove("UtopiaMarketTxn");
-            else data.put("UtopiaMarketTxn",previousTx);
-            if (previous == null) data.remove("UtopiaContracts");
-            else data.put("UtopiaContracts", previous);
-            return false;
         }
+        boolean committed = false;
+        try {
+            player.getPersistentData().put(Player.PERSISTED_NBT_TAG,updated);
+            changes.forEach(inventory::setItem);
+            committed = save(player);
+        } catch (RuntimeException ex) {
+            reportFailure("Cannot apply player transaction for "+player.getUUID(),ex);
+        } finally {
+            if (!committed) {
+                player.getPersistentData().put(Player.PERSISTED_NBT_TAG,data);
+                original.forEach(inventory::setItem);
+            }
+        }
+        if (!committed) return false;
         inventory.setChanged();
         return true;
     }
@@ -119,28 +189,20 @@ final class PlayerWallet {
         Path dir = player.server.getWorldPath(LevelResource.PLAYER_DATA_DIR);
         Path destination = dir.resolve(player.getStringUUID() + ".dat");
         Path temporary = null;
+        saving = true;
         try {
             Files.createDirectories(dir);
             temporary = Files.createTempFile(dir, player.getStringUUID() + "-", ".tmp");
             var data = NbtUtils.addCurrentDataVersion(player.saveWithoutId(new CompoundTag()));
             NbtIo.writeCompressed(data, temporary.toFile());
-            try (FileChannel output = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
-                output.force(true);
-            }
-            // Keep the previous save intact if the world filesystem cannot atomically replace it.
-            Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            DurableFiles.publish(temporary, destination);
             return true;
         } catch (IOException | RuntimeException exception) {
-            Utopia.LOGGER.error("Could not save Utopia trade for player {} to {}", player.getUUID(), destination, exception);
+            reportFailure("Could not save player transaction to "+destination,exception);
             return false;
         } finally {
-            if (temporary != null) {
-                try {
-                    Files.deleteIfExists(temporary);
-                } catch (IOException | RuntimeException exception) {
-                    Utopia.LOGGER.warn("Could not remove temporary player data at {}", temporary, exception);
-                }
-            }
+            saving = false;
+            if (temporary != null) DurableFiles.cleanup(temporary);
         }
     }
 }

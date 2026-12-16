@@ -33,6 +33,11 @@ public final class ShopClient {
     }
 
     @SubscribeEvent
+    public static void particles(net.minecraftforge.client.event.RegisterParticleProvidersEvent event) {
+        event.registerSpriteSet(Utopia.AIRDROP_SMOKE.get(),AirdropSmokeParticle.Provider::new);
+    }
+
+    @SubscribeEvent
     public static void renderer(EntityRenderersEvent.RegisterRenderers event) {
         event.registerEntityRenderer(Shop.TRADER.get(), ctx -> new Renderer(ctx, "hill_trader", true));
         event.registerEntityRenderer(Shop.MEDIC.get(), ctx -> new Renderer(ctx, "medic", false));

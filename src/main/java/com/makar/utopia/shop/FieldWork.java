@@ -250,9 +250,12 @@ final class FieldWork {
             var active=journal.getCompound("active");
             var pos=BlockPos.of(scan.getLong("at"));
             String job=scan.getString("job");
+            // Let expiry commit first. Otherwise a failed settlement also retries scan
+            // cleanup against the same journal every ten ticks.
+            if (!shared && active.contains(job)
+                    && Contracts.expired(Contracts.book.find(job),active.getCompound(job),now)) return;
             boolean valid=shared?air!=0 && air==scan.getLong("air"):
-                    active.contains(job) && !Contracts.expired(Contracts.book.find(job),active.getCompound(job),now)
-                            && active.getCompound(job).getInt("step")==0;
+                    active.contains(job) && active.getCompound(job).getInt("step")==0;
             boolean loaded=level.hasChunkAt(pos);
             if (!valid || loaded && !level.getBlockState(pos).is(Utopia.ANTENNA.get())) {
                 var next=journal.copy();

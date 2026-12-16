@@ -14,6 +14,8 @@ import com.makar.utopia.shop.Shop;
 import com.makar.utopia.survival.Supplies;
 import com.makar.utopia.tablet.TabletItem;
 import com.mojang.logging.LogUtils;
+import net.minecraft.core.particles.ParticleType;
+import net.minecraft.core.particles.SimpleParticleType;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.entity.EntityType;
@@ -38,6 +40,8 @@ public final class Utopia {
     public static final String MOD_ID = "utopia";
     public static final Logger LOGGER = LogUtils.getLogger();
 
+    private static final DeferredRegister<ParticleType<?>> PARTICLES=DeferredRegister.create(ForgeRegistries.PARTICLE_TYPES,MOD_ID);
+    public static final RegistryObject<SimpleParticleType> AIRDROP_SMOKE=PARTICLES.register("airdrop_smoke",()->new SimpleParticleType(true));
     private static final DeferredRegister<Block> BLOCKS = DeferredRegister.create(ForgeRegistries.BLOCKS, MOD_ID);
     private static final DeferredRegister<Item> ITEMS = DeferredRegister.create(ForgeRegistries.ITEMS, MOD_ID);
     private static final DeferredRegister<SoundEvent> SOUNDS = DeferredRegister.create(ForgeRegistries.SOUND_EVENTS, MOD_ID);
@@ -103,6 +107,7 @@ public final class Utopia {
             BanditEncounters.register();
         }
         BLOCKS.register(bus);
+        PARTICLES.register(bus);
         QuestItem.register(ITEMS);
         ITEMS.register(bus);
         SOUNDS.register(bus);

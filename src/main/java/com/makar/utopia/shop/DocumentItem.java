@@ -41,7 +41,9 @@ public final class DocumentItem extends Item {
         if (player instanceof ServerPlayer p && p.isAlive() && !p.isSpectator() && p.containerMenu == p.inventoryMenu
                 && stack.is(this) && !p.getCooldowns().isOnCooldown(this)) {
             p.getCooldowns().addCooldown(this, 5);
-            var document=id.equals("old_photo") && stack.hasTag() && stack.getTag().getBoolean("MotherPhoto")
+            var document=id.equals("courier_note") && stack.hasTag() && stack.getTag().getBoolean("DocFarewell")
+                    ? new StoryBook.Document("Записка курьера","","","Не могу так больше... Забирайте товар и прощайте... Я поехал в Африку ...","")
+                    : id.equals("old_photo") && stack.hasTag() && stack.getTag().getBoolean("MotherPhoto")
                     ? MOTHER : stack.hasTag() && stack.getTag().hasUUID(Pressure.KEY) ? Pressure.NOTE : PortStore.rental(stack)
                     ? new StoryBook.Document("Карта доступа Порта","","",PortStore.HINT,"")
                     : StoryService.current().documents().get(id);

@@ -20,6 +20,8 @@ public final class InventoryPlan {
     }
 
     public boolean add(ItemStack item) {
+        // A caller can keep planning other rewards when this one does not fit.
+        Map<Integer, ItemStack> added = new LinkedHashMap<>();
         int remaining = item.getCount();
         int limit = Math.min(item.getMaxStackSize(), inventory.getMaxStackSize());
         for (int slot = 0; slot < Inventory.INVENTORY_SIZE && remaining > 0; slot++) {
@@ -27,16 +29,18 @@ public final class InventoryPlan {
             if (current.isEmpty() || !ItemStack.isSameItemSameTags(current, item)) continue;
             int amount = Math.min(remaining, limit - current.getCount());
             if (amount <= 0) continue;
-            set(slot, current.copyWithCount(current.getCount() + amount));
+            added.put(slot, current.copyWithCount(current.getCount() + amount));
             remaining -= amount;
         }
         for (int slot = 0; slot < Inventory.INVENTORY_SIZE && remaining > 0; slot++) {
             if (!changes.getOrDefault(slot, inventory.getItem(slot)).isEmpty()) continue;
             int amount = Math.min(remaining, limit);
-            set(slot, item.copyWithCount(amount));
+            added.put(slot, item.copyWithCount(amount));
             remaining -= amount;
         }
-        return remaining == 0;
+        if (remaining != 0) return false;
+        changes.putAll(added);
+        return true;
     }
 
     public Map<Integer, ItemStack> changes() {

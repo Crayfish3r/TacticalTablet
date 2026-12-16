@@ -2,7 +2,9 @@ package com.makar.utopia.boundary;
 
 import com.google.gson.Gson;
 import com.makar.utopia.Utopia;
+import com.makar.utopia.crate.IndustrialCrateBlock;
 import com.makar.utopia.network.MapNetwork;
+import com.makar.utopia.persistence.DurableFiles;
 import com.makar.utopia.shop.*;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.minecraft.commands.Commands;
@@ -11,7 +13,10 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.common.util.FakePlayer;
 import net.minecraftforge.event.RegisterCommandsEvent;
@@ -40,6 +45,7 @@ public final class Incidents {
         int total;
         List<Long> boxes=new ArrayList<>();
         Set<Long> opened=new HashSet<>();
+        Map<Long,Long> opening=new HashMap<>();
     }
 
     private final ServerLevel level;
@@ -49,6 +55,7 @@ public final class Incidents {
     private final IncidentMobs mobs=new IncidentMobs();
     private State state;
     private boolean failed;
+    private boolean delivering;
 
     private Incidents(ServerLevel level) throws IOException {
         this.level=level;
@@ -77,9 +84,13 @@ public final class Incidents {
         if (!shipment.shipment() || !shipment.owner().equals("HILL") || sites.putIfAbsent("supply",shipment)!=null)
             throw new IOException("Invalid supply profile");
         if (sites.size()<2) throw new IOException("At least two incidents required");
-        if (Files.exists(file)) {
+        if (!Files.notExists(file)) {
             if (Files.size(file)>65536) throw new IOException("Oversized "+file);
             state=Objects.requireNonNull(JSON.fromJson(Files.readString(file),State.class));
+            if (state.phase==null || state.id==null || !state.boxes.containsAll(state.opened)
+                    || !state.boxes.containsAll(state.opening.keySet()) || state.opening.containsValue(null)
+                    || !Collections.disjoint(state.opened,state.opening.keySet()))
+                throw new IOException("Invalid incident crate journal");
             if (state.phase!=Phase.WAIT) state.site.validate(state.area);
             if ((state.phase==Phase.FIGHT || state.phase==Phase.LOOT || state.phase==Phase.SUPPLY) && !placeBoxes())
                 finish("Ошибка восстановления ящиков. Отмена без потерь");
@@ -90,12 +101,8 @@ public final class Incidents {
     }
 
     private static void write(Path file,byte[] bytes) throws IOException {
-        Files.createDirectories(file.getParent());
-        var tmp=Files.createTempFile(file.getParent(),"incident-",".tmp");
-        try {
-            Files.write(tmp,bytes);
-            Files.move(tmp,file,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
-        } finally { Files.deleteIfExists(tmp); }
+        if (bytes.length>65536) throw new IOException("Oversized "+file);
+        DurableFiles.write(file,bytes);
     }
 
     private boolean save(State next) {
@@ -104,7 +111,7 @@ public final class Incidents {
             state=next;
             return true;
         } catch (IOException|RuntimeException ex) {
-            Utopia.LOGGER.error("Cannot save incidents, suspending",ex);
+            if (!failed) Utopia.LOGGER.error("Cannot save incidents, suspending",ex);
             failed=true;
             return false;
         }
@@ -147,19 +154,84 @@ public final class Incidents {
     public static boolean unlocked(ServerLevel level,BlockPos pos) {
         return active!=null && !active.failed && active.level==level && active.state.phase==Phase.LOOT
                 && active.state.seconds>2 && active.state.boxes.contains(pos.asLong())
-                && !active.state.opened.contains(pos.asLong());
+                && !active.state.opened.contains(pos.asLong()) && !active.state.opening.containsKey(pos.asLong());
     }
 
-    public static List<ItemStack> claim(ServerLevel level,BlockPos pos) {
-        if (active==null || active.level!=level || active.state.phase!=Phase.LOOT
-                || !active.state.boxes.contains(pos.asLong()) || active.state.opened.contains(pos.asLong())) return List.of();
+    public enum Claim { GRANTED, ALREADY_GRANTED, DENIED, SAVE_FAILED, RETRY }
+
+    public static boolean beginOpening(ServerLevel level,BlockPos pos) {
+        if (!unlocked(level,pos) || !IndustrialCrateBlock.incidentOpening(level.getBlockState(pos))) return false;
         var a=active;
-        a.state.opened.add(pos.asLong());
-        if (!a.save(a.state)) {
-            a.state.opened.remove(pos.asLong());
-            return List.of();
+        a.state.opening.put(pos.asLong(),level.random.nextLong());
+        if (a.save(a.state)) return true;
+        a.state.opening.remove(pos.asLong());
+        return false;
+    }
+
+    public static Claim finishOpening(ServerLevel level,BlockPos pos) {
+        var a=active;
+        long key=pos.asLong();
+        if (a==null || a.level!=level || a.state.phase!=Phase.LOOT || a.state.seconds<=0
+                || !a.state.boxes.contains(key) || !IndustrialCrateBlock.incidentOpening(level.getBlockState(pos)))
+            return Claim.DENIED;
+        if (a.state.opened.contains(key)) return Claim.ALREADY_GRANTED;
+        Long seed=a.state.opening.get(key);
+        if (seed==null) return Claim.DENIED;
+        if (a.failed) return Claim.SAVE_FAILED;
+        if (a.delivering) return Claim.RETRY;
+        a.delivering=true;
+        try {
+            return a.deliver(pos,seed);
+        } finally {
+            a.delivering=false;
         }
-        return FieldLoot.incident(a.owner(),level.random);
+    }
+
+    private Claim deliver(BlockPos pos,long seed) {
+        // Stage the actual drops on the server thread in one tick. They cannot be picked
+        // up before commit. No opened marker is written until every spawn has succeeded.
+        var staged=new ArrayList<ItemEntity>();
+        boolean committed=false;
+        try {
+            var items=FieldLoot.incident(owner(),RandomSource.create(seed));
+            if (level.getGameRules().getBoolean(GameRules.RULE_DOBLOCKDROPS)) {
+                for (var item:items) {
+                    var drop=new ItemEntity(level,pos.getX()+0.25+level.random.nextDouble()*0.5,
+                            pos.getY()+1.125+level.random.nextDouble()*0.5,
+                            pos.getZ()+0.25+level.random.nextDouble()*0.5,item);
+                    drop.setNeverPickUp();
+                    staged.add(drop);
+                    if (!level.addFreshEntity(drop) || drop.isRemoved()) return Claim.RETRY;
+                }
+            }
+            if (state.phase!=Phase.LOOT || !IndustrialCrateBlock.incidentOpening(level.getBlockState(pos)))
+                return Claim.DENIED;
+            committed=commitOpening(pos.asLong());
+            return committed ? Claim.GRANTED : Claim.SAVE_FAILED;
+        } finally {
+            for (var drop:staged) {
+                if (committed) drop.setDefaultPickUpDelay();
+                else drop.discard();
+            }
+        }
+    }
+
+    private boolean commitOpening(long key) {
+        Long seed=state.opening.remove(key);
+        state.opened.add(key);
+        if (save(state)) return true;
+        state.opened.remove(key);
+        if (seed!=null) state.opening.put(key,seed);
+        return false;
+    }
+
+    /** Compatibility for direct callers that take ownership of the returned stacks. */
+    @Deprecated
+    public static List<ItemStack> claim(ServerLevel level,BlockPos pos) {
+        if (!unlocked(level,pos)) return List.of();
+        var a=active;
+        var items=FieldLoot.incident(a.owner(),level.random);
+        return a.commitOpening(pos.asLong()) ? items : List.of();
     }
 
     private Shop.Station owner() { return Shop.Station.valueOf(state.site.owner()); }
@@ -268,18 +340,27 @@ public final class Incidents {
     private boolean placeBoxes() {
         for (long key:state.boxes) {
             var p=BlockPos.of(key);
-            if (state.opened.contains(key)) continue;
+            if (!state.site.shipment()) {
+                // Older saves only recorded OPENING in the chunk.
+                if (state.phase==Phase.LOOT && !state.opened.contains(key)
+                        && IndustrialCrateBlock.incidentOpening(level.getBlockState(p)))
+                    state.opening.computeIfAbsent(key,unused->level.random.nextLong());
+                if (!IndustrialCrateBlock.restoreIncident(level,p,state.opening.containsKey(key),state.opened.contains(key)))
+                    return false;
+                continue;
+            }
             var block=boxType();
             var target=block.defaultBlockState();
-            if (state.site.shipment()) target=target.setValue(com.makar.utopia.crate.PineCrate.OPEN,
+            target=target.setValue(com.makar.utopia.crate.PineCrate.OPEN,
                     (Market.collected(state.id)&(1L<<state.boxes.indexOf(key)))!=0);
-            if (level.getBlockState(p).is(block) && (!state.site.shipment() || level.getBlockState(p)==target)) continue;
+            if (level.getBlockState(p)==target) continue;
             if ((!level.isEmptyBlock(p) && !level.getBlockState(p).is(block)) || !level.setBlockAndUpdate(p,target)) return false;
         }
         return true;
     }
 
     private boolean finish(String message) {
+        if (delivering) return false;
         state.phase=Phase.CANCEL;
         if (!save(state)) return false;
         mobs.clear(level,state.id);

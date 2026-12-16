@@ -68,7 +68,9 @@ public final class ContractPanel {
         var tag = event.getItemStack().getTag();
         if (tag!=null && tag.contains("Shipment")) event.getToolTip().add(Component.literal(
                 tag.getString("Shipment").equals("cold_chain")?"Доставь Доку до истечения срока":"Сдай заказчику или Shift + ПКМ — вскрыть без выплаты"));
-        if (tag != null && tag.getBoolean("UtopiaFound"))
+        if (tag!=null && tag.hasUUID(com.makar.utopia.shop.DocRules.KEY))
+            event.getToolTip().add(Component.translatable("tooltip.utopia.doc_order").withStyle(net.minecraft.ChatFormatting.GOLD));
+        else if (tag != null && tag.getBoolean("UtopiaFound"))
             event.getToolTip().add(Component.translatable("tooltip.utopia.found").withStyle(net.minecraft.ChatFormatting.GREEN));
     }
 

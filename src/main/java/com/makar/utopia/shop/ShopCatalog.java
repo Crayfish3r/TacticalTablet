@@ -30,7 +30,7 @@ final class ShopCatalog {
         }
 
         boolean matches(ItemStack stack, ResourceLocation item) {
-            if (!itemId.equals(item)) return false;
+            if (!itemId.equals(item) || stack.hasTag() && stack.getTag().hasUUID(DocRules.KEY)) return false;
             CompoundTag tag = stack.getTag();
             return variant.isEmpty() || (tag != null && variant.equals(tag.getString(variantTag())));
         }

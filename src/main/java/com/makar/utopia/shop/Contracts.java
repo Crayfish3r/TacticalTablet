@@ -39,11 +39,17 @@ public final class Contracts {
     static final int CANCEL_REPUTATION=2;
     private static final int EXPIRED_REPUTATION=5;
     private static final String SCHEDULE="questSchedule045";
+    private static final long EXPIRY_RETRY_MS=10_000;
+    private static final long SAVE_NOTICE_MS=60_000;
+    enum Settlement { UNCHANGED, SAVED, SAVE_FAILED }
 
     private static final class Session {
+        final DocJobs doc=new DocJobs();
         long revision;
         long period = Long.MIN_VALUE;
         long nextRequest;
+        long retryExpiryAt;
+        long nextSaveNotice;
         long portPaymentUntil;
         long reserveUntil;
         BlockPos portCrate;
@@ -87,7 +93,7 @@ public final class Contracts {
     public static void login(PlayerEvent.PlayerLoggedInEvent e) {
         if (e.getEntity() instanceof ServerPlayer p && !(p instanceof FakePlayer) && book != null) {
             long now=System.currentTimeMillis();
-            if (!Delivery.migrate(p) || !startSchedule(p,now)) {
+            if (!PlayerWallet.initialize(p) || !Delivery.migrate(p) || !startSchedule(p,now)) {
                 p.sendSystemMessage(Component.literal("Не удалось сохранить журнал. Перезайдите после проверки диска."));
                 return;
             }
@@ -96,7 +102,7 @@ public final class Contracts {
             FieldWork.join(p);
             Waypoints.sync(p);
             var stage=Delivery.stage(PlayerWallet.journal(p));
-            if (!settleExpired(p,now))
+            if (settleExpired(p,now)==Settlement.UNCHANGED)
                 sync(p,stage==DeliveryRules.Stage.INTRO ? "Холм • Загляни к Бодяну за работой. ПКМ — разговор, Shift + ПКМ — магазин" : "");
         }
     }
@@ -167,6 +173,7 @@ public final class Contracts {
             run.putInt("roofIndex",route.start());
             run.putInt("cacheIndex",route.cache());
         }
+        DocJobs.start(journal,job,run);
         active.put(job.id(),run);
         journal.put("active",active);
         journal.putString("track",job.id());
@@ -186,7 +193,12 @@ public final class Contracts {
         var oldLease=Market.port();
         var oldPressure=Market.pressure();
         if (!Market.commit(p,plan.changes(),balance,next,null,missed)) {
-            error(p,"Не удалось сохранить прогресс");
+            var session=sessions.get(p.getUUID());
+            long now=System.currentTimeMillis();
+            if (session==null || now>=session.nextSaveNotice) {
+                if (session!=null) session.nextSaveNotice=now+SAVE_NOTICE_MS;
+                error(p,"Не удалось сохранить прогресс");
+            }
             return false;
         }
         if (oldLease!=Market.port() && CityBoundaries.isLesetsk(p.serverLevel())) PortStore.refresh(p.serverLevel());
@@ -290,6 +302,7 @@ public final class Contracts {
             }
             long fee=100L*ContractBook.fee(job.id());
             if (PlayerWallet.balance(p)<fee) { error(p,"Недостаточно денег за частоту"); return; }
+            if (!DocJobs.available(job)) { error(p,"Для заказа нужны медикаменты Modern Damage Control"); return; }
             accept(journal,job,now);
             if (job.id().equals(Pressure.ID) && !Pressure.issue(p,journal,plan,false)) return;
             if (portJob(job) && !PortStore.issue(p,journal,plan)) return;
@@ -309,6 +322,7 @@ public final class Contracts {
                 if (portJob(job)) PortStore.returned(p,journal,plan,false);
                 Pressure.takeNote(p,run,plan);
                 consumeCargo(p,run,plan);
+                DocJobs.cancel(p,run,plan);
                 remove(journal,job.id());
                 var loss=job.id().equals(FieldWork.EVENT) && run.getInt("step")<2 ? ""
                         : penalty(journal,Shop.Station.valueOf(job.trader()),CANCEL_REPUTATION);
@@ -359,16 +373,26 @@ public final class Contracts {
         }
         if (index==0 && job.id().equals(Pressure.ID) && !run.hasUUID(Pressure.KEY))
             return new Step(Kind.ITEM,"utopia:energy_drink",3,"Принесите найденные энергетики",null);
+        // Orders accepted before 0.5.2 keep the previous delivery requirements.
+        if (!run.hasUUID(DocRules.KEY) && DocRules.courier(job.id()) && index==0) return job.step(1);
+        if (!run.hasUUID(DocRules.KEY) && job.id().equals("pharmacy") && index==1)
+            return new Step(Kind.ITEM,"moderndamage:sterile_gauze",3,"Принеси найденную марлю",null);
         return job.step(index);
     }
 
     private static void claim(ServerPlayer p, CompoundTag journal, Job job, CompoundTag run,
                               InventoryPlan plan, long now) {
+        if (expired(job,run,now)) return;
         if (!job.id().equals(FieldWork.EVENT) && completed(journal,job,rotationAt(now))) return;
         var step = objective(job,run,run.getInt("step"));
         Pressure.takeNote(p,run,plan);
         if (step != null && (!step.delivery() || delivery(p,step,plan,run) < step.count())) {
             error(p,"Выполните все цели и принесите предметы");
+            return;
+        }
+        boolean pharmacy=job.id().equals("pharmacy") && run.hasUUID(DocRules.KEY);
+        if (pharmacy && !DocJobs.handIn(p,run,plan)) {
+            error(p,"Принесите все медикаменты из обысканных ящиков");
             return;
         }
         if (run.hasUUID(PortStore.KEY)) {
@@ -385,9 +409,13 @@ public final class Contracts {
         }
         if (!PlayerWallet.initialize(p)) { error(p,"Не удалось открыть кошелёк"); return; }
         var report=job.id().equals("stocks") && run.contains("batch") ? BodyanJobs.result(run) : null;
-        int dollars=report==null?job.dollars():report.dollars();
-        int reputation=report==null?job.reputation():report.reputation();
-        var bonus=report==null?foodBonus(p,job,now):report.gift()?SupplyRules.Bonus.BAR:null;
+        var medicines=pharmacy?DocJobs.result(run):null;
+        boolean oldPharmacy=job.id().equals("pharmacy") && !pharmacy;
+        int dollars=job.dollars(), reputation=job.reputation();
+        if (report!=null) { dollars=report.dollars(); reputation=report.reputation(); }
+        if (medicines!=null) { dollars=medicines.dollars(); reputation=medicines.reputation(); }
+        if (oldPharmacy) { dollars=25; reputation=10; }
+        var bonus=pharmacy?null:report==null?foodBonus(p,job,now):report.gift()?SupplyRules.Bonus.BAR:null;
         if (bonus!=null && !plan.add(Supplies.bonus(bonus))) {
             error(p,"Освободите место для награды: "+bonus.title);
             return;
@@ -406,13 +434,15 @@ public final class Contracts {
         String level = ContractBook.level(old) < ContractBook.level(rep)
                 ? " • " + ContractBook.LEVELS.get(ContractBook.level(rep)) : "";
         String payout="$"+dollars+" • "+(rep>old?"+":"")+(rep-old)+" реп.";
+        if (job.id().equals("pharmacy")) journal.putString("pharmacyOutcome",payout);
         if (report!=null) journal.putString("stocksOutcome",payout+(report.gift()?" • "+bonus.title:""));
         var summary="Сдано • "+payout+level;
         if (!oldStory.equals(story)) summary=TrustTasks.notice(story)+"\n"+summary;
         if (bonus!=null) summary+=" • "+bonus.title;
         if (save(p,journal,plan,PlayerWallet.balance(p)+reward,summary)) {
-            if (report!=null && p.containerMenu instanceof ShopMenu menu)
-                menu.report(report.reply()+"\n\n"+summary);
+            String reply=report!=null?report.reply():medicines!=null?medicines.reply():null;
+            if (reply!=null && p.containerMenu instanceof ShopMenu menu)
+                menu.report(reply+"\n\n"+summary);
             FieldWork.sound(p,reward>=4000?Utopia.LARGE:Utopia.TRADE);
         }
     }
@@ -430,10 +460,12 @@ public final class Contracts {
     private static int delivery(ServerPlayer p, Step step, InventoryPlan plan,CompoundTag run) {
         int count = 0;
         Set<UUID> owners = new HashSet<>();
-        for (int i=0; i<36 && count < step.count(); i++) {
+        int slots=run.hasUUID(DocRules.KEY)?p.getInventory().getContainerSize():36;
+        for (int i=0; i<slots && count < step.count(); i++) {
             var stack = p.getInventory().getItem(i);
             var tag = stack.getTag();
             if (stack.isEmpty() || tag == null) continue;
+            if ((run.hasUUID(DocRules.KEY) || tag.hasUUID(DocRules.KEY)) && !DocJobs.belongs(tag,run)) continue;
             if (run.hasUUID(PortStore.KEY) && (!tag.hasUUID(PortStore.KEY)
                     || !run.getUUID(PortStore.KEY).equals(tag.getUUID(PortStore.KEY)))) continue;
             if (step.kind() == Kind.TAGS) {
@@ -591,7 +623,7 @@ public final class Contracts {
     public static void use(net.minecraftforge.event.entity.player.PlayerInteractEvent.RightClickBlock e) {
         if (e.getHand()!=net.minecraft.world.InteractionHand.MAIN_HAND || !(e.getEntity() instanceof ServerPlayer p)
                 || !eligible(p) || p.containerMenu!=p.inventoryMenu || !p.inventoryMenu.getCarried().isEmpty()) return;
-        if (BodyanJobs.use(p,e.getPos()) || FieldWork.use(p,e.getPos(),e.getFace()) || Delivery.point(p,e.getPos(),p.isShiftKeyDown())
+        if (DocJobs.use(p,e.getPos()) || BodyanJobs.use(p,e.getPos()) || FieldWork.use(p,e.getPos(),e.getFace()) || Delivery.point(p,e.getPos(),p.isShiftKeyDown())
                 || inspect(p,e.getPos())) {
             e.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
             e.setCanceled(true);
@@ -688,6 +720,7 @@ public final class Contracts {
     @SubscribeEvent
     public static void respawn(PlayerEvent.PlayerRespawnEvent e) {
         if (e.isEndConquered() || !(e.getEntity() instanceof ServerPlayer p) || !sessions.containsKey(p.getUUID())) return;
+        session(p).doc.reset();
         session(p).reserveUntil=0;
         session(p).searchAt=null;
         FieldWork.leave(p);
@@ -711,10 +744,12 @@ public final class Contracts {
     @SubscribeEvent
     public static void tick(TickEvent.PlayerTickEvent e) {
         if (e.phase != TickEvent.Phase.END || !(e.player instanceof ServerPlayer p)
-                || p.tickCount % 10 != 0 || !eligible(p)) return;
+                || p.tickCount % 2 != 0 || !eligible(p)) return;
         long now = System.currentTimeMillis();
+        sessions.get(p.getUUID()).doc.tick(p,now);
+        if (p.tickCount%10!=0) return;
         boolean rotated = sessions.get(p.getUUID()).period != rotationAt(now);
-        if (settleExpired(p,now)) return;
+        if (settleExpired(p,now)==Settlement.SAVED) return;
         BodyanJobs.tick(p,now);
         FieldWork.tick(p,now);
         search(p,sessions.get(p.getUUID()),now);
@@ -758,14 +793,19 @@ public final class Contracts {
         return confirmed;
     }
 
-    static boolean settleExpired(ServerPlayer p,long now) {
+    static Settlement settleExpired(ServerPlayer p,long now) {
+        var session=sessions.get(p.getUUID());
+        if (session==null) return Settlement.UNCHANGED;
+        if (now<session.retryExpiryAt) return Settlement.SAVE_FAILED;
+        // Always start from the last committed journal and current slots. Other work can
+        // complete during the retry interval, so retaining a failed inventory plan is unsafe.
         var current=PlayerWallet.journal(p);
         var active=current.getCompound("active");
         var overdue=active.getAllKeys().stream().filter(id->expired(book.find(id),active.getCompound(id),now)).toList();
         boolean training=Delivery.expired(current,now);
         var trust=TrustStory.state(current);
         boolean personal=trust.running() && TrustStory.expired(current,now);
-        if (overdue.isEmpty() && !training && !personal) return false;
+        if (overdue.isEmpty() && !training && !personal) return Settlement.UNCHANGED;
         var next=current.copy();
         var plan=new InventoryPlan(p.getInventory());
         var missed=new ArrayList<Shop.Station>();
@@ -776,6 +816,7 @@ public final class Contracts {
             if (id.equals("junk")) PortStore.returned(p,next,plan,true);
             Pressure.takeNote(p,run,plan);
             consumeCargo(p,run,plan);
+            DocJobs.cancel(p,run,plan);
             remove(next,id);
             if (id.equals(FieldWork.EVENT) && run.getInt("step")<2) notices.add("Сигнал общего эфира погас");
             else if (job!=null && deadlinePassed(run.getLong("until"),now))
@@ -795,8 +836,12 @@ public final class Contracts {
         String notice=notices.get(0);
         if (next.getBoolean(PortStore.DEBT) && !current.getBoolean(PortStore.DEBT)) notice+=" • Долг Бодяну $30";
         if (notices.size()>1) notice+=" • ещё "+(notices.size()-1);
-        save(p,next,plan,PlayerWallet.balance(p),notice,missed);
-        return true;
+        if (!save(p,next,plan,PlayerWallet.balance(p),notice,missed)) {
+            session.retryExpiryAt=System.currentTimeMillis()+EXPIRY_RETRY_MS;
+            return Settlement.SAVE_FAILED;
+        }
+        session.retryExpiryAt=0;
+        return Settlement.SAVED;
     }
 
     private static String miss(CompoundTag journal,Shop.Station trader,String title,List<Shop.Station> missed) {
@@ -819,6 +864,8 @@ public final class Contracts {
         int count = current != null && current.delivery() ? delivery(p,current,null,run) : run.getInt("count");
         boolean ready = running && (current == null || current.delivery() && count >= current.count())
                 && consumeCargo(p,run,null) && (!run.hasUUID(PortStore.KEY) || PortStore.card(p,run)>=0);
+        boolean pharmacy=job.id().equals("pharmacy");
+        if (ready && pharmacy && run.hasUUID(DocRules.KEY)) ready=DocJobs.handIn(p,run,null);
         var status = done ? Status.DONE : ready ? Status.READY : running ? Status.ACTIVE : Status.OFFER;
         var lines = new ArrayList<String>();
         for (Step step : job.steps()) {
@@ -855,6 +902,26 @@ public final class Contracts {
         }
         var bonus=foodBonus(p,job,now);
         if (bonus!=null && !(done && journal.getBoolean("kept_"+job.id()))) reward+=" • "+bonus.title;
+        if (running && DocRules.courier(job.id())) {
+            if (!run.hasUUID(DocRules.KEY)) {
+                lines.set(0,"Прежний заказ • принеси найденные медикаменты без встречи с курьером");
+            } else if (index==0) pin=DocJobs.pin(run,lines);
+            else if (!ready) lines.set(0,"Верни недостающий товар из посылки");
+        }
+        if (pharmacy) {
+            reward=done?journal.getString("pharmacyOutcome"):"$10–50 • +4–20 реп.";
+            if (running && index==1 && !run.hasUUID(DocRules.KEY)) {
+                lines.set(0,"Прежний заказ • найденная марля "+count+"/3");
+                reward="$25 • +10 реп.";
+            } else if (!done) {
+                if (!ready) pin=new Point(-159,-325,46);
+                if (running && index==1) {
+                    var earned=DocJobs.result(run);
+                    reward="$"+earned.dollars()+" • +"+earned.reputation()+" реп.";
+                    lines.set(0,"Ящиков собрано: "+count+(ready?" • продолжить поиск или сдать Доку":" • верни недостающие лекарства"));
+                }
+            }
+        }
         if (job.id().equals("stocks")) {
             if (done && journal.contains("stocksOutcome")) reward=journal.getString("stocksOutcome");
             else if (!done && !(ready && !run.contains("batch"))) reward="До $50 и +20 реп. • возможен штраф";
@@ -929,6 +996,7 @@ public final class Contracts {
             if (ContractBook.PARTNER.containsKey(id) && !offered(journal,job,session(p))) return false;
             if (FieldWork.contractCount(active) >= 3 || active.contains(id)
                     || completed(journal,job,rotationAt(System.currentTimeMillis()))) return false;
+            if (!DocJobs.available(job)) return false;
             accept(journal,job,System.currentTimeMillis());
             if (id.equals(Pressure.ID) && !Pressure.issue(p,journal,plan,true)) return false;
             if (portJob(job) && !PortStore.issue(p,journal,plan)) return false;
@@ -939,6 +1007,7 @@ public final class Contracts {
                 journal.remove(PortStore.DEBT);
             }
             consumeCargo(p,active.getCompound(id),plan);
+            DocJobs.cancel(p,active.getCompound(id),plan);
             remove(journal,id);
             journal.remove("done_"+id);
         }

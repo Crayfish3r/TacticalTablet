@@ -1,17 +1,13 @@
 package com.makar.utopia.shop;
 
-import com.google.gson.Gson;
 import com.makar.utopia.Utopia;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.NbtIo;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.LevelResource;
 
 import java.io.IOException;
-import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -19,8 +15,6 @@ import static com.makar.utopia.shop.MarketRules.*;
 
 /** The prepared new market is authoritative iff its transaction ID reached the atomic player save. */
 public final class Market {
-    private static final Gson JSON=new Gson();
-    private static final String TX="UtopiaMarketTxn";
     record Ledger(Map<String,Stock> goods,Map<String,Long> orders,long event,PortLease port,PressureRun pressure) {
         Ledger(Map<String,Stock> goods,Map<String,Long> orders,long event) { this(goods,orders,event,null,null); }
         Ledger copy() { return new Ledger(new HashMap<>(goods),new HashMap<>(orders),event,port,pressure); }
@@ -30,55 +24,31 @@ public final class Market {
     }
     record Prepared(Ledger previous,Ledger next,UUID player,UUID token) {
         Ledger recover(CompoundTag persisted) {
-            return persisted.hasUUID(TX) && persisted.getUUID(TX).equals(token)?next:previous;
+            return persisted.hasUUID(PlayerWallet.TX) && persisted.getUUID(PlayerWallet.TX).equals(token)?next:previous;
         }
     }
     record Change(Shop.Station owner,ShopCatalog.Product product,int units) {}
     record Offer(long cents,int lots) {}
-    private static Path file;
+    private static MarketStore store;
+    private static boolean committing;
     private static Ledger state;
     private static final Map<Shop.Station,List<ShopCatalog.Product>> products=new EnumMap<>(Shop.Station.class);
 
     static void start(MinecraftServer server) {
-        file=server.getWorldPath(LevelResource.ROOT).resolve("data/utopia-market.json");
+        var data=server.getWorldPath(LevelResource.ROOT).resolve("data");
+        store=new MarketStore(data,server.getWorldPath(LevelResource.PLAYER_DATA_DIR));
         products.clear();
         try {
-            state=new Ledger(new HashMap<>(),new HashMap<>(),0);
-            if (Files.exists(file)) {
-                if (Files.size(file)>2_000_000) throw new IOException("Oversized market");
-                var record=JSON.fromJson(Files.readString(file),Prepared.class);
-                if (record.token==null && record.player==null && record.previous==null) state=record.next;
-                else {
-                    var player=server.getWorldPath(LevelResource.PLAYER_DATA_DIR).resolve(record.player+".dat");
-                    var tag=NbtIo.readCompressed(player.toFile()).getCompound("ForgeData").getCompound(Player.PERSISTED_NBT_TAG);
-                    state=record.recover(tag);
-                }
-                Objects.requireNonNull(state.goods);
-                Objects.requireNonNull(state.orders);
-                var trainingBackup=file.resolveSibling("utopia-market.before-050.json");
-                if (!state.goods.containsKey("MARKET/utopia:trainer_token/") && Files.notExists(trainingBackup)) {
-                    var tmp=Files.createTempFile(file.getParent(),"before-training-",".tmp");
-                    try {
-                        Files.copy(file,tmp,StandardCopyOption.REPLACE_EXISTING);
-                        Files.move(tmp,trainingBackup,StandardCopyOption.ATOMIC_MOVE);
-                    } finally { Files.deleteIfExists(tmp); }
-                }
-                var backup=file.resolveSibling("utopia-market.before-048.json");
-                if (Files.notExists(backup)) {
-                    var tmp=Files.createTempFile(file.getParent(),"before-port-",".tmp");
-                    try {
-                        Files.copy(file,tmp,StandardCopyOption.REPLACE_EXISTING);
-                        Files.move(tmp,backup,StandardCopyOption.ATOMIC_MOVE);
-                    } finally { Files.deleteIfExists(tmp); }
-                }
-            }
+            state=store.load();
+            boolean changed=state==null || store.needsMigration();
+            if (state==null) state=new Ledger(new HashMap<>(),new HashMap<>(),0);
             long now=System.currentTimeMillis();
             if (state.port!=null && !state.port.bulk() && state.port.taken()==0) {
                 var port=state.port;
                 state=state.withPort(new PortLease(port.id(),port.until(),port.spare(),port.bonus(),port.stocked(),0));
+                changed=true;
             }
             var random=ThreadLocalRandom.current();
-            boolean changed=false;
             for (var t:Shop.Station.values()) {
                 products.put(t,ShopCatalog.special(t));
                 for (var item:products.get(t)) {
@@ -87,10 +57,10 @@ public final class Market {
                     changed=true;
                 }
             }
-            if (changed || Files.notExists(file)) write(new Prepared(null,state,null,null));
+            if (changed) store.write(new Prepared(null,state,null,null),null);
         } catch (IOException|RuntimeException ex) {
             state=null;
-            throw new IllegalStateException("Cannot restore "+file,ex);
+            throw new IllegalStateException("Cannot restore "+data,ex);
         }
     }
 
@@ -137,7 +107,7 @@ public final class Market {
     }
 
     public static boolean resolve(Shop.Station t, UUID run, boolean success) {
-        if (state==null) return false;
+        if (state==null || committing) return false;
         if (Objects.equals(state.orders.get("incidentHi"),run.getMostSignificantBits())
                 && Objects.equals(state.orders.get("incidentLo"),run.getLeastSignificantBits())) return true;
         var next=state.copy();
@@ -163,7 +133,7 @@ public final class Market {
             }
             if (t==Shop.Station.HILL) next.orders.put("hillMissed",now/PERIOD+1);
         }
-        try { write(new Prepared(null,next,null,null)); }
+        try { store.write(new Prepared(null,next,null,null),null); }
         catch (IOException|RuntimeException ex) { Utopia.LOGGER.error("Incident settlement failed",ex); return false; }
         state=next;
         return true;
@@ -256,9 +226,10 @@ public final class Market {
     public static PressureRun pressure() { return state==null?null:state.pressure; }
 
     static boolean updatePort(PortLease lease) {
+        if (committing) return false;
         var next=state.withPort(lease);
-        try { write(new Prepared(null,next,null,null)); }
-        catch (IOException ex) { Utopia.LOGGER.error("Cannot save port store",ex); return false; }
+        try { store.write(new Prepared(null,next,null,null),null); }
+        catch (IOException|RuntimeException ex) { Utopia.LOGGER.error("Cannot save port store",ex); return false; }
         state=next;
         return true;
     }
@@ -269,6 +240,24 @@ public final class Market {
 
     static boolean commit(ServerPlayer p, Map<Integer,ItemStack> changes,long balance,CompoundTag journal,Change trade,
                           List<Shop.Station> missed) {
+        if (committing || state==null || !PlayerWallet.ready(p) || !consistent(p)) return false;
+        committing=true;
+        try {
+            return apply(p,changes,balance,journal,trade,missed);
+        } finally {
+            committing=false;
+        }
+    }
+
+    static boolean consistent(ServerPlayer player) {
+        if (store!=null && store.consistent(player.getUUID(),PlayerWallet.token(player))) return true;
+        PlayerWallet.reportFailure("Market transaction mismatch for "+player.getUUID(),
+                new IOException("Cannot reconcile live wallet with market"));
+        return false;
+    }
+
+    private static boolean apply(ServerPlayer p, Map<Integer,ItemStack> changes,long balance,CompoundTag journal,
+                                 Change trade,List<Shop.Station> missed) {
         var before=PlayerWallet.journal(p);
         if (balance<0) return false;
         if (journal==null && trade==null && missed.isEmpty()) return PlayerWallet.persist(p,changes,balance,null,null);
@@ -366,29 +355,22 @@ public final class Market {
         if (!modified) return PlayerWallet.persist(p,changes,balance,journal,null);
         var tx=UUID.randomUUID();
         try {
-            write(new Prepared(state,next,p.getUUID(),tx));
+            store.write(new Prepared(state,next,p.getUUID(),tx),PlayerWallet.token(p));
         } catch (IOException|RuntimeException e) {
-            Utopia.LOGGER.error("Cannot save market",e);
+            PlayerWallet.reportFailure("Cannot save market",e);
             return false;
         }
         if (!PlayerWallet.persist(p,changes,balance,journal,tx)) return false;
+        store.confirmed(p.getUUID(),tx);
         state=next;
         return true;
     }
-    private static void write(Prepared record) throws IOException {
-        Files.createDirectories(file.getParent());
-        var tmp=Files.createTempFile(file.getParent(),"market-",".tmp");
-        try {
-            Files.writeString(tmp,JSON.toJson(record));
-            Files.move(tmp,file,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
-        } finally { Files.deleteIfExists(tmp); }
-    }
 
     static void stop() {
-        if (state==null || file==null) return;
-        try { write(new Prepared(null,state,null,null)); }
-        catch (IOException|RuntimeException ex) { Utopia.LOGGER.error("Market checkpoint failed, retaining transaction log",ex); }
-        finally { state=null; products.clear(); }
+        // Both durable copies already identify the committed ledger. Keep its recovery evidence.
+        state=null;
+        store=null;
+        products.clear();
     }
     private Market() {}
 }

@@ -1,6 +1,7 @@
 package com.makar.utopia.crate;
 
 import com.makar.utopia.Utopia;
+import com.makar.utopia.boundary.Incidents;
 import com.makar.utopia.shop.PortStore;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -43,7 +44,7 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
     public InteractionResult use(BlockState state, Level level, BlockPos pos, Player player,
                                  InteractionHand hand, BlockHitResult hit) {
         if (state.is(Utopia.INCIDENT_CRATE.get()) && state.getValue(LID)==Lid.CLOSED && level instanceof ServerLevel server
-                && !com.makar.utopia.boundary.Incidents.unlocked(server,pos)) {
+                && !Incidents.unlocked(server,pos)) {
             player.displayClientMessage(net.minecraft.network.chat.Component.literal("Ящик закрыт. Доступен после зачистки, пока идёт сбор добычи"),true);
             return InteractionResult.CONSUME;
         }
@@ -83,6 +84,11 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
         if (level.getBlockTicks().hasScheduledTick(pos, this)) return false;
         if (state.is(Utopia.LIMITED.get()) && !com.makar.utopia.shop.PortStore.allowRare(level,pos)) return false;
         if (!level.setBlock(pos, state.setValue(LID, Lid.OPENING), UPDATE_ALL)) return false;
+        if (state.is(Utopia.INCIDENT_CRATE.get()) && !Incidents.beginOpening(level,pos)) {
+            if (incidentOpening(level.getBlockState(pos)) && !level.setBlock(pos,state,UPDATE_ALL))
+                level.scheduleTick(pos,this,20);
+            return false;
+        }
         // A lid change keeps the same block. Release its quotas even if placement hooks were skipped.
         CrateDrops.blockChanged(level, pos, level.getBlockState(pos));
 
@@ -105,14 +111,40 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
     public void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
         if (state.getValue(LID) != Lid.OPENING) return;
         BlockState opened = state.setValue(LID, Lid.OPEN);
+        if (state.is(Utopia.INCIDENT_CRATE.get())) {
+            var result=Incidents.finishOpening(level,pos);
+            if (level.getBlockState(pos)!=state) return;
+            if (result==Incidents.Claim.SAVE_FAILED || result==Incidents.Claim.RETRY) {
+                level.scheduleTick(pos,this,20);
+                return;
+            }
+            BlockState target=result==Incidents.Claim.DENIED ? state.setValue(LID,Lid.CLOSED) : opened;
+            if (!level.setBlock(pos,target,UPDATE_ALL) && level.getBlockState(pos)==state)
+                level.scheduleTick(pos,this,20);
+            return;
+        }
         if (level.setBlock(pos, opened, UPDATE_ALL) && level.getBlockState(pos) == opened) {
             if (state.is(Utopia.LIMITED.get())) {
                 for (var item:com.makar.utopia.shop.FieldLoot.roll(random,true)) Block.popResource(level,pos.above(),item);
-            } else if (state.is(Utopia.INCIDENT_CRATE.get())) {
-                for (var item:com.makar.utopia.boundary.Incidents.claim(level,pos))
-                    Block.popResource(level,pos.above(),item);
             } else if (!PortStore.at(level,pos)) CrateOpeningLoot.eject(level, pos, opened.getValue(FACING), random);
         }
+    }
+
+    public static boolean incidentOpening(BlockState state) {
+        return state.is(Utopia.INCIDENT_CRATE.get()) && state.getValue(LID)==Lid.OPENING;
+    }
+
+    /** Reconcile an independently saved chunk with the incident journal, without charging again. */
+    public static boolean restoreIncident(ServerLevel level,BlockPos pos,boolean pending,boolean claimed) {
+        var block=Utopia.INCIDENT_CRATE.get();
+        var current=level.getBlockState(pos);
+        if (!current.is(block) && (claimed || !current.isAir())) return claimed;
+        var target=(current.is(block)?current:block.defaultBlockState())
+                .setValue(LID,claimed?Lid.OPEN:pending?Lid.OPENING:Lid.CLOSED);
+        if (target!=current && !level.setBlockAndUpdate(pos,target)) return false;
+        if (pending && !level.getBlockTicks().hasScheduledTick(pos,block))
+            level.scheduleTick(pos,block,OPENING_TICKS);
+        return true;
     }
 
     @Override

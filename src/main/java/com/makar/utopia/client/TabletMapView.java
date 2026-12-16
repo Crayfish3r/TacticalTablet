@@ -6,6 +6,7 @@ import com.makar.utopia.boundary.MapDistrict;
 import com.makar.utopia.boundary.Polygon;
 import com.makar.utopia.network.MapNetwork;
 import com.makar.utopia.shop.Shop;
+import com.makar.utopia.shop.DocRules;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.BufferUploader;
@@ -337,7 +338,9 @@ final class TabletMapView implements AutoCloseable {
                         bearing(graphics,x,y,height,color,target.title(),target.x(),target.z());
                     markers.hit(x,y,target.x(),target.z(),target.title(),color,false);
                     if (x >= -r && x < WIDTH+r && y >= -r && y < bottom+r) {
-                        if ("pressure".equals(target.id()) && target.radius()==49) {
+                        if (pharmacyArea(target)) {
+                            drawPharmacy(graphics,projection,bottom,color);
+                        } else if ("pressure".equals(target.id()) && target.radius()==49) {
                             graphics.fill(x-r,y-r,x+r,y+r,(color & 0x00ffffff) | 0x22000000);
                             graphics.renderOutline(x-r,y-r,r*2,r*2,color);
                         } else {
@@ -536,6 +539,26 @@ final class TabletMapView implements AutoCloseable {
         builder.vertex(right, bottom, 0).uv(1, 1).endVertex();
         builder.vertex(right, top, 0).uv(1, 0).endVertex();
         BufferUploader.drawWithShader(builder.end());
+    }
+
+    private static boolean pharmacyArea(com.makar.utopia.shop.ContractNetwork.Card card) {
+        return "pharmacy".equals(card.id()) && card.radius()>4;
+    }
+
+    private void drawPharmacy(GuiGraphics graphics,Projection projection,int bottom,int color) {
+        graphics.flush();
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+        var builder=Tesselator.getInstance().getBuilder();
+        builder.begin(VertexFormat.Mode.QUADS,DefaultVertexFormat.POSITION_COLOR);
+        fillZone(builder,DocRules.AREA,projection,bottom,0x33ffd35d);
+        var fill=builder.endOrDiscardIfEmpty();
+        if (fill!=null) BufferUploader.drawWithShader(fill);
+        builder.begin(VertexFormat.Mode.TRIANGLES,DefaultVertexFormat.POSITION_COLOR);
+        outline(builder,DocRules.AREA,projection,1.8f,color);
+        var edges=builder.endOrDiscardIfEmpty();
+        if (edges!=null) BufferUploader.drawWithShader(edges);
     }
 
     private void drawBoundaries(MapNetwork.Geometry geometry, Projection projection, int bottom) {

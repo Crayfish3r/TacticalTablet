@@ -95,25 +95,29 @@
      "steps":[
        {"kind":"FIELD","target":"*","text":"ПКМ по бочкам на северной окраине ЖК «Тишина»","count":1}]},
     {"id":"sterile_gauze","trader":"MEDICAL","title":"Перевязочные материалы","dollars":12,"reputation":5,
-     "brief":"Помоги пополнить запас перевязочных материалов из городских ящиков.",
+     "brief":"Курьер везёт медикаменты. Встреть его у отметки на карте и принеси мне всю посылку. Если его нет, подожди на месте. Я свяжусь с тобой.",
      "steps":[
-       {"kind":"ITEM","target":"moderndamage:sterile_gauze","text":"Найдите в ящиках и принесите стерильную марлю","count":6}]},
+       {"kind":"FIELD","target":"*","text":"Встреть курьера у метки","count":1},
+       {"kind":"ITEM","target":"moderndamage:sterile_gauze","text":"Передай Доку стерильную марлю","count":6}]},
     {"id":"israeli_bandage","trader":"MEDICAL","title":"Медицинский резерв","dollars":15,"reputation":8,
-     "brief":"Медик принимает только бандажи из найденных поставок.",
+     "brief":"Курьер везёт медикаменты. Встреть его у отметки на карте и принеси мне всю посылку. Если его нет, подожди на месте. Я свяжусь с тобой.",
      "steps":[
-       {"kind":"ITEM","target":"moderndamage:israeli_bandage","text":"Найдите в ящиках и принесите израильские бандажи","count":3}]},
+       {"kind":"FIELD","target":"*","text":"Встреть курьера у метки","count":1},
+       {"kind":"ITEM","target":"moderndamage:israeli_bandage","text":"Передай Доку израильские бандажи","count":3}]},
     {"id":"pfizer_ibuprofen","trader":"MEDICAL","title":"Дефицит медикаментов","dollars":20,"reputation":10,
-     "brief":"В поставках иногда встречается ибупрофен. Нужны две упаковки.",
+     "brief":"Курьер везёт медикаменты. Встреть его у отметки на карте и принеси мне всю посылку. Если его нет, подожди на месте. Я свяжусь с тобой.",
      "steps":[
-       {"kind":"ITEM","target":"moderndamage:pfizer_ibuprofen","text":"Найдите в ящиках и принесите ибупрофен","count":2}]},
+       {"kind":"FIELD","target":"*","text":"Встреть курьера у метки","count":1},
+       {"kind":"ITEM","target":"moderndamage:pfizer_ibuprofen","text":"Передай Доку ибупрофен","count":2}]},
     {"id":"saline_iv_500ml","trader":"MEDICAL","title":"Последний запас","dollars":18,"reputation":8,
-     "brief":"Принеси Медику физраствор из промышленного ящика.",
+     "brief":"Курьер везёт медикаменты. Встреть его у отметки на карте и принеси мне всю посылку. Если его нет, подожди на месте. Я свяжусь с тобой.",
      "steps":[
-       {"kind":"ITEM","target":"moderndamage:saline_iv_500ml","text":"Найдите в ящиках и принесите физраствор","count":1}]},
-    {"id":"pharmacy","trader":"MEDICAL","title":"Старая аптека","dollars":25,"reputation":10,
-     "brief":"Проверь адрес бывшей аптеки в ЖК «Тишина».",
+       {"kind":"FIELD","target":"*","text":"Встреть курьера у метки","count":1},
+       {"kind":"ITEM","target":"moderndamage:saline_iv_500ml","text":"Передай Доку физраствор 500 мл","count":1}]},
+    {"id":"pharmacy","trader":"MEDICAL","title":"Старая аптека","dollars":50,"reputation":20,
+     "brief":"Найди старую аптеку в «Тишине». Проверь сосновые ящики и принеси всё, что в них найдёшь. Начну платить с первого ящика. За полный сбор дам больше.",
      "steps":[
-       {"kind":"VISIT","target":"pharmacy","text":"Осмотрите аптеку в «Тишине»","count":1}]},
+       {"kind":"FIELD","target":"*","text":"ПКМ по сосновым ящикам в аптеке","count":1}]},
     {"id":"friend","trader":"MEDICAL","title":"Напарник","dollars":15,"reputation":8,
      "brief":"Другой игрок должен подобрать брошенный тобой препарат Modern Damage Control рядом с тобой.",
      "steps":[

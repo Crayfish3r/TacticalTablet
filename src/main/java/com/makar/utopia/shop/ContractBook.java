@@ -172,10 +172,27 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs) {
                 brief=med?"Осмотри пост и найди груз. В аптеке оставь отметку.":"Сверь первую метку, вскрой ящик в ЖК и найди место разгрузки.";
                 steps.set(1,new Step(Kind.OPEN,med?"*":"TISHINA",1,"Вскрыть промышленный ящик",null));
             }
+            case "sterile_gauze","israeli_bandage","pfizer_ibuprofen","saline_iv_500ml" -> {
+                if (!job.trader.equals("MEDICAL")) return job;
+                var goods=steps.get(steps.size()-1);
+                require(goods.kind==Kind.ITEM && goods.target.equals("moderndamage:"+job.id),job.id);
+                String label=switch(job.id) {
+                    case "sterile_gauze" -> "стерильную марлю";
+                    case "israeli_bandage" -> "израильские бандажи";
+                    case "pfizer_ibuprofen" -> "ибупрофен";
+                    default -> "физраствор 500 мл";
+                };
+                return new Job(job.id,job.trader,title,
+                        "Курьер везёт медикаменты. Встреть его у отметки на карте и принеси мне всю посылку. Если его нет, подожди на месте. Я свяжусь с тобой.",
+                        0,job.dollars,job.reputation,false,15,job.reward,job.amount,List.of(
+                        new Step(Kind.FIELD,"*",1,"Встреть курьера у метки",null),
+                        new Step(Kind.ITEM,goods.target,goods.count,"Передай Доку "+label,null)));
+            }
             case "pharmacy" -> {
-                if (steps.size()!=1 || steps.get(0).kind!=Kind.VISIT) return job;
-                steps.add(new Step(Kind.ITEM,"moderndamage:sterile_gauze",3,"Принести найденную марлю",null));
-                brief="Проверь аптеку и пополни запас марли. Подходит только найденная.";
+                if (!job.trader.equals("MEDICAL")) return job;
+                return new Job(job.id,job.trader,title,
+                        "Найди старую аптеку в «Тишине». Проверь сосновые ящики и принеси всё, что в них найдёшь. Начну платить с первого ящика. За полный сбор дам больше.",
+                        0,50,20,false,35,null,0,List.of(new Step(Kind.FIELD,"*",1,"ПКМ по сосновым ящикам в аптеке",null)));
             }
             default -> { return job; }
         }
