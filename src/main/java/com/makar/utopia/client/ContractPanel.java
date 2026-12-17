@@ -63,6 +63,12 @@ public final class ContractPanel {
     public static void found(net.minecraftforge.event.entity.player.ItemTooltipEvent event) {
         if (event.getItemStack().is(Utopia.RECEIVER.get()))
             event.getToolTip().add(Component.translatable("tooltip.utopia.antenna"));
+        if (com.makar.utopia.shop.AmbulanceQuest.bound(event.getItemStack())) {
+            event.getToolTip().add(Component.literal("Срочная заправка • "+(event.getItemStack().is(
+                    com.makar.utopia.shop.QuestItem.MASTER_KEY.item())?"Открывает дверь скорой":"Доставьте Доку"))
+                    .withStyle(net.minecraft.ChatFormatting.GOLD));
+            return;
+        }
         if (event.getItemStack().is(com.makar.utopia.shop.QuestItem.MASTER_KEY.item()))
             event.getToolTip().add(Component.translatable("tooltip.utopia.key"));
         var tag = event.getItemStack().getTag();

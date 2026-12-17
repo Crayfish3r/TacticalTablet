@@ -154,6 +154,8 @@ public final class Supplies {
 
         @Override
         public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
+            if (com.makar.utopia.shop.AmbulanceQuest.bound(player.getItemInHand(hand)))
+                return InteractionResultHolder.fail(player.getItemInHand(hand));
             return ItemUtils.startUsingInstantly(level, player, hand);
         }
 

@@ -94,7 +94,8 @@ public final class ContractConfig {
         for (String action : List.of("give","reset")) {
             contracts.then(Commands.literal(action).then(Commands.argument("player",EntityArgument.player())
                     .then(Commands.argument("id",StringArgumentType.word())
-                    .suggests((c,b) -> SharedSuggestionProvider.suggest(Contracts.book.jobs().stream().filter(j->!j.story())
+                    .suggests((c,b) -> SharedSuggestionProvider.suggest(Contracts.book.jobs().stream().filter(j->!j.story()
+                            && !(action.equals("give") && j.id().equals(ContractBook.AMBULANCE)))
                             .map(ContractBook.Job::id),b))
                     .executes(c -> {
                         if (!Contracts.admin(EntityArgument.getPlayer(c,"player"),

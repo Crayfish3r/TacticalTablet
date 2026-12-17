@@ -187,6 +187,12 @@ final class ShopCatalog {
     private static final List<Product> HILL_SALES = withTag(SELLABLE,"north_tag",800);
     private static final List<Product> DOC_SALES = withTag(MEDICAL,"looter_tag",400);
     private static final List<Product> MARKET_SALES = withTag(SELLABLE,"raider_tag",500);
+    private static final Product AMBUSH_TAG=gear("utopia:looter_tag",0,1500);
+
+    static boolean ambushTag(Shop.Station station,ItemStack stack) {
+        return station!=Shop.Station.EDIK && stack.hasTag() && stack.getTag().hasUUID(AmbulanceQuest.BANDIT_TAG)
+                && AMBUSH_TAG.matches(stack,ForgeRegistries.ITEMS.getKey(stack.getItem()));
+    }
 
     record Quote(long cents, boolean gun, ShopMenu.Result restriction) { }
 
@@ -235,6 +241,7 @@ final class ShopCatalog {
 
     static Quote quote(Shop.Station station, ItemStack stack) {
         if (stack.isEmpty() || com.makar.utopia.survival.Supplies.halfBar(stack)) return null;
+        if (ambushTag(station,stack)) return new Quote(AMBUSH_TAG.sellCents(),false,ShopMenu.Result.NONE);
         ResourceLocation item = ForgeRegistries.ITEMS.getKey(stack.getItem());
         for (Product product : accepted(station)) {
             if (!product.matches(stack, item)) continue;
@@ -258,6 +265,7 @@ final class ShopCatalog {
     }
 
     static Product match(Shop.Station station,ItemStack stack) {
+        if (ambushTag(station,stack)) return AMBUSH_TAG;
         var id=ForgeRegistries.ITEMS.getKey(stack.getItem());
         for (var product:accepted(station)) if (product.matches(stack,id)) return product;
         return null;
@@ -297,6 +305,8 @@ final class ShopCatalog {
 
     /** Retain display fields without sending unrelated player-supplied NBT. */
     static ItemStack icon(Shop.Station station, ItemStack stack) {
+        if (ambushTag(station,stack)) return new ItemStack(stack.getItem())
+                .setHoverName(net.minecraft.network.chat.Component.literal("Жетон бандита"));
         ResourceLocation item = ForgeRegistries.ITEMS.getKey(stack.getItem());
         for (Product product : accepted(station)) {
             if (!product.matches(stack, item)) continue;

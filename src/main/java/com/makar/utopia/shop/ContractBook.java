@@ -133,6 +133,7 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs, int format
     static final Map<String,String> PARTNER = Map.of("delivery_hill","HILL","delivery_doc","MEDICAL","delivery_market","MARKET");
     static final Set<String> FIELD=Set.of("signal_hill","signal_market","cold_chain","signal_event");
     static final Set<String> SALVAGE=Set.of("relay_fuse","clinic_power");
+    public static final String AMBULANCE="doc_ambulance";
 
     public static int fee(String id) { return switch(id) { case "signal_hill" -> 4; case "signal_market" -> 6; default -> 0; }; }
 
@@ -242,6 +243,14 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs, int format
         for (String id:FIELD) require(find(id)==null,id);
         for (Job job:jobs) require(QuestType.of(job.id())!=QuestType.TRUST,job.id());
         for (String id:SALVAGE) require(find(id)==null,id);
+        require(find(AMBULANCE)==null,AMBULANCE);
+        all.add(new Job(AMBULANCE,"MEDICAL","Срочная заправка",
+                "У брошенной скорой остался ящик с редкими лекарствами. Доставь его содержимое Доку.",
+                0,20,30,false,20,null,0,List.of(
+                new Step(Kind.FIELD,"*",1,"Осмотрите дверь скорой • 206 74 -270",null),
+                new Step(Kind.FIELD,"*",1,"Ключи должны быть где-то рядом!",null),
+                new Step(Kind.FIELD,"*",1,"Откройте дверь скорой ключами в основной руке",null),
+                new Step(Kind.FIELD,"*",1,"Заберите содержимое соснового ящика",null))));
         all.add(new Job("relay_fuse","HILL","Ремонт реле","В старых промышленных ящиках ищи предохранитель. Взамен дам связку ключей для редкого ящика.",
                 0,5,4,false,0,"utopia:master_key",1,List.of(new Step(Kind.ITEM,"utopia:electric_fuse",1,"Принести найденный предохранитель",null))));
         all.add(new Job("clinic_power","MEDICAL","Резервное питание","Без питания в медпункте пропадут лекарства. Найди промышленный аккумулятор в обычном ящике.",
@@ -275,7 +284,7 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs, int format
         var result = new ArrayList<Job>();
         for (String trader : TRADERS) {
             var pool = new ArrayList<Job>();
-            for (Job job : jobs) if (!job.story() && !FIELD.contains(job.id()) && !SALVAGE.contains(job.id())
+            for (Job job : jobs) if (!job.story() && !job.id().equals(AMBULANCE) && !FIELD.contains(job.id()) && !SALVAGE.contains(job.id())
                     && !PARTNER.containsKey(job.id()) && trader.equals(job.trader)) pool.add(job);
             Collections.shuffle(pool, new Random(player.getMostSignificantBits() ^ player.getLeastSignificantBits()
                     ^ (period * 0x9E3779B97F4A7C15L) ^ trader.hashCode()));

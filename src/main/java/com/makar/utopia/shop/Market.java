@@ -156,7 +156,7 @@ public final class Market {
     }
     static ShopCatalog.Quote quote(Shop.Station t,ItemStack stack) {
         var q=ShopCatalog.quote(t,stack);
-        if (q==null || q.cents()==0) return q;
+        if (q==null || q.cents()==0 || ShopCatalog.ambushTag(t,stack)) return q;
         var item=ShopCatalog.match(t,stack);
         if (tag(item)) return com.makar.utopia.boundary.Incidents.fighting(t)?null:q;
         int n=quantity(state,t,item,System.currentTimeMillis());

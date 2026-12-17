@@ -25,7 +25,8 @@ public enum QuestType {
             case "first","snacks","tools","parcel","sterile_gauze","israeli_bandage",
                     "pfizer_ibuprofen","saline_iv_500ml","friend","relay_fuse","clinic_power","delivery_doc" -> EASY;
             case "junk","stocks","patrol","quiet","pharmacy","med_box","patients","debt","delivery_hill","delivery_market" -> MEDIUM;
-            case "haul","express","valuable","tags","restricted","case","documents","road","night","cold_chain" -> HARD;
+            case "haul","express","valuable","tags","restricted","case","documents","road","night","cold_chain",
+                    ContractBook.AMBULANCE -> HARD;
             case "pressure","personal_cache","special","collector","last","signal_hill","signal_market","doc_last_signal" -> RARE;
             case "broadcast","signal_event" -> EVENT;
             default -> MEDIUM;

@@ -34,6 +34,7 @@ enum ContractOutcome {
     void apply(CompoundTag journal,String id,long now) {
         var run=journal.getCompound("active").getCompound(id);
         if (!journal.getCompound("active").contains(id)) throw new IllegalStateException("Inactive contract "+id);
+        if (id.equals(ContractBook.AMBULANCE)) journal.putLong(AmbulanceQuest.NEXT,now+AmbulanceQuest.COOLDOWN);
         if (closesRotation) {
             int count=completed(journal);
             Contracts.recordCompletion(journal,id,run,now);

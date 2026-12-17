@@ -18,7 +18,7 @@ final class ContractMechanics {
     }
 
     private static final List<BlockUse> BLOCKS=List.of(
-            DocJobs::use, BodyanJobs::use, FieldWork::use,
+            AmbulanceQuest::use, DocJobs::use, BodyanJobs::use, FieldWork::use,
             (p,pos,face,state)->Delivery.point(p,pos,p.isShiftKeyDown()),
             (p,pos,face,state)->Contracts.inspect(p,pos));
 

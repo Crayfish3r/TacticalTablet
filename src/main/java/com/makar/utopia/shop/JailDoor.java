@@ -24,7 +24,7 @@ public final class JailDoor extends DoorBlock {
     }
 
     @Override public void neighborChanged(BlockState s,Level level,BlockPos pos,Block block,BlockPos from,boolean moving) {
-        // Only a current rental card can operate this sliding door.
+        // Quest handlers control these sliding doors. Ignore redstone.
     }
 
     @Override public VoxelShape getShape(BlockState s,BlockGetter level,BlockPos pos,CollisionContext ctx) {
@@ -40,6 +40,10 @@ public final class JailDoor extends DoorBlock {
                                            InteractionHand hand,BlockHitResult hit) {
         if (player instanceof ServerPlayer p && !p.isSpectator() && p.isAlive()) {
             var bottom=state.getValue(HALF)==DoubleBlockHalf.LOWER?pos:pos.below();
+            if (AmbulanceQuest.door(bottom) && com.makar.utopia.boundary.CityBoundaries.isLesetsk(p.serverLevel())) {
+                if (hand==InteractionHand.MAIN_HAND) ContractMechanics.hint(p,"Дверь скорой заперта");
+                return InteractionResult.CONSUME;
+            }
             if (PortStore.unlock(p,bottom,p.getItemInHand(hand)))
                 setOpen(p,level,level.getBlockState(bottom),bottom,!state.getValue(OPEN));
         }

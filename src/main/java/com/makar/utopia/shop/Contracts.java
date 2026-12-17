@@ -47,6 +47,7 @@ public final class Contracts {
         long retryExpiryAt;
         long retryPenaltyAt;
         long retryStocksAt;
+        long retryAmbulanceAt;
         long stockVerificationUntil;
         long nextSaveNotice;
         long portPaymentUntil;
@@ -147,6 +148,7 @@ public final class Contracts {
     }
 
     private static boolean offered(CompoundTag journal, Job j, Session session) {
+        if (j.id().equals(AMBULANCE)) return false; // Only the doctor's personal dialogue can start it.
         if (j.id().equals(Pressure.ID) && !Pressure.enabled) return false;
         if (j.id().equals(FieldWork.EVENT)) return false;
         if (completed(journal,j,session.period)) return false;
@@ -179,7 +181,7 @@ public final class Contracts {
         if (id.equals(journal.getString("track"))) journal.remove("track");
     }
 
-    private static boolean accept(ServerPlayer p,CompoundTag journal, Job job, long now) {
+    static boolean accept(ServerPlayer p,CompoundTag journal, Job job, long now) {
         var active = journal.getCompound("active");
         var run = new CompoundTag();
         ContractAttempt.ensure(run);
@@ -359,6 +361,10 @@ public final class Contracts {
                 commit(p,journal,plan,"");
             }
             case CLAIM -> {
+                if (job.id().equals(AMBULANCE)) {
+                    if (local && p.containerMenu instanceof ShopMenu menu) menu.ambulanceDelivery(p);
+                    return;
+                }
                 if (run.hasUUID(Pressure.KEY)) {
                     if (local && p.containerMenu instanceof ShopMenu menu) menu.refreshConversation();
                     return;
@@ -682,6 +688,7 @@ public final class Contracts {
         BodyanJobs.tick(p,now);
         FieldWork.tick(p,now);
         RefugeeQuest.tick(p,now);
+        if (now>=session.retryAmbulanceAt && !AmbulanceQuest.tick(p,now)) session.retryAmbulanceAt=now+10000;
         search(p,sessions.get(p.getUUID()),now);
         var journal = PlayerWallet.journal(p);
         if (p.tickCount%20==0) Delivery.highlight(p,journal);
@@ -841,7 +848,7 @@ public final class Contracts {
         var active = journal.getCompound("active");
         var plan = new InventoryPlan(p.getInventory());
         if (give) {
-            if (ContractBook.FIELD.contains(id)) return false;
+            if (ContractBook.FIELD.contains(id) || id.equals(AMBULANCE)) return false;
             if (ContractBook.PARTNER.containsKey(id) && !offered(journal,job,session(p))) return false;
             if (ContractMechanics.personalSlots(journal) >= 3 || active.contains(id)
                     || completed(journal,job,rotationAt(System.currentTimeMillis()))) return false;

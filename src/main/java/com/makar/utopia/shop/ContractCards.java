@@ -22,6 +22,7 @@ final class ContractCards {
     private ContractCards() {}
 
     static Card card(ServerPlayer p, CompoundTag journal, Job job, boolean done, boolean running, long now) {
+        if (job.id().equals(ContractBook.AMBULANCE)) return AmbulanceQuest.card(p,journal,job,done);
         var run = running ? journal.getCompound("active").getCompound(job.id()) : new CompoundTag();
         int index = done ? job.steps().size() : run.getInt("step");
         var current = running?ContractSettlement.objective(job,run,index):job.step(index);

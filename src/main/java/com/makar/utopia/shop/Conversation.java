@@ -21,6 +21,7 @@ public final class Conversation {
     private final Shop.Station station;
     private final StoryBook.Speaker speaker;
     private TrustStory.State topic;
+    private boolean ambulance;
     private int revision;
     private int lastTick=-1;
     private String prefix="";
@@ -42,6 +43,7 @@ public final class Conversation {
     void greet(ServerPlayer p) { prefix=Delivery.reaction(p,station); }
 
     void report(ServerPlayer player,UUID session,String reply) {
+        ambulance=false;
         ending=List.of();
         topic=null;
         offered=List.of();
@@ -53,6 +55,9 @@ public final class Conversation {
 
     private Delivery.Scene current(ServerPlayer p) {
         var journal=PlayerWallet.journal(p);
+        var option=station==Shop.Station.MEDICAL?AmbulanceQuest.option(p,journal):null;
+        if (ambulance && option!=null) return AmbulanceQuest.scene(option);
+        ambulance=false;
         if (station==Shop.Station.HILL) {
             var special=Pressure.scene(Pressure.run(journal));
             if (special!=null) { topic=null; return special; }
@@ -61,8 +66,10 @@ public final class Conversation {
         if (topic!=null && topic.equals(story) && story.at(station.name())) return TrustTasks.scene(story);
         topic=null;
         var dialogue=Delivery.options(journal,station);
-        if (!story.at(station.name())) return dialogue;
+        if (!story.at(station.name()) && option==null) return dialogue;
         var options=new ArrayList<>(dialogue.options());
+        if (option!=null) options.add(option);
+        if (!story.at(station.name())) return new Delivery.Scene(dialogue.text(),options);
         var e=story.episode();
         options.add(new Delivery.Option(e.id(),switch(story.phase()) {
             case OFFER -> "Есть личное дело? • "+e.title();
@@ -70,6 +77,15 @@ public final class Conversation {
             default -> "Напомни про «"+e.title()+"»";
         }));
         return new Delivery.Scene(dialogue.text(),options);
+    }
+
+    void ambulanceDelivery(ServerPlayer player,UUID session) {
+        if (!AmbulanceQuest.returning(PlayerWallet.journal(player),System.currentTimeMillis())) return;
+        topic=null;
+        ending=List.of();
+        ambulance=true;
+        next=View.TALK;
+        show(player,session);
     }
 
     void epilogue(ServerPlayer p,UUID session,List<Line> lines) {
@@ -99,14 +115,15 @@ public final class Conversation {
         boolean special=offered.size()==1 && offered.get(0).id().startsWith("pressure_");
         if (special) { prefix=""; next=View.TALK; }
         for (var option:offered) {
-            var type=topic!=null || TrustStory.belongs(option.id())?QuestType.TRUST:QuestType.TRAINING;
+            var type=ambulance || option.id().equals(ContractBook.AMBULANCE) || option.id().equals(AmbulanceQuest.GIVE)
+                    ?QuestType.HARD:topic!=null || TrustStory.belongs(option.id())?QuestType.TRUST:QuestType.TRAINING;
             answers.add(new Answer(option.label(),"",option.id().equals("read"),special?QuestType.RARE:type));
         }
         String speech=prefix.isEmpty()?scene.text():prefix+"\n"+scene.text();
         if (prefix.equals(Pressure.REPLY)) speech=prefix;
         prefix="";
         ShopNetwork.sendStory(p,new Page(session,++revision,speaker.name(),speaker.role(),speech,
-                List.copyOf(answers),topic==null,next));
+                List.copyOf(answers),topic==null && !ambulance,next));
         next=View.STAY;
     }
 
@@ -126,6 +143,7 @@ public final class Conversation {
             }
             return;
         }
+        if (n<0) ambulance=false;
         if (n==-3) {
             var story=TrustStory.state(PlayerWallet.journal(p));
             if (!story.at(station.name())) return;
@@ -139,6 +157,17 @@ public final class Conversation {
         else {
             if (n>=offered.size() || !offered.equals(current(p).options())) return;
             String id=offered.get(n).id();
+            if (station==Shop.Station.MEDICAL && id.equals(ContractBook.AMBULANCE)) {
+                ambulance=true;
+                topic=null;
+                show(p,menu.session());
+                return;
+            }
+            if (station==Shop.Station.MEDICAL && (id.equals(AmbulanceQuest.GIVE)
+                    || ambulance && (id.equals(AmbulanceQuest.ACCEPT) || id.equals(AmbulanceQuest.DECLINE)))) {
+                AmbulanceQuest.choose(p,menu,id);
+                return;
+            }
             if (id.startsWith("pressure_")) {
                 prefix=id.equals("pressure_yes")?Pressure.REPLY:"";
                 Contracts.answerPressure(p,id);

@@ -14,6 +14,7 @@
 | Личное поручение | `TrustStory`, `TrustTasks` | `QuestType`, `Conversation`, `StoryService` |
 | Партия или альтернативная сдача | `BodyanJobs`, `BodyanRules`, `StockBatch` | `Shipment`, `crate/CrateChunkSurvey`, `crate/PineCrate` |
 | Заказы Дока | `DocJobs`, `DocRules` | `ContractCards`, `ContractSettlement` |
+| «Срочная заправка» | `AmbulanceQuest`, `boundary/AmbulanceBandit` | `ContractBook.AMBULANCE`, `Conversation`, `JailDoor`, `ShopCatalog` |
 | «Последний сигнал» | `RefugeeQuest`, `RefugeeWreck` | `RefugeeLoot`, `boundary/RefugeeEncounter`, `shop/client/RefugeeRadioClient`, `crate/DeathCrateEntity` |
 | Сигналы и антенны | `FieldWork`, `FieldRules`, `Antennas` | `FieldBlock`, `AntennaStore`, `FieldLoot`, `field-stock.json` |
 | Мировой инцидент | `incidents.json`, `supply.json` | `boundary/Incidents`, `boundary/IncidentSite`, `boundary/IncidentMobs` |

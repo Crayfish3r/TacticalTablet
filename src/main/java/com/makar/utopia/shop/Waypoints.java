@@ -66,6 +66,8 @@ public final class Waypoints {
     private static int height(ServerPlayer p,int x,int z) {
         var level=p.serverLevel();
         if (com.makar.utopia.boundary.CityBoundaries.isLesetsk(level)) {
+            var ambulance=AmbulanceQuest.MARKER;
+            if (x==ambulance.getX() && z==ambulance.getZ()) return ambulance.getY();
             var goal=FieldWork.markerHeight(p,x,z);
             if (goal!=null) return goal;
             var scene=com.makar.utopia.boundary.Incidents.markerHeight(level,x,z);

@@ -52,7 +52,8 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
         if (state.is(Utopia.LIMITED.get())) {
             if (state.getValue(LID)!=Lid.CLOSED || player.isSpectator()) return InteractionResult.PASS;
             if (!(player instanceof ServerPlayer p)) return InteractionResult.SUCCESS;
-            if (!stack.is(com.makar.utopia.shop.QuestItem.MASTER_KEY.item())) {
+            if (!stack.is(com.makar.utopia.shop.QuestItem.MASTER_KEY.item())
+                    || com.makar.utopia.shop.AmbulanceQuest.bound(stack)) {
                 p.displayClientMessage(net.minecraft.network.chat.Component.literal("Редкий ящик • нужна связка ключей в основной руке"),true);
                 return InteractionResult.CONSUME;
             }
