@@ -1,5 +1,6 @@
 package com.makar.utopia.shop;
 
+import com.makar.utopia.shop.TransactionService.Result;
 import com.makar.utopia.Performance;
 import com.makar.utopia.Utopia;
 import net.minecraft.nbt.CompoundTag;
@@ -142,10 +143,9 @@ public final class Market {
 
     public static void participation(ServerPlayer player,Shop.Station owner) {
         if (!PlayerWallet.initialize(player)) return;
-        var journal=PlayerWallet.journal(player).copy();
-        String key="rep_"+owner.name();
-        if (journal.getInt(key)<Integer.MAX_VALUE) journal.putInt(key,journal.getInt(key)+1);
-        if (commit(player,Map.of(),PlayerWallet.balance(player),journal,null))
+        var journal=TransactionService.journal(player);
+        TransactionService.reputation(journal,owner.name(),1);
+        if (TransactionService.commit(player,Map.of(),PlayerWallet.balance(player),journal,null).ok())
             Contracts.sync(player,"Зачистка • +1 репутации");
         else player.sendSystemMessage(net.minecraft.network.chat.Component.literal("Не удалось сохранить репутацию"));
 
@@ -235,19 +235,16 @@ public final class Market {
         return true;
     }
 
-    static boolean commit(ServerPlayer p, Map<Integer,ItemStack> changes,long balance,CompoundTag journal,Change trade) {
-        return commit(p,changes,balance,journal,trade,List.of());
-    }
-
-    static boolean commit(ServerPlayer p, Map<Integer,ItemStack> changes,long balance,CompoundTag journal,Change trade,
-                          List<Shop.Station> missed) {
-        if (committing || state==null || !PlayerWallet.ready(p) || !consistent(p)) return false;
+    static Result commit(ServerPlayer p, Map<Integer,ItemStack> changes,long balance,CompoundTag journal,
+                         Change trade,List<Shop.Station> missed,Shop.Station delivery) {
+        if (committing) return Result.BUSY;
+        if (state==null || !PlayerWallet.ready(p) || !consistent(p)) return Result.WALLET_UNAVAILABLE;
         long started=Performance.Time.TRANSACTION.start();
         committing=true;
         try {
-            boolean ok=apply(p,changes,balance,journal,trade,missed);
-            if (ok) Performance.committed();
-            return ok;
+            var result=apply(p,changes,balance,journal,trade,missed,delivery);
+            if (result.ok()) Performance.committed();
+            return result;
         } finally {
             committing=false;
             Performance.Time.TRANSACTION.end(started);
@@ -261,10 +258,10 @@ public final class Market {
         return false;
     }
 
-    private static boolean apply(ServerPlayer p, Map<Integer,ItemStack> changes,long balance,CompoundTag journal,
-                                 Change trade,List<Shop.Station> missed) {
+    private static Result apply(ServerPlayer p, Map<Integer,ItemStack> changes,long balance,CompoundTag journal,
+                                 Change trade,List<Shop.Station> missed,Shop.Station delivery) {
         var before=PlayerWallet.journal(p);
-        if (balance<0) return false;
+        if (balance<0) return Result.BALANCE_LIMIT;
         if (journal==null && trade==null && missed.isEmpty()) return PlayerWallet.persist(p,changes,balance,null,null);
         var next=state.copy();
         long now=System.currentTimeMillis();
@@ -272,7 +269,7 @@ public final class Market {
         if (trade!=null) {
             var rule=policy(trade.owner,trade.product);
             int n=adjust(quantity(next,trade.owner,trade.product,now),trade.units,rule);
-            if (n<0) return false;
+            if (n<0) return Result.CONFLICT;
             next.goods.put(key(trade.owner,trade.product),at(n,now));
             if (journal==null) journal=before.copy();
             if (!TrustStory.progress(journal,TrustStory.Goal.TRADE,trade.owner.name()))
@@ -284,7 +281,7 @@ public final class Market {
             var newPressure=Pressure.run(journal);
             var current=state.pressure;
             if (!oldPressure.hasUUID(Pressure.KEY) && newPressure.hasUUID(Pressure.KEY)) {
-                if (current!=null && current.live(now)) return false;
+                if (current!=null && current.live(now)) return Result.CONFLICT;
                 next=next.withPressure(new PressureRun(newPressure.getUUID(Pressure.KEY),p.getUUID(),newPressure.getLong("until"),0));
                 modified=true;
             } else if (current!=null && oldPressure.hasUUID(Pressure.KEY)
@@ -293,14 +290,14 @@ public final class Market {
                     next=next.withPressure(current.release());
                     modified=true;
                 } else if (oldPressure.getInt("step")==0 && newPressure.getInt("step")==1) {
-                    if (!current.searching(now)) return false;
+                    if (!current.searching(now)) return Result.CONFLICT;
                     next=next.withPressure(current.finish(now));
                     modified=true;
                 }
             }
             var newRun=PortStore.run(journal);
             if (newRun.hasUUID(PortStore.KEY) && !oldRun.hasUUID(PortStore.KEY)) {
-                if (state.port!=null && state.port.live(now)) return false;
+                if (state.port!=null && state.port.live(now)) return Result.CONFLICT;
                 next=next.withPort(new PortLease(newRun.getUUID(PortStore.KEY),newRun.getLong("until"),
                         ThreadLocalRandom.current().nextInt(3),newRun.getBoolean("bonus"),false,0));
                 modified=true;
@@ -314,7 +311,7 @@ public final class Market {
                     || journal.getInt("portSlot")!=before.getInt("portSlot"))) {
                 int slot=journal.getInt("portSlot");
                 if (state.port==null || !state.port.fits(journal.getUUID("portPickup"),now)
-                        || !state.port.available(slot,now) || slot==state.port.spare()) return false;
+                        || !state.port.available(slot,now) || slot==state.port.spare()) return Result.CONFLICT;
                 next=next.withPort(state.port.take(slot,now));
                 modified=true;
             }
@@ -324,7 +321,7 @@ public final class Market {
                 UUID run=journal.getUUID(Shipment.RUN);
                 int slot=journal.getInt(Shipment.SLOT);
                 long mask=collected(run);
-                if (!FieldRules.available(mask,slot)) return false;
+                if (!FieldRules.available(mask,slot)) return Result.CONFLICT;
                 next.orders.put("shipmentHi",run.getMostSignificantBits());
                 next.orders.put("shipmentLo",run.getLeastSignificantBits());
                 next.orders.put("shipmentTaken",mask | (1L<<slot));
@@ -335,15 +332,9 @@ public final class Market {
                 restockFood(next,delivered,now);
                 modified=true;
             }
-            for (var job:Contracts.book.jobs()) {
-                String id="done_"+job.id();
-                if (journal.contains(id) && (!before.contains(id)||before.getLong(id)!=journal.getLong(id))
-                        && !journal.getBoolean("kept_"+job.id())) {
-                    int count=journal.contains("completedCount")?journal.getInt("completedCount"):People.contracts(before);
-                    if (count<Integer.MAX_VALUE) journal.putInt("completedCount",count+1);
-                    supply(next,Shop.Station.valueOf(job.trader()),now);
-                    modified=true;
-                }
+            if (delivery!=null) {
+                supply(next,delivery,now);
+                modified=true;
             }
             if (!before.contains("supplySide") && journal.contains("supplySide") && !journal.getString("supplySide").equals("FREE")) {
                 supply(next,Shop.Station.valueOf(journal.getString("supplySide")),now);
@@ -352,7 +343,7 @@ public final class Market {
             long event=journal.getLong("radioWin");
             if (event!=before.getLong("radioWin")) {
                 next=next.award(event);
-                if (next==null) return false;
+                if (next==null) return Result.CONFLICT;
                 modified=true;
             }
         }
@@ -363,12 +354,13 @@ public final class Market {
             store.write(new Prepared(state,next,p.getUUID(),tx),PlayerWallet.token(p));
         } catch (IOException|RuntimeException e) {
             PlayerWallet.reportFailure("Cannot save market",e);
-            return false;
+            return Result.MARKET_WRITE_FAILED;
         }
-        if (!PlayerWallet.persist(p,changes,balance,journal,tx)) return false;
+        var result=PlayerWallet.persist(p,changes,balance,journal,tx);
+        if (!result.ok()) return result;
         store.confirmed(p.getUUID(),tx);
         state=next;
-        return true;
+        return Result.COMMITTED;
     }
 
     static void stop() {

@@ -5,9 +5,9 @@ import com.makar.utopia.Utopia;
 import com.makar.utopia.boundary.CityBoundaries;
 import com.makar.utopia.inventory.InventoryPlan;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
@@ -17,12 +17,13 @@ import net.minecraftforge.registries.RegistryObject;
 
 import java.util.*;
 
+import static com.makar.utopia.shop.ContractMechanics.hint;
 import static com.makar.utopia.shop.ContractBook.*;
 import static com.makar.utopia.shop.ContractNetwork.*;
 
 final class FieldWork {
     static final String EVENT="signal_event", COLD="cold_chain", AD="broadcast";
-    private static final String TOKEN="UtopiaCargo";
+    private static final String TOKEN=ContractItems.CARGO;
     static final long HOUR=3_600_000L, WINDOW=900_000L;
     private static final List<BlockPos> SITES=List.of(new BlockPos(100,70,168),new BlockPos(71,70,229),
             new BlockPos(-556,63,-92),new BlockPos(-37,69,-465),new BlockPos(-612,63,-71),new BlockPos(36,67,-456));
@@ -44,9 +45,6 @@ final class FieldWork {
     static void join(ServerPlayer p) { notices.put(p.getUUID(),0L); }
     static void sound(ServerPlayer p,RegistryObject<SoundEvent> s) {
         p.playNotifySound(s.get(),SoundSource.PLAYERS,0.65f,1);
-    }
-    private static void hint(ServerPlayer p,String text) {
-        p.displayClientMessage(Component.literal(text),true);
     }
     static long event(long now) {
         long id=now/HOUR;
@@ -125,7 +123,7 @@ final class FieldWork {
         }
         if (!journal.contains("fieldBefore052")) journal.put("fieldBefore052",backup);
         return Antennas.transact(p,journal,entries,null,
-                ()->PlayerWallet.commit(p,Map.of(),PlayerWallet.balance(p),journal));
+                ()->TransactionService.commit(p,Map.of(),PlayerWallet.balance(p),journal,null)).ok();
     }
 
     static void broadcast(List<Card> cards,CompoundTag journal,long now) {
@@ -203,15 +201,13 @@ final class FieldWork {
         return "";
     }
 
-    static boolean use(ServerPlayer p,BlockPos pos,Direction face) {
-        if (!pos.closerToCenterThan(p.position(),6)) return false;
+    static boolean use(ServerPlayer p,BlockPos pos,Direction face,BlockState state) {
         var journal=PlayerWallet.journal(p);
         var active=journal.getCompound("active");
         var id=current(active);
         var run=active.getCompound(id);
         var hand=p.getMainHandItem();
         var level=p.serverLevel();
-        var state=level.getBlockState(pos);
         if (p.isShiftKeyDown() && state.is(Utopia.PLACED_ANTENNA.get()) && !state.getValue(FieldBlock.LOCKED)) {
             Antennas.pickup(p,pos);
             return true;
@@ -356,7 +352,7 @@ final class FieldWork {
     }
 
     private static boolean lock(ServerPlayer p,String id,Antennas.Installation antenna,String scanKey) {
-        var j=PlayerWallet.journal(p).copy();
+        var j=TransactionService.journal(p);
         var plan=new InventoryPlan(p.getInventory());
         var active=j.getCompound("active");
         long now=System.currentTimeMillis();
@@ -389,18 +385,15 @@ final class FieldWork {
     }
 
     private static void take(ServerPlayer p,String id,BlockPos pos) {
-        var j=PlayerWallet.journal(p).copy();
+        var j=TransactionService.journal(p);
         var run=j.getCompound("active").getCompound(id);
         var plan=new InventoryPlan(p.getInventory());
         if (!canTake(id,run,pos,System.currentTimeMillis()) || !p.serverLevel().getBlockState(pos).is(Utopia.CARGO.get())) return;
         if (id.equals(EVENT) && run.getLong("event")<=j.getLong("radioWin")) return;
         var physical=p.serverLevel().getBlockEntity(pos);
         var cargo=new ItemStack(Utopia.PACKAGE.get());
-        UUID token=UUID.randomUUID();
-        cargo.getOrCreateTag().putUUID(TOKEN,token);
         cargo.getOrCreateTag().putString("Shipment",id);
-        if (!plan.add(cargo)) { hint(p,"Освободи слот для груза"); return; }
-        run.putUUID(TOKEN,token);
+        if (!ContractItems.issue(plan,run,cargo)) { hint(p,"Освободи слот для груза"); return; }
         run.putInt("source",1);
         run.putInt("step",2);
         if (id.equals(EVENT)) j.putLong("radioWin",run.getLong("event"));
@@ -418,9 +411,9 @@ final class FieldWork {
         if (tag==null || !tag.hasUUID(TOKEN)) return false;
         String id=tag.getString("Shipment");
         if (!FIELD.contains(id) || id.equals(COLD)) return false;
-        var j=PlayerWallet.journal(p).copy();
+        var j=TransactionService.journal(p);
         var run=j.getCompound("active").getCompound(id);
-        if (run.getInt("step")!=2 || !run.hasUUID(TOKEN) || !run.getUUID(TOKEN).equals(tag.getUUID(TOKEN))
+        if (run.getInt("step")!=2 || !ContractItems.matches(p.getMainHandItem(),run)
                 || Contracts.expired(Contracts.book.find(id),run,System.currentTimeMillis())) {
             hint(p,"Пломба недействительна");
             return true;
@@ -430,10 +423,8 @@ final class FieldWork {
         for (var item:FieldLoot.roll(net.minecraft.util.RandomSource.create(run.getUUID(TOKEN).getLeastSignificantBits()),false)) {
             if (!plan.add(item)) { hint(p,"Освободи три слота"); return true; }
         }
-        Contracts.remove(j,id);
-        Contracts.recordCompletion(j,id,run,System.currentTimeMillis());
-        j.putBoolean("kept_"+id,true);
-        if (Contracts.save(p,j,plan,PlayerWallet.balance(p),"Пломба сорвана • содержимое твоё, выплаты не будет")) sound(p,Utopia.ALT);
+        if (TransactionService.finish(p,j,plan,PlayerWallet.balance(p),id,ContractOutcome.ALTERNATIVE,
+                System.currentTimeMillis(),"Пломба сорвана • содержимое твоё, выплаты не будет").ok()) sound(p,Utopia.ALT);
         return true;
     }
 }

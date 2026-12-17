@@ -76,8 +76,7 @@ final class Delivery {
     static String side(ServerPlayer p) { return PlayerWallet.journal(p).getString("supplySide"); }
 
     private static void rep(CompoundTag j,Shop.Station station,int amount) {
-        String key="rep_"+station.name();
-        j.putInt(key,reputation(j.getInt(key),amount));
+        TransactionService.reputation(j,station.name(),amount);
     }
 
     private static void reward(CompoundTag j,String item,int count) {
@@ -92,12 +91,12 @@ final class Delivery {
         long cents=dollars*100L;
         for (var id : List.copyOf(pending.getAllKeys())) {
             int amount=pending.getInt(id);
-            var item=ForgeRegistries.ITEMS.getValue(ResourceLocation.tryParse(id));
-            if (item==null || item==Items.AIR) {
+            var reward=TransactionService.reward(plan,id,amount);
+            if (reward==TransactionService.Reward.MISSING_ITEM) {
                 if (!id.equals(BAND) && !id.equals(KIT)) continue;
                 cents+=(id.equals(BAND)?100L:800L)*amount;
                 message="Нет предметов MDC • вместо них зачислена стоимость";
-            } else if (!plan.add(new ItemStack(item,amount))) continue;
+            } else if (reward!=TransactionService.Reward.PLANNED) continue;
             pending.remove(id);
         }
         if (!pending.isEmpty()) message+=" • Остаток у торговцев";
@@ -284,10 +283,10 @@ final class Delivery {
 
     static boolean sale(ServerPlayer p,Shop.Station station,int slot,ItemStack sold,ItemStack rest,long balance) {
         if (Market.tag(ShopCatalog.match(station,sold)))
-            return Market.commit(p,Map.of(slot,rest),balance,null,null);
+            return TransactionService.commit(p,Map.of(slot,rest),balance,null,null).ok();
         var trade=new Market.Change(station,ShopCatalog.match(station,sold),sold.getCount()-rest.getCount());
         if (station!=HILL || !portSale(p,sold))
-            return Market.commit(p,Map.of(slot,rest),balance,null,trade);
+            return TransactionService.commit(p,Map.of(slot,rest),balance,null,trade).ok();
         var j=PlayerWallet.journal(p).copy();
         if (balance>Long.MAX_VALUE-RUN_PAY*100L) return false;
         rep(j,HILL,7);
@@ -295,7 +294,7 @@ final class Delivery {
         move(j,Stage.ROUTE);
         var plan=new InventoryPlan(p.getInventory());
         plan.set(slot,rest);
-        if (!Market.commit(p,plan.changes(),balance+RUN_PAY*100L,j,trade)) return false;
+        if (!TransactionService.commit(p,plan.changes(),balance+RUN_PAY*100L,j,trade).ok()) return false;
         if (p.containerMenu instanceof ShopMenu menu) {
             menu.resumeTalk();
             menu.refreshConversation();

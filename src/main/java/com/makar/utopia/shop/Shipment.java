@@ -35,7 +35,7 @@ public final class Shipment {
                 hint(p,"Освободите место для еды");
                 return false;
             }
-            j.putInt("rep_HILL",DeliveryRules.reputation(j.getInt("rep_HILL"),-3));
+            TransactionService.reputation(j,"HILL",-3);
         } else j.putInt(LOAD,n+1);
         String msg=pry?"Груз вскрыт • −"+loss+" репутации у Бодяна":"Груз "+(n+1)+"/3 • Отнесите Бодяну";
         if (!Contracts.save(p,j,plan,PlayerWallet.balance(p),msg)) return false;
@@ -51,7 +51,7 @@ public final class Shipment {
         long balance=PlayerWallet.balance(p);
         if (balance>Long.MAX_VALUE-FieldRules.payout(n)) { hint(p,"Достигнут предел баланса"); return true; }
         j.remove(LOAD);
-        j.putInt("rep_HILL",(int)Math.min(Integer.MAX_VALUE,(long)j.getInt("rep_HILL")+2*n));
+        TransactionService.reputation(j,"HILL",2*n);
         String text="Бодян • Сдано: "+n+" • +"+Shop.dollars(FieldRules.payout(n))+" • +"+2*n+" реп.";
         if (Contracts.save(p,j,new InventoryPlan(p.getInventory()),balance+FieldRules.payout(n),text)) {
             p.sendSystemMessage(Component.literal(text));

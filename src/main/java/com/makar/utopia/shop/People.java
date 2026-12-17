@@ -222,9 +222,7 @@ public final class People {
     static boolean viewing(ServerPlayer p) { return watching.containsKey(p.getUUID()); }
 
     static int contracts(net.minecraft.nbt.CompoundTag j) {
-        if (j.contains("completedCount")) return j.getInt("completedCount");
-        return (int)j.getAllKeys().stream().filter(k->k.startsWith("done_") && !DeliveryRules.IDS.contains(k.substring(5))
-                && !j.getBoolean("kept_"+k.substring(5))).count();
+        return ContractOutcome.completed(j);
     }
 
     private static int completed(net.minecraft.nbt.CompoundTag j) {

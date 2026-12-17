@@ -18,12 +18,13 @@ import net.minecraftforge.fml.common.Mod;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.*;
-import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
+import com.makar.utopia.shop.TransactionService.Result;
 
 /** Server-thread only. The ledger owns the desired state, the chunk is its physical projection. */
 @Mod.EventBusSubscriber(modid=Utopia.MOD_ID)
 public final class Antennas {
-    static final String ATTEMPT="fieldAttempt", ID="installation";
+    static final String ATTEMPT=ContractAttempt.KEY, ID="installation";
     static final int SEARCH_TICKS=36000, PROP_TICKS=3000;
     private static AntennaStore store;
     private static boolean changing;
@@ -169,8 +170,8 @@ public final class Antennas {
     }
 
     /** Include cancellation, expiry and admin removal in the same decision as the journal change. */
-    static boolean commit(ServerPlayer p,CompoundTag journal,Change change,BooleanSupplier save) {
-        if (changing) return false;
+    static Result commit(ServerPlayer p,CompoundTag journal,Change change,Supplier<Result> save) {
+        if (changing) return Result.BUSY;
         var before=PlayerWallet.journal(p);
         AntennaStore.Snapshot next=null;
         for (String key:FieldWork.SCANS) {
@@ -185,26 +186,26 @@ public final class Antennas {
             if (next==null) next=store.current().copy();
             var put=change.put;
             if (put!=null) {
-                if (!put.owner.equals(p.getUUID()) || at(next,put.site)!=null) return false;
+                if (!put.owner.equals(p.getUUID()) || at(next,put.site)!=null) return Result.CONFLICT;
                 if (put.phase==Phase.LOCKED) {
                     var old=store.current().live().get(put.id);
                     if (old==null || !old.current(before,System.currentTimeMillis()) || !present(p.serverLevel(),old))
-                        return false;
+                        return Result.CONFLICT;
                 } else placing=put;
                 next.live().put(put.id,put);
             } else {
                 var old=at(next,change.pickup);
                 if (old!=null) next.live().remove(old.id);
-                else if (!next.legacyReturns().add(change.pickup)) return false;
+                else if (!next.legacyReturns().add(change.pickup)) return Result.CONFLICT;
             }
         }
-        if (next==null) return save.getAsBoolean();
+        if (next==null) return save.get();
         return transact(p,journal,next,placing,save);
     }
 
-    static boolean transact(ServerPlayer p,CompoundTag journal,AntennaStore.Snapshot next,
-                            Installation placing,BooleanSupplier save) {
-        if (changing) return false;
+    static Result transact(ServerPlayer p,CompoundTag journal,AntennaStore.Snapshot next,
+                            Installation placing,Supplier<Result> save) {
+        if (changing) return Result.BUSY;
         changing=true;
         var previous=store.current();
         boolean committed=false;
@@ -214,20 +215,21 @@ public final class Antennas {
                 store.prepare(p.getUUID(),journal,next);
             } catch (IOException|RuntimeException ex) {
                 PlayerWallet.reportFailure("Cannot prepare antenna operation",ex);
-                return false;
+                return Result.ANTENNA_WRITE_FAILED;
             }
             if (placing!=null) {
                 var level=p.serverLevel();
                 var pos=placing.site.pos();
-                if (!loaded(level,pos) || !level.isEmptyBlock(pos)) return false;
+                if (!loaded(level,pos) || !level.isEmptyBlock(pos)) return Result.CONFLICT;
                 original=level.getBlockState(pos);
                 // Stage without client or neighbor updates. Bind before publishing the debit.
-                if (!level.setBlock(pos,placing.block(),Block.UPDATE_KNOWN_SHAPE) || !bind(level,placing)) return false;
+                if (!level.setBlock(pos,placing.block(),Block.UPDATE_KNOWN_SHAPE) || !bind(level,placing)) return Result.CONFLICT;
             }
-            if (!save.getAsBoolean()) return false;
+            var result=save.get();
+            if (!result.ok()) return result;
             store.committed(next);
             committed=true;
-            return true;
+            return Result.COMMITTED;
         } finally {
             try {
                 if (original!=null) {

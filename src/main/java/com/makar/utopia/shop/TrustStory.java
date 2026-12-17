@@ -141,8 +141,7 @@ final class TrustStory {
         data.remove("work");
         if (discreet) data.putBoolean("privateLetter",true);
         if (j.getString("track").equals(id)) j.remove("track");
-        var key="rep_"+station;
-        j.putInt(key,DeliveryRules.reputation(j.getInt(key),current.episode.rep));
+        TransactionService.reputation(j,station,current.episode.rep);
         return true;
     }
 

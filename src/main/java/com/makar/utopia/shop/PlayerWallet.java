@@ -1,5 +1,6 @@
 package com.makar.utopia.shop;
 
+import com.makar.utopia.shop.TransactionService.Result;
 import com.makar.utopia.Performance;
 import com.makar.utopia.Utopia;
 import com.makar.utopia.persistence.DurableFiles;
@@ -151,11 +152,11 @@ final class PlayerWallet {
     }
 
     static boolean commit(ServerPlayer player, Map<Integer, ItemStack> changes, long balance, CompoundTag journal) {
-        return Market.commit(player,changes,balance,journal,null);
+        return TransactionService.commit(player,changes,balance,journal,null).ok();
     }
 
-    static boolean persist(ServerPlayer player, Map<Integer, ItemStack> changes, long balance, CompoundTag journal,java.util.UUID tx) {
-        if (balance < 0 || !ready(player)) return false;
+    static Result persist(ServerPlayer player, Map<Integer, ItemStack> changes, long balance, CompoundTag journal,java.util.UUID tx) {
+        if (balance < 0 || !ready(player)) return Result.INVALID_DATA;
         var data = persisted(player);
         // Keep the rollback snapshot untouched without copying a journal about to be replaced.
         var updated = new CompoundTag();
@@ -166,11 +167,11 @@ final class PlayerWallet {
         if (tx != null) updated.putUUID(TX,tx);
         if (journal != null) updated.put("UtopiaContracts",journal);
         updated.putLong(CENTS,balance);
-        if (!valid(updated)) return false;
+        if (!valid(updated)) return Result.INVALID_DATA;
         var inventory = player.getInventory();
         Map<Integer, ItemStack> original = new HashMap<>();
         for (int slot : changes.keySet()) {
-            if (slot < 0 || slot >= inventory.getContainerSize() || changes.get(slot) == null) return false;
+            if (slot < 0 || slot >= inventory.getContainerSize() || changes.get(slot) == null) return Result.INVALID_DATA;
             original.put(slot, inventory.getItem(slot));
         }
         boolean committed = false;
@@ -186,9 +187,9 @@ final class PlayerWallet {
                 original.forEach(inventory::setItem);
             }
         }
-        if (!committed) return false;
+        if (!committed) return Result.PLAYER_WRITE_FAILED;
         inventory.setChanged();
-        return true;
+        return Result.COMMITTED;
     }
 
     private static boolean save(ServerPlayer player) {

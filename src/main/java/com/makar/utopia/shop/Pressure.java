@@ -41,7 +41,7 @@ public final class Pressure {
             return false;
         }
         var run=run(journal);
-        UUID id=UUID.randomUUID();
+        UUID id=ContractAttempt.ensure(run);
         run.putUUID(KEY,id);
         run.putBoolean("briefed",admin);
         var note=new ItemStack(QuestItem.COURIER_NOTE.item());

@@ -6,6 +6,8 @@ import com.makar.utopia.inventory.InventoryPlan;
 import com.makar.utopia.shop.ContractBook.Job;
 import com.makar.utopia.shop.ContractBook.Point;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
@@ -22,6 +24,7 @@ import net.minecraftforge.registries.ForgeRegistries;
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
 
+import static com.makar.utopia.shop.ContractMechanics.hint;
 import static com.makar.utopia.shop.DocRules.*;
 
 /** Durable assignments live in the player's journal. Waiting and visual blocks are session-local. */
@@ -52,10 +55,10 @@ final class DocJobs {
         var random=ThreadLocalRandom.current();
         if (PHARMACY.equals(job.id())) {
             journal.remove("pharmacyOutcome");
-            run.putUUID(KEY,UUID.randomUUID());
+            run.putUUID(KEY,ContractAttempt.ensure(run));
             run.putLong("seed",random.nextLong());
         } else if (courier(job.id())) {
-            run.putUUID(KEY,UUID.randomUUID());
+            run.putUUID(KEY,ContractAttempt.ensure(run));
             var active=journal.getCompound("active");
             int[] used=new int[2];
             boolean[] missing=new boolean[2];
@@ -73,7 +76,6 @@ final class DocJobs {
     }
 
     private static BlockPos pos(Place pt) { return new BlockPos(pt.x(),pt.y(),pt.z()); }
-    private static void hint(ServerPlayer p,String text) { p.displayClientMessage(Component.literal(text),true); }
     private static boolean pending(String id,CompoundTag run,long now) {
         return courier(id) && run.hasUUID(KEY) && run.getInt("step")==0
                 && !Contracts.expired(Contracts.book.find(id),run,now);
@@ -143,11 +145,9 @@ final class DocJobs {
                 .map(active::getCompound).noneMatch(run->run.hasUUID(KEY) && uuid.equals(run.getUUID(KEY))));
     }
 
-    static boolean use(ServerPlayer p,BlockPos at) {
-        if (!at.closerToCenterThan(p.position(),6)) return false;
+    static boolean use(ServerPlayer p,BlockPos at,Direction face,BlockState state) {
         var active=PlayerWallet.journal(p).getCompound("active");
         long now=System.currentTimeMillis();
-        var state=p.serverLevel().getBlockState(at);
         if (state.is(Utopia.PINE.get()) && AREA.contains(at.getX(),at.getZ()) && active.contains(PHARMACY)
                 && !Contracts.expired(Contracts.book.find(PHARMACY),active.getCompound(PHARMACY),now)) {
             if (active.getCompound(PHARMACY).getInt("step")==0 || active.getCompound(PHARMACY).hasUUID(KEY)) {
@@ -178,7 +178,7 @@ final class DocJobs {
     }
 
     private static void receive(ServerPlayer p,String id,boolean farewell) {
-        var next=PlayerWallet.journal(p).copy();
+        var next=TransactionService.journal(p);
         var run=next.getCompound("active").getCompound(id);
         var job=Contracts.book.find(id);
         if (!available(job)) { hint(p,"Недоступен препарат Modern Damage Control"); return; }
@@ -190,9 +190,8 @@ final class DocJobs {
             note.getOrCreateTag().putBoolean("DocFarewell",true);
             if (!plan.add(note)) { hint(p,"Освободите место для посылки и записки"); return; }
         }
-        run.putInt("step",1);
         String notice=job.title()+" • отнесите посылку Доку"+(farewell?" • прочтите записку по ПКМ":"");
-        if (Contracts.commit(p,next,plan,notice)) FieldWork.sound(p,Utopia.NOTICE);
+        if (ContractMechanics.advanceField(p,id,0,next,plan,notice).ok()) FieldWork.sound(p,Utopia.NOTICE);
     }
 
     static Point pin(CompoundTag run,List<String> lines) {
@@ -206,7 +205,7 @@ final class DocJobs {
     }
 
     private static void collect(ServerPlayer p,BlockPos at) {
-        var next=PlayerWallet.journal(p).copy();
+        var next=TransactionService.journal(p);
         var run=next.getCompound("active").getCompound(PHARMACY);
         var job=Contracts.book.find(PHARMACY);
         if (!available(job)) { hint(p,"Недоступны медикаменты Modern Damage Control"); return; }

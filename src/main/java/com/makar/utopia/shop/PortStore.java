@@ -101,7 +101,7 @@ public final class PortStore {
             return false;
         }
         var run=run(journal);
-        UUID id=UUID.randomUUID();
+        UUID id=ContractAttempt.ensure(run);
         run.putUUID(KEY,id);
         run.putBoolean("bonus",PortLease.extra(journal.getInt("rep_HILL")));
         var key=new ItemStack(QuestItem.PORT_KEYCARD.item());
@@ -148,7 +148,7 @@ public final class PortStore {
         j.remove(DEBT);
         String loss="";
         if (run.hasUUID(KEY)) {
-            Contracts.remove(j,"junk");
+            ContractOutcome.CANCELLED.apply(j,"junk",now);
             loss=Contracts.penalty(j,Shop.Station.HILL,Contracts.CANCEL_REPUTATION);
         }
         Contracts.save(p,j,new InventoryPlan(p.getInventory()),balance-3000,"Карта Порта • долг погашен −$30"+loss);

@@ -5,6 +5,8 @@ import com.makar.utopia.crate.CrateDrops;
 import com.makar.utopia.inventory.InventoryPlan;
 import com.makar.utopia.survival.Supplies;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -14,14 +16,14 @@ import net.minecraft.world.level.block.Blocks;
 
 import java.util.Arrays;
 import java.util.List;
-import java.util.UUID;
 
+import static com.makar.utopia.shop.ContractMechanics.hint;
 import static com.makar.utopia.shop.BodyanRules.*;
 
 final class BodyanJobs {
     private static final String CALL="quietCall", DEBT="quietBetrayal", DECLINED="quietDeclined";
     private static final String LATER="quietLaterPenalties";
-    private static final String CARGO=Contracts.CARGO;
+    private static final String CARGO=ContractItems.CARGO;
     private BodyanJobs() {}
 
     private static CompoundTag run(CompoundTag journal,String id) {
@@ -32,15 +34,13 @@ final class BodyanJobs {
         return !run.isEmpty() && !Contracts.expired(Contracts.book.find(id),run,now);
     }
 
-    static boolean use(ServerPlayer p,BlockPos pos) {
-        if (!pos.closerToCenterThan(p.position(),6)) return false;
+    static boolean use(ServerPlayer p,BlockPos pos,Direction face,BlockState state) {
         int x=pos.getX(), z=pos.getZ();
-        var state=p.serverLevel().getBlockState(pos);
         boolean stocks=p.isShiftKeyDown() && p.getMainHandItem().isEmpty() && state.is(Utopia.PINE.get()) && port(x,z);
         if (!stocks && !(state.is(Blocks.BARREL) && QUIET_AREA.contains(x,z))) return false;
         String id=stocks?"stocks":"quiet";
         long now=System.currentTimeMillis();
-        var journal=PlayerWallet.journal(p).copy();
+        var journal=TransactionService.journal(p);
         var run=run(journal,id);
         if (!live(run,id,now)) return false;
         if (stocks) count(p,pos,journal,run);
@@ -48,9 +48,6 @@ final class BodyanJobs {
         return true;
     }
 
-    private static void hint(ServerPlayer p,String text) {
-        p.displayClientMessage(Component.literal(text),true);
-    }
 
     private static void count(ServerPlayer p,BlockPos pos,CompoundTag journal,CompoundTag run) {
         if (StockBatch.legacyDone(run)) { hint(p,"Прежний заказ выполнен • вернитесь к Бодяну"); return; }
@@ -104,10 +101,7 @@ final class BodyanJobs {
         String notice="";
         if (found) {
             var cargo=QuestItem.cargo("quiet");
-            var token=UUID.randomUUID();
-            cargo.getOrCreateTag().putUUID(CARGO,token);
-            if (!plan.add(cargo)) { hint(p,"Освободите место для тайника"); return; }
-            run.putUUID(CARGO,token);
+            if (!ContractItems.issue(plan,run,cargo)) { hint(p,"Освободите место для тайника"); return; }
             run.putInt("step",1);
             if (!run.getBoolean(DECLINED)) run.putLong(CALL,now+10000+p.getRandom().nextInt(5001));
             notice="Тайник найден • можно сдать Бодяну или продолжить поиск";
@@ -166,7 +160,7 @@ final class BodyanJobs {
         var run=run(journal,"quiet");
         if (!run.hasUUID(CARGO) || run.getBoolean(DECLINED) || run.getBoolean("called")
                 || !live(run,"quiet",now) || run.contains(CALL) && !due(run.getLong(CALL),now)
-                || !Contracts.consumeCargo(p,run,null)) return;
+                || !ContractItems.consumeCargo(p,run,null)) return;
         var next=journal.copy();
         var copy=run(next,"quiet");
         if (!run.contains(CALL)) { // A sealed parcel from an older version.
@@ -190,8 +184,7 @@ final class BodyanJobs {
         var stack=p.getMainHandItem();
         return p.containerMenu==p.inventoryMenu && p.inventoryMenu.getCarried().isEmpty()
                 && live(run,"quiet",now) && run.hasUUID(CARGO) && stack.is(QuestItem.STASH_PACKAGE.item())
-                && stack.hasTag() && stack.getTag().hasUUID(CARGO)
-                && run.getUUID(CARGO).equals(stack.getTag().getUUID(CARGO));
+                && ContractItems.matches(stack,run);
     }
 
     static boolean radio(ServerPlayer p) {
@@ -208,7 +201,7 @@ final class BodyanJobs {
 
     static void answer(ServerPlayer p,Conversation.Selection selection) {
         long now=System.currentTimeMillis();
-        var next=PlayerWallet.journal(p).copy();
+        var next=TransactionService.journal(p);
         var run=run(next,"quiet");
         if (selection.revision()!=1 || !holding(p,run,now) || !run.getBoolean("called")
                 || !due(run.getLong(CALL),now) || !selection.session().equals(run.getUUID(CARGO))) return;
@@ -219,13 +212,13 @@ final class BodyanJobs {
             Contracts.commit(p,next,plan,"Вы отказали Спектру • отнесите свёрток Бодяну");
             return;
         }
-        if (!Contracts.consumeCargo(p,run,plan)) return;
+        if (!ContractItems.consumeCargo(p,run,plan)) return;
         long balance=PlayerWallet.balance(p);
         String notice;
         if (selection.answer()==0) {
             if (balance>Long.MAX_VALUE-100L*SALE) { hint(p,"Достигнут предел баланса"); return; }
             balance+=100L*SALE;
-            next.putInt("rep_MARKET",DeliveryRules.reputation(next.getInt("rep_MARKET"),TRUST));
+            TransactionService.reputation(next,"MARKET",TRUST);
             schedulePenalty(next,now+DELAY);
             notice="Сделка со Спектром • $35 • +10 реп.";
         } else if (selection.answer()==2) {
@@ -238,9 +231,8 @@ final class BodyanJobs {
             }
             notice="Компромат на Спектра • Фотография мамы (ПКМ) и электронная плата";
         } else return;
-        Contracts.recordAlternative(next,"quiet",run,now);
-        Contracts.remove(next,"quiet");
+        var outcome=selection.answer()==0?ContractOutcome.BETRAYAL:ContractOutcome.ALTERNATIVE;
         next.putString("quietOutcome",selection.answer()==0?"Спектр • $35 • +10 реп.":"Свёрток вскрыт • без оплаты");
-        Contracts.save(p,next,plan,balance,notice);
+        TransactionService.finish(p,next,plan,balance,"quiet",outcome,now,notice);
     }
 }
