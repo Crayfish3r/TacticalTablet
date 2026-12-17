@@ -147,6 +147,11 @@ public final class Incidents {
                 && a.state.area.contains(x,z);
     }
 
+    /** Personal radio offers wait until the global incident is idle. */
+    public static boolean refugeeBusy(ServerLevel level) {
+        return active!=null && active.level==level && active.state.phase!=Phase.WAIT && active.state.phase!=Phase.CANCEL;
+    }
+
     public static boolean fighting(Shop.Station owner) {
         return active!=null && active.state.phase==Phase.FIGHT && active.state.site.owner().equals(owner.name());
     }

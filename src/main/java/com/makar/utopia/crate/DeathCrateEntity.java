@@ -64,6 +64,7 @@ public final class DeathCrateEntity extends Entity {
 
     @Override public void tick() {
         super.tick();
+        if (com.makar.utopia.shop.RefugeeWreck.questCoffin(this)) return;
         if (!(level() instanceof ServerLevel server) || interacting) return;
         if (createdAt < 0) createdAt = server.getGameTime();
         if (closing) {
@@ -113,6 +114,8 @@ public final class DeathCrateEntity extends Entity {
 
     @Override
     public InteractionResult interact(Player player, InteractionHand hand) {
+        if (player instanceof ServerPlayer sp && com.makar.utopia.shop.RefugeeWreck.questCoffin(this))
+            return com.makar.utopia.shop.RefugeeWreck.interactCoffin(this,sp,hand);
         if (interacting || !canOpen(player)) return InteractionResult.PASS;
         if (level().isClientSide) return InteractionResult.SUCCESS;
         if (!(player instanceof ServerPlayer serverPlayer)) return InteractionResult.PASS;

@@ -17,6 +17,20 @@ public final class ContractBookProbe {
         Path defaults = Path.of("src/main/resources/defaults/utopia");
         String json = Files.readString(defaults.resolve("contracts.json"));
         ContractBook book = ContractBook.parse(json);
+        if (args.length==1) {
+            var old=ContractBook.parse(Files.readString(Path.of(args[0]))).withPartners();
+            var current=book.withPartners();
+            expect(old.points().equals(current.points()) && old.jobs().size()==current.jobs().size(),"same catalog");
+            for (int i=0;i<old.jobs().size();i++) {
+                var previous=old.jobs().get(i);
+                var updated=current.jobs().get(i);
+                if (previous.id().equals("express"))
+                    previous=new Job(previous.id(),previous.trader(),previous.title(),updated.brief(),previous.chapter(),
+                            previous.dollars(),previous.reputation(),previous.oneLife(),previous.duration(),
+                            previous.reward(),previous.amount(),previous.steps());
+                expect(previous.equals(updated),"effective change "+previous.id());
+            }
+        }
         expect(book.jobs().size()==34, "catalog");
         var story = book.jobs().stream().filter(Job::story).toList();
         expect(story.stream().map(Job::dollars).toList().equals(List.of(20,35,60,75)), "story payout");
@@ -44,11 +58,28 @@ public final class ContractBookProbe {
         expect(port.advance(start,Kind.OPEN,"PIER",1).equals(start),"wrong area");
         expect(port.advance(start,Kind.OPEN,"PORT",5).equals(start),"opening no longer counts");
         expect(book.find("quiet").advance(start,Kind.VISIT,"cache",1).equals(start),"no generic search");
-        String legacy=json.replace("\"kind\":\"FIELD\",\"target\":\"*\",\"text\":\"ПКМ по сосновым",
-                "\"kind\":\"OPEN\",\"target\":\"PORT\",\"text\":\"ПКМ по сосновым")
-                .replace("\"kind\":\"FIELD\",\"target\":\"*\",\"text\":\"ПКМ по бочкам",
-                        "\"kind\":\"VISIT\",\"target\":\"cache\",\"text\":\"ПКМ по бочкам");
-        var revised=ContractBook.parse(legacy).withPartners();
+        var source=JsonParser.parseString(json).getAsJsonObject();
+        expect(book.format()==2 && book.withPartners().jobs().subList(0,book.jobs().size()).equals(book.jobs()),
+                "current definitions must survive loading unchanged");
+        for (var entry:source.getAsJsonArray("jobs")) {
+            var raw=entry.getAsJsonObject();
+            if (!raw.get("id").getAsString().equals("quiet")) continue;
+            raw.addProperty("minutes",48);
+            raw.addProperty("brief","Custom description");
+        }
+        var custom=ContractBook.parse(source.toString()).withPartners().find("quiet");
+        expect(custom.duration()==48 && custom.brief().equals("Custom description"),"editable special jobs");
+        source.remove("format");
+        for (var entry:source.getAsJsonArray("jobs")) {
+            var raw=entry.getAsJsonObject();
+            var id=raw.get("id").getAsString();
+            if (id.equals("pressure")) raw.addProperty("brief","…");
+            if (!id.equals("stocks") && !id.equals("quiet")) continue;
+            var step=raw.getAsJsonArray("steps").get(0).getAsJsonObject();
+            step.addProperty("kind",id.equals("stocks")?"OPEN":"VISIT");
+            step.addProperty("target",id.equals("stocks")?"PORT":"cache");
+        }
+        var revised=ContractBook.parse(source.toString()).withPartners();
         for (String id:List.of("stocks","quiet")) {
             var j=revised.find(id);
             expect(j.duration()==35 && j.step(0).kind()==Kind.FIELD && j.steps().size()==1,id);

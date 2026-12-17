@@ -78,7 +78,11 @@ final class TransactionService {
     }
 
     static Result progress(ServerPlayer player,CompoundTag journal,InventoryPlan plan,String notice) {
-        return progress(player,journal,plan,balance(player),notice,List.of(),null,null);
+        return progress(player,journal,plan,balance(player),notice);
+    }
+
+    static Result progress(ServerPlayer player,CompoundTag journal,InventoryPlan plan,long cents,String notice) {
+        return progress(player,journal,plan,cents,notice,List.of(),null,null);
     }
 
     static Result progress(ServerPlayer player,CompoundTag journal,InventoryPlan plan,long cents,String notice,

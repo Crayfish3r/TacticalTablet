@@ -57,7 +57,8 @@ final class DialoguePanel {
         for (int i=3;i<height;i+=5) g.fill(left,top+i,left+width,top+i+1,0x22000000);
         var level=Minecraft.getInstance().level;
         if (page.view()==Conversation.View.RADIO) {
-            var skin=net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("utopia","textures/entity/dark_trader.png");
+            String portrait = "Док".equals(page.name()) ? "medic" : "dark_trader";
+            var skin=net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("utopia","textures/entity/"+portrait+".png");
             int size=Math.min(width,height)-12, px=left+(width-size)/2, py=top+(height-size)/2;
             g.blit(skin,px,py,size,size,8f,8f,8,8,64,64);
             g.blit(skin,px,py,size,size,40f,8f,8,8,64,64);

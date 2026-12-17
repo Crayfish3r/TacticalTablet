@@ -3,10 +3,10 @@ package com.makar.utopia.shop;
 import com.makar.utopia.Utopia;
 import com.makar.utopia.inventory.InventoryPlan;
 import com.makar.utopia.shop.ContractBook.*;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.server.level.ServerPlayer;
 import com.makar.utopia.survival.Supplies;
 import com.makar.utopia.survival.SupplyRules;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerPlayer;
 
 import static com.makar.utopia.shop.ContractBook.rotationAt;
 import static com.makar.utopia.shop.Contracts.error;

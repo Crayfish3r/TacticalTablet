@@ -19,7 +19,10 @@ import java.util.List;
 import java.util.UUID;
 
 public final class ShopNetwork {
-    private static final String VERSION = "8";
+    // 9: personal radio page cancellation and displayed ACK semantics.
+    private static final String VERSION = "9";
+    public static final int REFUGEE_RADIO_REVISION = 5401;
+    public static final int REFUGEE_RADIO_SHOWN = -10;
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             ResourceLocation.fromNamespaceAndPath(Utopia.MOD_ID, "shop"), () -> VERSION, VERSION::equals, VERSION::equals);
 
@@ -46,7 +49,9 @@ public final class ShopNetwork {
                 .consumerMainThread((r,c) -> {
                     var player = c.get().getSender();
                     if (player==null) return;
-                    if (player.containerMenu instanceof ShopMenu menu) {
+                    if (r.menu()==-1 && r.revision()==REFUGEE_RADIO_REVISION) {
+                        if (RequestLimits.allow(player,RequestLimits.Action.RADIO)) Contracts.answerRadio(player,r);
+                    } else if (player.containerMenu instanceof ShopMenu menu) {
                         if (RequestLimits.allow(player,RequestLimits.Action.DIALOGUE)) menu.choose(player,r);
                     } else if (player.containerMenu instanceof TrainingMenu menu) {
                         if (RequestLimits.allow(player,RequestLimits.Action.TRAINING)) menu.choose(player,r);

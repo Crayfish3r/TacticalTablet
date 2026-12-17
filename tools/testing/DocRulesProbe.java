@@ -17,9 +17,11 @@ public final class DocRulesProbe {
         var json=Files.readString(Path.of("src/main/resources/defaults/utopia/contracts.json"));
         var book=ContractBook.parse(json).withPartners();
         var legacy=JsonParser.parseString(json).getAsJsonObject();
+        legacy.remove("format");
         for (var entry:legacy.getAsJsonArray("jobs")) {
             var job=entry.getAsJsonObject();
             String id=job.get("id").getAsString();
+            if (id.equals("pressure")) job.addProperty("brief","…");
             if (quantities.containsKey(id)) job.getAsJsonArray("steps").remove(0);
             if (PHARMACY.equals(id)) {
                 var old=job.getAsJsonArray("steps").get(0).getAsJsonObject();

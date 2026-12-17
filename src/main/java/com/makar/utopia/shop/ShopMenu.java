@@ -104,6 +104,11 @@ public final class ShopMenu extends AbstractContainerMenu {
         if (conversation!=null && stillValid(owner)) conversation.report(owner,session,reply);
     }
 
+    void epilogue(Shop.Station station,List<Conversation.Line> lines) {
+        if (conversation!=null && stillValid(owner) && trader().shop()==station)
+            conversation.epilogue(owner,session,lines);
+    }
+
     void refreshConversation() {
         if (conversation != null && stillValid(owner)) conversation.show(owner,session);
     }

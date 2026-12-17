@@ -51,6 +51,7 @@ public final class ShopClient {
     }
 
     public static void accept(Conversation.Page page) {
+        if (RefugeeRadioClient.accept(page)) return;
         var player = Minecraft.getInstance().player;
         if (player != null && page.view()==Conversation.View.RADIO) {
             if (Minecraft.getInstance().screen==null && player.isAlive()) RadioScreen.open(page);

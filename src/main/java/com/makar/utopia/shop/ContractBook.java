@@ -5,7 +5,9 @@ import java.util.*;
 import java.util.regex.Pattern;
 
 /** Data-only rules, independent of Minecraft and its registries. */
-public record ContractBook(Map<String, Point> points, List<Job> jobs) {
+public record ContractBook(Map<String, Point> points, List<Job> jobs, int format) {
+    public ContractBook(Map<String,Point> points,List<Job> jobs) { this(points,jobs,0); }
+
     public enum Kind { TABLET, TALK, BUY, VISIT, ZONE, OPEN, ITEM, TAGS, NIGHT, HAND, GIFT, FIELD }
     public record Point(int x, int z, int radius) {
         public boolean contains(double px, double pz) {
@@ -72,6 +74,7 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs) {
 
     public static ContractBook parse(String json) {
         var book = new Gson().fromJson(json, ContractBook.class);
+        require(book.format==0 || book.format==2,"format (expected 2 or absent for legacy worlds)");
         require(book.jobs.size() <= 96 && book.points.size() <= 128, "catalog size");
         book.points.forEach((id,p) -> require(ID.matcher(id).matches() && Math.abs((long)p.x) <= 29999984
                 && Math.abs((long)p.z) <= 29999984 && p.radius > 0 && p.radius <= 128, id));
@@ -80,12 +83,14 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs) {
         for (Job job : book.jobs) {
             String id = job.id;
             require(ID.matcher(id).matches() && ids.add(id) && TRADERS.contains(job.trader)
-                    && job.brief != null && !job.brief.isBlank() && job.brief.length() <= 180
+                    && job.brief != null && (!job.brief.isBlank() || id.equals("pressure") && book.format==2)
+                    && job.brief.length() <= 180
                     && job.dollars > 0 && job.dollars <= 100000 && job.reputation > 0 && job.reputation <= 1000
                     && job.chapter >= 0 && (!job.story() || chapters.add(job.chapter))
                     && job.minutes >= 0 && job.minutes <= 1440 && (!job.story() || job.minutes == 0)
                     && !job.title.isBlank() && job.title.length() <= 48 && !job.steps.isEmpty() && job.steps.size() <= 8
                     && (job.reward == null || ITEM.matcher(job.reward).matches() && job.amount > 0 && job.amount <= 64), id);
+            if (book.format==2) validateMechanic(job);
             boolean carrying = false;
             for (int i = 0; i < job.steps.size(); i++) {
                 Step s = job.steps.get(i);
@@ -131,7 +136,28 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs) {
 
     public static int fee(String id) { return switch(id) { case "signal_hill" -> 4; case "signal_market" -> 6; default -> 0; }; }
 
-    private static Job revise(Job job) {
+    // Validate assumptions made by the Java handlers instead of rewriting the author's steps.
+    private static void validateMechanic(Job job) {
+        String id=job.id;
+        require(!id.equals("doc_last_signal") && !id.equals("broadcast") && !id.equals("personal_cache"),id);
+        require(job.minutes==0 || job.minutes>=15 && job.minutes<=90,id+" minutes");
+        Step first=job.step(0);
+        boolean field=first.kind==Kind.FIELD && first.count==1;
+        switch (id) {
+            case "stocks","quiet","pressure","pharmacy" -> {
+                String owner=id.equals("pharmacy")?"MEDICAL":"HILL";
+                require(!job.story() && job.trader.equals(owner) && field && job.steps.size()==1,id+" FIELD");
+            }
+            case "junk" -> require(!job.story() && job.trader.equals("HILL") && job.steps.size()==1
+                    && first.kind==Kind.ITEM && "minecraft:gunpowder".equals(first.target),id+" ITEM");
+            case "sterile_gauze","israeli_bandage","pfizer_ibuprofen","saline_iv_500ml" ->
+                    require(!job.story() && job.trader.equals("MEDICAL") && field && job.steps.size()==2
+                            && job.step(1).kind==Kind.ITEM && ("moderndamage:"+id).equals(job.step(1).target),id+" courier");
+        }
+    }
+
+    /** Compatibility only. Unversioned worlds keep their effective pre-0.5.4 definitions. */
+    private static Job reviseLegacy(Job job) {
         if (job.story()) return job;
         var steps=new ArrayList<>(job.steps);
         String title=job.title,brief=job.brief;
@@ -212,7 +238,7 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs) {
 
     ContractBook withPartners() {
         var all=new ArrayList<>(jobs);
-        all.replaceAll(ContractBook::revise);
+        if (format==0) all.replaceAll(ContractBook::reviseLegacy);
         for (String id:FIELD) require(find(id)==null,id);
         for (Job job:jobs) require(QuestType.of(job.id())!=QuestType.TRUST,job.id());
         for (String id:SALVAGE) require(find(id)==null,id);
@@ -242,7 +268,7 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs) {
                 new Step(Kind.ZONE,"MARKET",1,"Доставить на Чёрный рынок",null))));
         var places=new HashMap<>(points);
         places.putIfAbsent("warehouse",new Point(132,163,8));
-        return new ContractBook(Map.copyOf(places),List.copyOf(all));
+        return new ContractBook(Map.copyOf(places),List.copyOf(all),format);
     }
 
     public List<Job> rotation(UUID player, long period) {

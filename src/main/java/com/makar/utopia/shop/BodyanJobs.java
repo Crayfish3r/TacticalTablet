@@ -93,7 +93,8 @@ final class BodyanJobs {
         if (!run.contains("stash")) run.putInt("stash",p.getRandom().nextInt(BARRELS.size()));
         boolean found=index==run.getInt("stash") && !run.hasUUID(CARGO);
         // Keep incidental loot claimed across cancellation and reacceptance within the same rotation.
-        long period=ContractBook.rotationAt(run.getLong("until")-35*ContractBook.MINUTE);
+        long period=run.contains("acceptedPeriod")?run.getLong("acceptedPeriod")
+                :ContractBook.rotationAt(run.getLong("until")-35*ContractBook.MINUTE);
         int mask=journal.getLong("quietPeriod")==period?journal.getInt("quietLoot"):0;
         boolean loot=(mask & (1<<index))==0;
         if (!found && !loot) { hint(p,"Здесь уже пусто"); return; }

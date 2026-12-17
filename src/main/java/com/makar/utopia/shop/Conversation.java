@@ -26,6 +26,13 @@ public final class Conversation {
     private String prefix="";
     private List<Delivery.Option> offered=List.of();
     private View next=View.STAY;
+    // Presentation only. Advancing these pages cannot award a second payout.
+    record Line(String speech,String answer) {
+        Line {
+            if (speech.length()>600 || answer.length()>64) throw new IllegalArgumentException("Dialogue line too long");
+        }
+    }
+    private List<Line> ending=List.of();
 
     Conversation(Shop.Station station) {
         this.station=station;
@@ -35,13 +42,14 @@ public final class Conversation {
     void greet(ServerPlayer p) { prefix=Delivery.reaction(p,station); }
 
     void report(ServerPlayer player,UUID session,String reply) {
+        ending=List.of();
         topic=null;
         offered=List.of();
         ShopNetwork.sendStory(player,new Page(session,++revision,speaker.name(),speaker.role(),reply,
                 List.of(),true,View.TALK));
     }
 
-    void resume() { topic=null; next=View.TALK; prefix="Вот так тут и зарабатывают. Принёс, продал, снова вышел."; }
+    void resume() { ending=List.of(); topic=null; next=View.TALK; prefix="Вот так тут и зарабатывают. Принёс, продал, снова вышел."; }
 
     private Delivery.Scene current(ServerPlayer p) {
         var journal=PlayerWallet.journal(p);
@@ -64,7 +72,27 @@ public final class Conversation {
         return new Delivery.Scene(dialogue.text(),options);
     }
 
+    void epilogue(ServerPlayer p,UUID session,List<Line> lines) {
+        if (lines.isEmpty()) return;
+        topic=null;
+        offered=List.of();
+        prefix="";
+        next=View.STAY;
+        ending=List.copyOf(lines);
+        showEnding(p,session,View.TALK);
+    }
+
+    private void showEnding(ServerPlayer p,UUID session,View view) {
+        var line=ending.get(0);
+        ShopNetwork.sendStory(p,new Page(session,++revision,speaker.name(),speaker.role(),
+                line.speech(),List.of(new Answer(line.answer(),"",false)),true,view));
+    }
+
     void show(ServerPlayer p,UUID session) {
+        if (!ending.isEmpty()) {
+            showEnding(p,session,View.STAY);
+            return;
+        }
         var scene=current(p);
         var answers=new ArrayList<Answer>();
         offered=scene.options();
@@ -87,6 +115,17 @@ public final class Conversation {
                 || !menu.session().equals(request.session) || request.revision!=revision || lastTick==p.tickCount) return;
         lastTick=p.tickCount;
         int n=request.answer;
+        // Existing menu/session/revision checks above also guard these replies.
+        if (!ending.isEmpty()) {
+            if (n==0) {
+                ending=ending.subList(1,ending.size());
+                if (ending.isEmpty()) p.closeContainer();
+                else showEnding(p,menu.session(),View.TALK);
+            } else if (n==-2) {
+                showEnding(p,menu.session(),View.TALK);
+            }
+            return;
+        }
         if (n==-3) {
             var story=TrustStory.state(PlayerWallet.journal(p));
             if (!story.at(station.name())) return;

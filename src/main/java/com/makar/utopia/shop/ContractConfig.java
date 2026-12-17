@@ -64,7 +64,9 @@ public final class ContractConfig {
                 }
             }
             if (Files.size(file) > 512*1024) throw new IOException("File exceeds 512 KiB");
-            return ContractBook.parse(Files.readString(file)).withPartners();
+            var source=ContractBook.parse(Files.readString(file));
+            if (source.format()==0) Utopia.LOGGER.info("Legacy contract definitions in {}. See docs/development/DEVELOPMENT_GUIDE.md before switching to format 2",file);
+            return source.withPartners();
         } catch (IOException | RuntimeException ex) {
             throw new IllegalStateException("Ошибка чтения " + file,ex);
         }

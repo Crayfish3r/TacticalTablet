@@ -80,6 +80,7 @@ public final class Contracts {
         Antennas.stop();
         Market.stop();
         FieldWork.clear();
+        RefugeeQuest.stop();
         sessions.clear();
         book = null;
     }
@@ -88,6 +89,7 @@ public final class Contracts {
     public static void logout(PlayerEvent.PlayerLoggedOutEvent e) {
         if (e.getEntity() instanceof ServerPlayer p) {
             sessions.remove(p.getUUID());
+            RefugeeQuest.logout(p);
             FieldWork.leave(p);
         }
     }
@@ -182,7 +184,10 @@ public final class Contracts {
         var run = new CompoundTag();
         ContractAttempt.ensure(run);
         run.putLong("until",now+MINUTE*job.duration());
-        if (job.id().equals("quiet")) journal.remove("quietOutcome");
+        if (job.id().equals("quiet")) {
+            run.putLong("acceptedPeriod",rotationAt(now));
+            journal.remove("quietOutcome");
+        }
         if (job.id().equals("stocks")) {
             if (!StockBatch.bind(p.serverLevel(),run,false)) return false;
             journal.remove("stocksOutcome");
@@ -292,11 +297,11 @@ public final class Contracts {
             else sync(p,"");
             return;
         }
+        if (RefugeeQuest.request(p,request,s.revision,station)) return;
         if (request.action()==Action.TRACK && request.revision()==s.revision &&
                 (Delivery.trackable(journal,request.id()) || FieldWork.canTrack(journal,request.id(),now)
                         || TrustTasks.trackable(journal,request.id()))) {
-            if (request.id().equals(journal.getString("track"))) journal.remove("track");
-            else journal.putString("track",request.id());
+            ContractMechanics.toggleTracking(journal,request.id());
             commit(p,journal,new InventoryPlan(p.getInventory()),"");
             return;
         }
@@ -309,7 +314,7 @@ public final class Contracts {
         var plan = new InventoryPlan(p.getInventory());
         if (request.action() == Action.TAKE) {
             if (active.contains(job.id()) || !offered(journal,job,s)) { sync(p,""); return; }
-            if (FieldWork.contractCount(active) >= 3) { error(p,"Уже взято три контракта"); return; }
+            if (ContractMechanics.personalSlots(journal) >= 3) { error(p,"Уже взято три контракта"); return; }
             if (ContractBook.FIELD.contains(job.id()) && FieldWork.busy(active)) {
                 error(p,"Сначала заверши текущий поиск груза"); return;
             }
@@ -350,8 +355,7 @@ public final class Contracts {
                 commit(p,journal,plan,"Контракт отменён"+loss);
             }
             case TRACK -> {
-                if (job.id().equals(journal.getString("track"))) journal.remove("track");
-                else journal.putString("track",job.id());
+                ContractMechanics.toggleTracking(journal,job.id());
                 commit(p,journal,plan,"");
             }
             case CLAIM -> {
@@ -536,7 +540,7 @@ public final class Contracts {
     }
 
     static void answerRadio(ServerPlayer p,Conversation.Selection selection) {
-        if (eligible(p) && selection.menu()==-1) BodyanJobs.answer(p,selection);
+        if (eligible(p) && selection.menu()==-1 && !RefugeeQuest.answer(p,selection)) BodyanJobs.answer(p,selection);
     }
 
     static boolean inspect(ServerPlayer p,BlockPos pos) {
@@ -617,6 +621,7 @@ public final class Contracts {
     @SubscribeEvent
     public static void respawn(PlayerEvent.PlayerRespawnEvent e) {
         if (e.isEndConquered() || !(e.getEntity() instanceof ServerPlayer p) || !sessions.containsKey(p.getUUID())) return;
+        RefugeeQuest.respawn(p);
         session(p).doc.reset();
         session(p).reserveUntil=0;
         session(p).searchAt=null;
@@ -676,6 +681,7 @@ public final class Contracts {
         if (settleExpired(p,now)==Settlement.SAVED) return;
         BodyanJobs.tick(p,now);
         FieldWork.tick(p,now);
+        RefugeeQuest.tick(p,now);
         search(p,sessions.get(p.getUUID()),now);
         var journal = PlayerWallet.journal(p);
         if (p.tickCount%20==0) Delivery.highlight(p,journal);
@@ -812,6 +818,7 @@ public final class Contracts {
         Delivery.cards(journal,cards);
         TrustTasks.cards(journal,cards);
         FieldWork.broadcast(cards,journal,now);
+        RefugeeQuest.cards(p,journal,cards,now);
         for (Job job : book.jobs()) {
             if (job.story()) continue;
             boolean running = active.contains(job.id()) && !expired(job,active.getCompound(job.id()),now);
@@ -836,7 +843,7 @@ public final class Contracts {
         if (give) {
             if (ContractBook.FIELD.contains(id)) return false;
             if (ContractBook.PARTNER.containsKey(id) && !offered(journal,job,session(p))) return false;
-            if (FieldWork.contractCount(active) >= 3 || active.contains(id)
+            if (ContractMechanics.personalSlots(journal) >= 3 || active.contains(id)
                     || completed(journal,job,rotationAt(System.currentTimeMillis()))) return false;
             if (!DocJobs.available(job)) return false;
             if (!accept(p,journal,job,System.currentTimeMillis())) return false;

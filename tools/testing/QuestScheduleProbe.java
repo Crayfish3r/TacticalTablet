@@ -14,6 +14,30 @@ public final class QuestScheduleProbe {
 
     public static void main(String[] args) throws Exception {
         Contracts.book=ContractBook.parse(Files.readString(Path.of("src/main/resources/defaults/utopia/contracts.json"))).withPartners();
+        for (var alias:java.util.List.of(DocRules.KEY,PortStore.KEY,Pressure.KEY,ContractAttempt.KEY)) {
+            var legacy=new CompoundTag();
+            var token=java.util.UUID.randomUUID();
+            legacy.putUUID(alias,token);
+            check(ContractAttempt.ensure(legacy).equals(token) && ContractAttempt.ensure(legacy).equals(token)
+                    && ContractAttempt.matches(legacy,token) && !ContractAttempt.matches(legacy,java.util.UUID.randomUUID()),
+                    "stable attempt "+alias);
+        }
+        for (var outcome:ContractOutcome.values()) {
+            var next=new CompoundTag();
+            var jobs=new CompoundTag();
+            jobs.put("quiet",new CompoundTag());
+            next.put("active",jobs);
+            next.putString("track","quiet");
+            next.putInt("completedCount",4);
+            outcome.apply(next,"quiet",12345678);
+            boolean delivered=outcome==ContractOutcome.DELIVERY || outcome==ContractOutcome.POOR_REPORT;
+            boolean counted=delivered || outcome==ContractOutcome.SUCCESS;
+            boolean kept=outcome==ContractOutcome.ALTERNATIVE || outcome==ContractOutcome.BETRAYAL;
+            check(jobs.isEmpty() && !next.contains("track") && next.contains("done_quiet")== (counted || kept)
+                    && next.getBoolean("kept_quiet")==kept && ContractOutcome.completed(next)==(counted?5:4)
+                    && outcome.restocks==delivered && outcome.advancesStory==(counted && outcome!=ContractOutcome.POOR_REPORT),
+                    "independent effects "+outcome);
+        }
         long period=165_000L;
         long now=rotationEnd(period)-MINUTE;
         var journal=new CompoundTag();
@@ -56,6 +80,19 @@ public final class QuestScheduleProbe {
         active.put(FieldWork.EVENT,event);
         check(FieldWork.busy(active) && FieldWork.contractCount(active)==3,"shared event uses no personal slot");
         active.remove("signal_hill");
+        var radio=new CompoundTag();
+        var offer=ContractAttempt.ensure(radio);
+        radio.putString("phase","CALL");
+        journal.put(RefugeeQuest.KEY,radio);
+        check(ContractMechanics.personalSlots(journal)==2,"radio invitation takes no slot");
+        radio.putString("phase","SEARCH");
+        check(ContractMechanics.personalSlots(journal)==3 && ContractAttempt.matches(RefugeeQuest.run(journal),offer),
+                "accepted personal radio quest takes a slot independently of broadcast");
+        ContractMechanics.toggleTracking(journal,RefugeeQuest.ID);
+        check(journal.getString("track").equals(RefugeeQuest.ID),"track radio");
+        ContractMechanics.toggleTracking(journal,RefugeeQuest.ID);
+        radio.putString("phase","DONE");
+        check(!journal.contains("track") && ContractMechanics.personalSlots(journal)==2,"radio completion releases slot");
         check(!FieldWork.busy(active),"shared event does not block a personal frequency");
         Contracts.recordCompletion(journal,FieldWork.EVENT,event,now);
         var first=journal.getLong("done_"+FieldWork.EVENT);
