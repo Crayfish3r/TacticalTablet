@@ -23,6 +23,8 @@ minecraft {
     runs {
         configureEach {
             workingDirectory project.file(gameRunDirectory.get())
+            // The production jar registers this via MixinConfigs in its manifest.
+            args '--mixin.config', 'utopia.parcool.mixins.json'
             mods {
                 "${mod_id}" { source sourceSets.main }
             }

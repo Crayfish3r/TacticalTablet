@@ -5,7 +5,12 @@
   "compatibilityLevel": "JAVA_17",
   "mixins": [
     "ParCoolLearningMixin",
-    "ParCoolUnlockMixin"
+    "ParCoolUnlockMixin",
+    "AdvancementAnnouncementMixin"
+  ],
+  "client": [
+    "RecipeBookMixin",
+    "AdvancementToastMixin"
   ],
   "injectors": {
     "defaultRequire": 1
