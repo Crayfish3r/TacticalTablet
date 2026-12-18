@@ -12,6 +12,16 @@ import net.minecraftforge.event.ForgeEventFactory;
 public final class CrowbarItem extends SwordItem {
     private static final int OPENING_WEAR = Math.round(Tiers.STONE.getUses() / 15.0f);
 
+    /** Transactional wear for the private tutorial model; regular crates keep their original code path. */
+    public static ItemStack plannedOpening(ItemStack source) {
+        var copy=source.copy();
+        if (!copy.isDamageableItem()) return copy;
+        int damage=Math.min(copy.getMaxDamage(),copy.getDamageValue()+OPENING_WEAR);
+        if (damage>=copy.getMaxDamage()) return ItemStack.EMPTY;
+        copy.setDamageValue(damage);
+        return copy;
+    }
+
     public CrowbarItem() {
         // Stone contributes one attack point to the modifier. Players contribute another.
         super(Tiers.STONE, 5, -3.2f, new Properties());

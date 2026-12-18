@@ -29,7 +29,7 @@ final class Delivery {
         return j.contains(KEY) ? Stage.valueOf(j.getString(KEY)) : Stage.INTRO;
     }
 
-    private static void move(CompoundTag j,Stage next) {
+    static void move(CompoundTag j,Stage next) {
         var old=stage(j);
         j.putString(KEY,next.name());
         if (!next.timed()) j.remove(UNTIL);
@@ -41,7 +41,7 @@ final class Delivery {
     }
 
     static boolean expired(CompoundTag j,long now) {
-        return stage(j).timed() && ContractBook.deadlinePassed(j.getLong(UNTIL),now);
+        return !StoryRework.active(j) && stage(j).timed() && ContractBook.deadlinePassed(j.getLong(UNTIL),now);
     }
 
     static void restart(CompoundTag j) {
@@ -52,7 +52,7 @@ final class Delivery {
 
     static boolean migrate(ServerPlayer p) {
         var old=PlayerWallet.journal(p);
-        if (old.contains(KEY)) return true;
+        if (old.contains(KEY)) return StoryRework.migrate(p,old);
         var j=old.copy();
         int completed=0,active=0,step=0;
         var runs=j.getCompound("active");
@@ -68,6 +68,7 @@ final class Delivery {
         if (!old.isEmpty()) j.put("beforeDelivery31",old.copy());
         Stage start=DeliveryRules.migrate(completed,active,step);
         move(j,start);
+        StoryRework.mark(j);
         return PlayerWallet.initialize(p) && PlayerWallet.commit(p,Map.of(),PlayerWallet.balance(p),j);
     }
 
@@ -77,14 +78,17 @@ final class Delivery {
         TransactionService.reputation(j,station.name(),amount);
     }
 
-    private static void reward(CompoundTag j,String item,int count) {
+    static void reward(CompoundTag j,String item,int count) {
         var pending=j.getCompound("deliveryPending");
         pending.putInt(item,pending.getInt(item)+count);
         j.put("deliveryPending",pending);
     }
 
     private static boolean grant(ServerPlayer p,CompoundTag j,int dollars,String message) {
-        var plan=new InventoryPlan(p.getInventory());
+        return grant(p,j,dollars,message,new InventoryPlan(p.getInventory()));
+    }
+
+    static boolean grant(ServerPlayer p,CompoundTag j,int dollars,String message,InventoryPlan plan) {
         var pending=j.getCompound("deliveryPending");
         long cents=dollars*100L;
         for (var id : List.copyOf(pending.getAllKeys())) {
@@ -111,6 +115,8 @@ final class Delivery {
     private static Scene say(String text,Option... options) { return new Scene(text,List.of(options)); }
 
     static Scene scene(CompoundTag j,Shop.Station t) {
+        var reworked=StoryRework.scene(j,t);
+        if (reworked!=null) return reworked;
         var s=stage(j);
         if (s==Stage.RECOVER && t==MARKET)
             return say("На этот раз постарайся довезти партию вовремя.",line("recover_run","[Взять] Попробую ещё раз."));
@@ -146,9 +152,9 @@ final class Delivery {
                         line("start","[Взять] Загляну к Доку. Покажи товар."));
             }
             if (s==Stage.DOC) return say("Док за стеной. Забери у него два бандажа, потом поговорим о Порте.");
-            if (s==Stage.OFFER) return say("Витя не напугал? Открой карту. В Порту ищи промышленные ящики. Без инструмента проверь отмеченный сундук склада.",
+            if (s==Stage.OFFER) return say("Витя не напугал? Открой карту. В Порту ищи промышленные ящики. Для вскрытия нужна монтировка.",
                     line("port","[Взять] Схожу за припасами."));
-            if (s==Stage.PORT) return say("В Порту открой ящик монтировкой или загляни в сундук на метке. Места в рюкзаке хватит?");
+            if (s==Stage.PORT) return say("В Порту открой промышленный ящик монтировкой. Места в рюкзаке хватит?");
             if (s==Stage.RETURN) return say("Вернулся. За ходку $15. Продай мне вещь с меткой «Порт» — получишь ещё выручку и +7 репутации. Потерял? Подойдёт находка из следующего промышленного ящика в Порту.",
                     line("sell","[Продать] Покажи, что купишь."),line("keep","[Оставить] Обойдёмся без продажи."));
             if (s==Stage.ROUTE) return say("Внёс аванс за еду и лекарства. Спектр говорит, машина застряла у «Тишины». Сходишь на рынок? Ты пока никому ничего не должен.",
@@ -186,7 +192,7 @@ final class Delivery {
         if (side(p).isEmpty() || j.getBoolean(flag)) return "";
         j.putBoolean(flag,true);
         return PlayerWallet.commit(p,Map.of(),PlayerWallet.balance(p),j)
-                ? Side.valueOf(side(p)).replies.get(ContractBook.TRADERS.indexOf(t.name())) : "";
+                ? (StoryRework.enabled(j)?StoryRework.reaction(t,Side.valueOf(side(p))):Side.valueOf(side(p)).replies.get(ContractBook.TRADERS.indexOf(t.name()))) : "";
     }
 
     static Scene options(CompoundTag j,Shop.Station t) {
@@ -194,7 +200,7 @@ final class Delivery {
         var list=new ArrayList<>(base.options());
         if (!j.getCompound("deliveryPending").isEmpty()) list.add(line("collect","[Забрать] Отложенные припасы"));
         var s=stage(j);
-        if (s.timed() && s.owner().equals(t.name())) list.add(line("cancel_training","[Отказ] Прервать поручение (−2 реп.)"));
+        if (!StoryRework.active(j) && s.timed() && s.owner().equals(t.name())) list.add(line("cancel_training","[Отказ] Прервать поручение (−2 реп.)"));
         return new Scene(base.text(),List.copyOf(list));
     }
 
@@ -202,6 +208,7 @@ final class Delivery {
         var j=PlayerWallet.journal(p).copy();
         if (!j.contains(KEY) || options(j,t).options().stream().noneMatch(o->o.id().equals(action))) return false;
         if (expired(j,System.currentTimeMillis())) return false;
+        if (action.startsWith("story_")) return StoryRework.choose(p,j,t,action);
         if (action.equals("cancel_training")) {
             restart(j);
             return Contracts.save(p,j,new InventoryPlan(p.getInventory()),PlayerWallet.balance(p),
@@ -277,6 +284,7 @@ final class Delivery {
     }
 
     static boolean portSale(ServerPlayer p,ItemStack sold) {
+        if (StoryRework.enabled(PlayerWallet.journal(p))) return StoryRework.portSale(p,sold);
         var tag=sold.getTag();
         return tag!=null && tag.hasUUID(FOUND) && p.getUUID().equals(tag.getUUID(FOUND))
                 && stage(PlayerWallet.journal(p))==Stage.RETURN
@@ -298,6 +306,7 @@ final class Delivery {
         rep(j,HILL,7);
         j.putBoolean("sold31",true);
         move(j,Stage.ROUTE);
+        StoryRework.afterSale(j);
         var plan=new InventoryPlan(p.getInventory());
         plan.set(slot,rest);
         if (!TransactionService.commit(p,plan.changes(),balance+RUN_PAY*100L,j,trade).ok()) return false;
@@ -311,6 +320,7 @@ final class Delivery {
 
     static boolean finding(ServerPlayer p,ItemStack loot) {
         var j=PlayerWallet.journal(p).copy();
+        if (StoryRework.enabled(j)) return false;
         if ((stage(j)!=Stage.PORT && stage(j)!=Stage.RETURN) || expired(j,System.currentTimeMillis())) return false;
         var item=loot.copyWithCount(1);
         item.getOrCreateTag().putUUID(FOUND,p.getUUID());
@@ -336,6 +346,7 @@ final class Delivery {
     }
 
     static void highlight(ServerPlayer p,CompoundTag j) {
+        if (StoryRework.active(j)) return;
         var s=stage(j);
         if (!s.id().equals(j.getString("track"))) return;
         String key=target(s);
@@ -358,7 +369,7 @@ final class Delivery {
 
     static boolean point(ServerPlayer p,BlockPos pos,boolean shift) {
         var j=PlayerWallet.journal(p);
-        if (!j.contains(KEY) || expired(j,System.currentTimeMillis())) return false;
+        if (!j.contains(KEY) || expired(j,System.currentTimeMillis()) || StoryRework.active(j)) return false;
         Stage s=stage(j);
         String key=target(s);
         if (key.isEmpty()) return false;
@@ -368,11 +379,7 @@ final class Delivery {
         if (!container(p,pos)) return false;
         j=j.copy();
         switch(s) {
-            case PORT -> {
-                if (p.serverLevel().getBlockState(pos).is(Utopia.INDUSTRIAL_CRATE.get()) && p.getMainHandItem().is(Utopia.CROWBAR.get())) return false;
-                var loot=com.makar.utopia.crate.IndustrialCrateBlock.trainingSample(p.serverLevel(),pos);
-                if (finding(p,loot)) p.playNotifySound(net.minecraft.sounds.SoundEvents.CHEST_OPEN,net.minecraft.sounds.SoundSource.BLOCKS,1,1);
-            }
+            case PORT -> { return false; } // No chest fallback: use the crowbar on a crate.
             case PICKUP -> {
                 move(j,Stage.CARRY);
                 grant(p,j,0,"Еда и лекарства получены • Выбери один из четырёх маршрутов");
@@ -408,11 +415,13 @@ final class Delivery {
     }
 
     static boolean trackable(CompoundTag j,String id) {
+        if (StoryRework.active(j)) return StoryRework.trackable(j,id);
         var s=stage(j);
         return !s.offer() && s!=Stage.END && s.id().equals(id);
     }
 
     static void cards(CompoundTag j,List<Card> out) {
+        if (StoryRework.cards(j,out)) return;
         Stage s=stage(j);
         boolean finished=j.contains("supplySide");
         String chosen=finished?Side.valueOf(j.getString("supplySide")).title:"";
@@ -433,7 +442,7 @@ final class Delivery {
                 }
                 case 2 -> {
                     reward="$15 • +7 за продажу находки";
-                    info="Монтировка + ПКМ по промышленному ящику. Без неё — ПКМ по сундуку "+site("training").coords()+".";
+                    info="Монтировка + ПКМ по промышленному ящику.";
                     lines=List.of("Взять работу у Бодяна","Открыть ящик в Порту","Продать находку Бодяну или оставить себе");
                     if (s==Stage.PORT) target=site("training").pin();
                 }

@@ -83,6 +83,7 @@ public final class Contracts {
 
     @SubscribeEvent
     public static void stop(ServerStoppedEvent e) {
+        StoryRework.stop();
         Antennas.stop();
         Market.stop();
         FieldWork.clear();
@@ -96,6 +97,7 @@ public final class Contracts {
         if (e.getEntity() instanceof ServerPlayer p) {
             sessions.remove(p.getUUID());
             RefugeeQuest.logout(p);
+            StoryRework.leave(p);
             FieldWork.leave(p);
         }
     }
@@ -562,6 +564,7 @@ public final class Contracts {
     }
 
     static void answerRadio(ServerPlayer p,Conversation.Selection selection) {
+        if (StoryRework.radio(p,selection)) return;
         if (eligible(p) && selection.menu()==-1 && !RefugeeQuest.answer(p,selection)) BodyanJobs.answer(p,selection);
     }
 
@@ -643,6 +646,7 @@ public final class Contracts {
     @SubscribeEvent
     public static void respawn(PlayerEvent.PlayerRespawnEvent e) {
         if (e.isEndConquered() || !(e.getEntity() instanceof ServerPlayer p) || !sessions.containsKey(p.getUUID())) return;
+        StoryRework.leave(p);
         RefugeeQuest.respawn(p);
         session(p).doc.reset();
         session(p).reserveUntil=0;
@@ -706,6 +710,7 @@ public final class Contracts {
         RefugeeQuest.tick(p,now);
         if (now>=session.retryAmbulanceAt && !AmbulanceQuest.tick(p,now)) session.retryAmbulanceAt=now+10000;
         search(p,sessions.get(p.getUUID()),now);
+        StoryRework.tick(p,now);
         var journal = PlayerWallet.journal(p);
         if (p.tickCount%20==0) Delivery.highlight(p,journal);
         var active = journal.getCompound("active");
@@ -822,7 +827,7 @@ public final class Contracts {
         return book.points().get(key.toLowerCase(Locale.ROOT));
     }
 
-    static void sync(ServerPlayer p, String message) { publish(p,message,true); }
+    static void sync(ServerPlayer p, String message) { publish(p,message,true); StoryRework.sync(p,false); }
     static void refresh(ServerPlayer p) { publish(p,"",false); }
 
     private static void publish(ServerPlayer p, String message, boolean force) {

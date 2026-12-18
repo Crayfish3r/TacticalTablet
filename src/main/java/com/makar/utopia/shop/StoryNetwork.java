@@ -1,0 +1,53 @@
+package com.makar.utopia.shop;
+
+import com.makar.utopia.Utopia;
+import com.makar.utopia.client.StoryClient;
+import com.makar.utopia.network.RequestLimits;
+import com.makar.utopia.tutorial.StoryRules;
+import com.makar.utopia.tutorial.StoryRules.Phase;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.fml.DistExecutor;
+import net.minecraftforge.network.NetworkDirection;
+import net.minecraftforge.network.NetworkRegistry;
+import net.minecraftforge.network.PacketDistributor;
+import net.minecraftforge.network.simple.SimpleChannel;
+import java.util.UUID;
+
+/** A bounded, personal presentation channel. Clients never supply loot, coordinates or money. */
+public final class StoryNetwork {
+    private static final String VERSION="1";
+    private static final SimpleChannel CHANNEL=NetworkRegistry.newSimpleChannel(
+            ResourceLocation.fromNamespaceAndPath(Utopia.MOD_ID,"story055"),()->VERSION,VERSION::equals,VERSION::equals);
+    public record Snapshot(String dimension,Phase phase,UUID token,int remaining,boolean warned) {}
+    private record Sync() {}
+    private record Use(Phase phase,UUID token) {}
+    private StoryNetwork() {}
+    public static void register() {
+        CHANNEL.messageBuilder(Snapshot.class,0,NetworkDirection.PLAY_TO_CLIENT)
+                .encoder((r,b)->b.writeUtf(r.dimension(),128).writeByte(r.phase().ordinal()).writeUUID(r.token())
+                        .writeVarInt(r.remaining()).writeBoolean(r.warned()))
+                .decoder(b->{
+                    var r=new Snapshot(b.readUtf(128),Phase.decode(b.readUnsignedByte()),b.readUUID(),b.readVarInt(),b.readBoolean());
+                    if (r.remaining()<0 || r.remaining()>StoryRules.DROP_TICKS*50) throw new IllegalArgumentException("Invalid story timer");
+                    return r;
+                }).consumerMainThread((r,c)->DistExecutor.unsafeRunWhenOn(Dist.CLIENT,()->()->StoryClient.accept(r))).add();
+        CHANNEL.messageBuilder(Sync.class,1,NetworkDirection.PLAY_TO_SERVER)
+                .encoder((r,b)->{}).decoder(b->{if(b.readableBytes()!=0) throw new IllegalArgumentException("Invalid story sync");return new Sync();})
+                .consumerMainThread((r,c)->{
+                    var p=c.get().getSender();
+                    if (p!=null && RequestLimits.allow(p,RequestLimits.Action.STORY)) StoryRework.sync(p,true);
+                }).add();
+        CHANNEL.messageBuilder(Use.class,2,NetworkDirection.PLAY_TO_SERVER)
+                .encoder((r,b)->b.writeByte(r.phase().ordinal()).writeUUID(r.token()))
+                .decoder(b->new Use(Phase.decode(b.readUnsignedByte()),b.readUUID()))
+                .consumerMainThread((r,c)->{
+                    var p=c.get().getSender();
+                    if (p!=null && r.phase().crate() && RequestLimits.allow(p,RequestLimits.Action.STORY)) StoryRework.use(p,r.phase(),r.token());
+                }).add();
+    }
+    public static void request() { CHANNEL.sendToServer(new Sync()); }
+    public static void use(Phase phase,UUID token) { CHANNEL.sendToServer(new Use(phase,token)); }
+    static void send(ServerPlayer p,Snapshot packet) { CHANNEL.send(PacketDistributor.PLAYER.with(()->p),packet); }
+}

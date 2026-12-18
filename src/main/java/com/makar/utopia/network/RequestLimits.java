@@ -20,7 +20,7 @@ public final class RequestLimits {
     public enum Action {
         TRADE(5,3), CONTRACT(3,1), TRACK(3,1), DIALOGUE(2,4), TRAINING(3,3), RADIO(4,2),
         ROSTER_OPEN(6,3), ROSTER_CLOSE(2,4), RESYNC(20,1), BOARD_OPEN(6,3),
-        MESSAGE(6,1), FRIEND(6,1), WAYPOINT(3,1), SAFE(5,1), ECONOMY(20,1), TUTORIAL(20,2);
+        MESSAGE(6,1), FRIEND(6,1), WAYPOINT(3,1), SAFE(5,1), ECONOMY(20,1), TUTORIAL(20,2), STORY(5,2);
 
         private final int period,capacity;
         Action(int period,int burst) { this.period=period; capacity=period*burst; }

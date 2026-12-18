@@ -194,7 +194,7 @@ public final class MapMarkers {
         if (mc.screen!=null || mc.options.hideGui || mc.player==null || SpawnCurtain.active()) return;
         var eye=e.getCamera().getPosition();
         var viewProjection=new Matrix4f(e.getProjectionMatrix()).mul(e.getPoseStack().last().pose());
-        var guide=TutorialClient.guide();
+        var guide=StoryClient.active()?StoryClient.guide():TutorialClient.guide();
         if (guide!=null) projectPin(mc,viewProjection,eye,guide);
         if (sameLevel()) for (Pin pin:pins()) if (pin.visible()) {
             if (guide!=null && pin.x()==guide.x() && pin.y()==guide.y() && pin.z()==guide.z()) continue;

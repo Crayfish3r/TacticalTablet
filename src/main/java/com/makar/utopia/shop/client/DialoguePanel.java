@@ -124,7 +124,7 @@ final class DialoguePanel {
             }
             g.drawString(font,label,x+31,row+5,ink,false);
         }
-        var buttons=trader<0?List.of(page.view()==Conversation.View.RADIO?"Ответить позже":"Уйти")
+        var buttons=trader<0?(page.revision()==ShopNetwork.STORY_RADIO_REVISION?List.<String>of():List.of(page.view()==Conversation.View.RADIO?"Ответить позже":"Уйти"))
                 :List.of("Торговля","Контракты",page.root()?"Уйти":"‹ Назад");
         for (int i=0;i<buttons.size();i++) {
             int l=x+10+i*(w-20)/buttons.size(), r=x+8+(i+1)*(w-20)/buttons.size();
@@ -185,7 +185,7 @@ final class DialoguePanel {
     Action click(double mx,double my) {
         if (page==null || mx<x+10 || mx>=x+w-10 || my<y || my>=y+h) return Action.NONE;
         if (my>=footer && my<footer+19) {
-            if (trader<0) return Action.CLOSE;
+            if (trader<0) return page.revision()==ShopNetwork.STORY_RADIO_REVISION?Action.NONE:Action.CLOSE;
             int i=(int)((mx-x-10)*3/(w-20));
             return i==0?Action.TRADE:i==1?Action.JOBS:back();
         }

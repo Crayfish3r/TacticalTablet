@@ -227,7 +227,8 @@ public final class People {
 
     private static int completed(net.minecraft.nbt.CompoundTag j) {
         var story=Delivery.stage(j);
-        int count=story==DeliveryRules.Stage.END?4:story.chapter()-1;
+        int completedStory=StoryRework.completed(j);
+        int count=completedStory>=0?completedStory:story==DeliveryRules.Stage.END?4:story.chapter()-1;
         var trust=j.getCompound(TrustStory.KEY);
         for (var episode:TrustStory.ALL) if (trust.getBoolean(episode.id())) count++;
         return (int)Math.min(Integer.MAX_VALUE,(long)count+contracts(j));

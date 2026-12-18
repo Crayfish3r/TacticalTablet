@@ -22,6 +22,7 @@ public final class ShopNetwork {
     // 13 adds the trainer snapshot and binds trainer selections to its revision.
     private static final String VERSION = "13";
     public static final int REFUGEE_RADIO_REVISION = 5401;
+    public static final int STORY_RADIO_REVISION = 5503;
     public static final int REFUGEE_RADIO_SHOWN = -10;
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             ResourceLocation.fromNamespaceAndPath(Utopia.MOD_ID, "shop"), () -> VERSION, VERSION::equals, VERSION::equals);
@@ -49,7 +50,7 @@ public final class ShopNetwork {
                 .consumerMainThread((r,c) -> {
                     var player = c.get().getSender();
                     if (player==null) return;
-                    if (r.menu()==-1 && r.revision()==REFUGEE_RADIO_REVISION) {
+                    if (r.menu()==-1 && (r.revision()==REFUGEE_RADIO_REVISION || r.revision()==STORY_RADIO_REVISION)) {
                         if (RequestLimits.allow(player,RequestLimits.Action.RADIO)) Contracts.answerRadio(player,r);
                     } else if (player.containerMenu instanceof ShopMenu menu) {
                         if (RequestLimits.allow(player,RequestLimits.Action.DIALOGUE)) menu.choose(player,r);

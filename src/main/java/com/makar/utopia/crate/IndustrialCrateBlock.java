@@ -32,6 +32,11 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
     private static final int OPENING_TICKS = 40;
     private static final EnumProperty<Lid> LID = EnumProperty.create("lid", Lid.class);
+
+    /** Render-only model state for personal tutorial crates; never installed into a real chunk. */
+    public static BlockState storyState(boolean opening,boolean finished) {
+        return Utopia.INDUSTRIAL_CRATE.get().defaultBlockState().setValue(LID,opening?(finished?Lid.OPEN:Lid.OPENING):Lid.CLOSED);
+    }
     private static final VoxelShape CLOSED_SHAPE = box(1, 0, 1, 15, 14, 15);
     private static final VoxelShape OPEN_SHAPE = box(1, 0, 1, 15, 12, 15);
 

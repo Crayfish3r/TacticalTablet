@@ -119,6 +119,7 @@ public final class ContractPanel {
     }
 
     private static boolean active(Card c) { return c.status()==Status.ACTIVE || c.status()==Status.READY; }
+    private static String trainerName(Card c) { return c.id().equals("training055")?"Эдик":NAMES[c.trader()]; }
     private List<Card> list() {
         if (board==null) return List.of();
         return board.cards().stream().filter(c -> trader<0 || c.trader()==trader)
@@ -157,7 +158,7 @@ public final class ContractPanel {
                 int y=h-51;
                 g.fill(5,y,235,y+28,0xee101c20);
                 text(g,c.title(),10,y+4,218,color(c));
-                text(g,c.status()==Status.READY ? (personal(c)?"Разговор • ":"Сдать • ")+NAMES[c.trader()] : c.lines().get(Math.min(c.step(),c.lines().size()-1)),
+                text(g,c.status()==Status.READY ? (personal(c)?"Разговор • ":"Сдать • ")+trainerName(c) : c.lines().get(Math.min(c.step(),c.lines().size()-1)),
                         10,y+16,218,PAPER);
             }
         }
@@ -205,7 +206,7 @@ public final class ContractPanel {
             g.fill(0,y,split()-3,y+21,row==c ? ON:TILE);
             g.fill(0,y,2,y+21,color(row));
             text(g,(row.tracked()?"◆ ":"")+row.title(),5,y+2,split()-10,color(row));
-            String sub=row.status()==Status.READY ? (personal(row)?"Разговор":"Сдать"):NAMES[row.trader()];
+            String sub=row.status()==Status.READY ? (personal(row)?"Разговор":"Сдать"):trainerName(row);
             text(g,sub,5,y+12,split()-10,MUTED);
         }
         if (cards.size()>rows()) {
@@ -221,7 +222,7 @@ public final class ContractPanel {
 
     private String footer(Card c) {
         if (c.status()==Status.DONE) return "Завершено";
-        if (c.expires()==0) return "Лично • "+NAMES[c.trader()];
+        if (c.expires()==0) return "Лично • "+trainerName(c);
         long left=Math.max(0,(c.expires()-board.now()-Util.getMillis()+received)/1000);
         String label=switch (c.status()) {
             case OFFER -> "Обновление через";
@@ -259,7 +260,7 @@ public final class ContractPanel {
             return;
         }
         if (c.status()==Status.OFFER) {
-            if (trader<0 || c.chapter()>0) text(g,"Лично • "+NAMES[c.trader()],x,y+4,w,color(c));
+            if (trader<0 || c.chapter()>0) text(g,"Лично • "+trainerName(c),x,y+4,w,color(c));
             else button(g,x,y,w,ContractBook.fee(c.id())>0?"Купить частоту • $"+ContractBook.fee(c.id()):"Принять",true);
         }
         if (!active(c)) return;

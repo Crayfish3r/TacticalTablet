@@ -58,7 +58,7 @@ public final class TrainingMenu extends AbstractContainerMenu {
                 buffer->buffer.writeUUID(session).writeVarInt(trainer.getId()));
         if (player.containerMenu instanceof TrainingMenu opened && session.equals(opened.session)) {
             opened.start(GREETINGS.get(player.getRandom().nextInt(GREETINGS.size())));
-            if (opened.supported!=0) TutorialService.observed(player,com.makar.utopia.tutorial.TutorialRules.Step.EDIK);
+            if (opened.supported!=0 && StoryRework.phase(PlayerWallet.journal(player))==com.makar.utopia.tutorial.StoryRules.Phase.TRAIN) TutorialService.observed(player,com.makar.utopia.tutorial.TutorialRules.Step.EDIK);
         }
     }
 
@@ -94,8 +94,9 @@ public final class TrainingMenu extends AbstractContainerMenu {
         for (var skill : TrainingSkill.values()) {
             if (ParCoolCompat.available(owner, skill)) supported |= 1 << skill.ordinal();
         }
-        if (supported!=0 && TutorialService.needs(owner,com.makar.utopia.tutorial.TutorialRules.Step.EDIK))
-            reply("Эй, новичок! Два предохранителя или один аккумулятор обменяю на жетон. За жетон изучишь доступный приём в дереве.");
+        StoryRework.alreadyTrained(owner,supported);
+        if (StoryRework.phase(PlayerWallet.journal(owner))==com.makar.utopia.tutorial.StoryRules.Phase.TRAIN)
+            reply(supported==0?"Приёмы ParCool сейчас недоступны. Проверьте установленную версию.":"Спектр дал тебе жетон? Выбери доступный приём в дереве. Один новый приём стоит один жетон.");
         else reply(greeting);
     }
 
@@ -154,6 +155,7 @@ public final class TrainingMenu extends AbstractContainerMenu {
         var plan=new InventoryPlan(owner.getInventory());
         if (!remove(plan,token,1)) { reply("Нужен жетон тренера."); return; }
         TrainingProgress.record(journal,skill);
+        boolean storyTrained=StoryRework.trained(journal);
         boolean learnedTutorial=TutorialService.available(owner) && (
                 TutorialService.observeServer(journal,com.makar.utopia.tutorial.TutorialRules.Step.TOKEN)
                 | TutorialService.observeServer(journal,com.makar.utopia.tutorial.TutorialRules.Step.SKILL));
@@ -162,6 +164,7 @@ public final class TrainingMenu extends AbstractContainerMenu {
             return;
         }
         boolean applied=TrainingProgress.apply(owner);
+        if (storyTrained) Contracts.sync(owner,"Тренировка завершена • Ожидай связь по рации");
         if (learnedTutorial) TutorialService.sync(owner);
         owner.inventoryMenu.broadcastChanges();
         trainer.dealSound();

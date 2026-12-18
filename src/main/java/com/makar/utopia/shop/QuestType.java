@@ -21,7 +21,7 @@ public enum QuestType {
     public static QuestType of(String id) {
         return switch(id) {
             case "trust_stamp","trust_ward","trust_driver","trust_manifest","trust_film","trust_letter" -> TRUST;
-            case "welcome","beyond","missing","ties" -> TRAINING;
+            case "welcome","beyond","missing","ties","training055","spectre055" -> TRAINING;
             case "first","snacks","tools","parcel","sterile_gauze","israeli_bandage",
                     "pfizer_ibuprofen","saline_iv_500ml","friend","relay_fuse","clinic_power","delivery_doc" -> EASY;
             case "junk","stocks","patrol","quiet","pharmacy","med_box","patients","debt","delivery_hill","delivery_market" -> MEDIUM;

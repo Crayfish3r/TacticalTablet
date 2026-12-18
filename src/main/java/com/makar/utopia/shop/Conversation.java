@@ -66,6 +66,7 @@ public final class Conversation {
         if (topic!=null && topic.equals(story) && story.at(station.name())) return TrustTasks.scene(story);
         topic=null;
         var dialogue=Delivery.options(journal,station);
+        if (StoryRework.active(journal) && dialogue.options().size()>=4) return dialogue;
         if (!story.at(station.name()) && option==null) return dialogue;
         var options=new ArrayList<>(dialogue.options());
         if (option!=null) options.add(option);
@@ -191,7 +192,7 @@ public final class Conversation {
             }
             else if (id.equals("sell")) next=View.SELL;
             else {
-                next=id.equals("start")?View.BUY:View.STAY;
+                next=id.equals("start") || id.equals("story_port") || id.equals("story_tool")?View.BUY:View.STAY;
                 prefix=switch(id) {
                     case "pair" -> "Два бандажа. При кровотечении удерживай ПКМ. За работой к Богдану.";
                     case "ask_med" -> "Чаще из Порта. Держи пару бандажей. При кровотечении удерживай ПКМ. Богдан ждёт.";

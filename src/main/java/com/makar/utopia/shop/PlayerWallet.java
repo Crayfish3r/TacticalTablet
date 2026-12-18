@@ -48,6 +48,7 @@ final class PlayerWallet {
             try { DeliveryRules.Stage.valueOf(journal.getString(Delivery.KEY)); }
             catch (IllegalArgumentException ex) { return false; }
         }
+        if (!StoryRework.valid(journal)) return false;
         if (journal.contains("active") && !journal.contains("active", Tag.TAG_COMPOUND)) return false;
         var active = journal.getCompound("active");
         for (String id : active.getAllKeys()) if (!active.contains(id,Tag.TAG_COMPOUND)) return false;

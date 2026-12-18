@@ -102,7 +102,7 @@ public final class TutorialClient {
     }
     private static Step worldStep(Minecraft mc,int mask) {
         return TutorialRules.world(mask,ContractPanel.tutorialStage("welcome",1),ContractPanel.tutorialStage("beyond",1),
-                mc.player.getMainHandItem().is(Utopia.CROWBAR.get()),holdingBandage(mc),ModList.get().isLoaded("parcool") && !trainerUnavailable,
+                mc.player.getMainHandItem().is(Utopia.CROWBAR.get()),holdingBandage(mc),StoryClient.training() && ModList.get().isLoaded("parcool") && !trainerUnavailable,
                 trainerResources,ContractPanel.tutorialStage("beyond",2));
     }
     /** Temporary guide, never added to saved player pins or editable from the map. */
@@ -120,6 +120,8 @@ public final class TutorialClient {
     @SubscribeEvent public static void worldHud(RenderGuiEvent.Post event) {
         var mc=Minecraft.getInstance();
         if (mc.screen!=null || !canRender(mc) || mc.player.isUsingItem()) return;
+        String story=StoryClient.hint();
+        if (story!=null && !(holdingBandage(mc) && !TutorialRules.done(PROGRESS.effective(),Step.MED_USE))) { draw(event.getGuiGraphics(),StoryClient.title(),story,196,8,8,Integer.MAX_VALUE); return; }
         Step step=worldStep(mc,PROGRESS.effective());
         if (step==null) return;
         String message=step.text;
@@ -143,16 +145,13 @@ public final class TutorialClient {
     /** Trainer tips in free margin only: never cover Codex's tree or action buttons. */
     public static void trainerHud(GuiGraphics g,int left,int top) {
         var mc=Minecraft.getInstance();
-        if (!canRender(mc) || !(mc.player.containerMenu instanceof TrainingMenu menu) || !TutorialRules.introDone(PROGRESS.effective())) return;
+        if (!canRender(mc) || !StoryClient.training() || !(mc.player.containerMenu instanceof TrainingMenu menu)) return;
         var data=menu.snapshot();
         if (data==null) return;
         if (data.supported()==0) { trainerUnavailable=true; return; }
-        if (TutorialRules.done(PROGRESS.effective(),Step.SKILL)) return;
-        boolean learned=false;
-        for (var skill:TrainingSkill.values()) if (skill.parent!=null && data.knows(skill)) { learned=true;break; }
-        if (learned) return;
+        // The story requires one new skill after the parcel, even if an earlier skill was learned.
         Step step=data.tokens()>0?Step.SKILL:Step.TOKEN;
-        if (step==Step.TOKEN && TutorialRules.done(PROGRESS.effective(),Step.TOKEN)) return;
+        // A lost reward token can be replaced via the existing Edik exchange.
         if (left>=120) draw(g,step,step.text,Math.min(196,left-12),8,8,g.guiHeight()-16);
         else if (top>=58) draw(g,step,step.text,Math.min(330,g.guiWidth()-16),8,4,top-6);
     }
@@ -161,6 +160,9 @@ public final class TutorialClient {
                 && !SpawnCurtain.active() && mc.isWindowActive() && Util.getMillis()>=suppressedUntil;
     }
     private static void draw(GuiGraphics g,Step step,String message,int maxWidth,int x,int y,int maxHeight) {
+        draw(g,step.title,message,maxWidth,x,y,maxHeight);
+    }
+    private static void draw(GuiGraphics g,String title,String message,int maxWidth,int x,int y,int maxHeight) {
         int width=Math.min(maxWidth,g.guiWidth()-x-8);
         if (width<108 || g.guiHeight()<100) return;
         var font=Minecraft.getInstance().font;
@@ -173,7 +175,7 @@ public final class TutorialClient {
                 Integer.bitCount(PROGRESS.effective()&TutorialRules.INTRO)+"/"+Integer.bitCount(TutorialRules.INTRO));
         g.drawString(font,"ОБУЧЕНИЕ",x+8,y+5,0xffa6c58e,false);
         g.drawString(font,counter,x+width-8-font.width(counter),y+5,0xffa4bbb8,false);
-        g.drawString(font,font.plainSubstrByWidth(step.title,width-16),x+8,y+16,0xffe6f0ed,false);
+        g.drawString(font,font.plainSubstrByWidth(title,width-16),x+8,y+16,0xffe6f0ed,false);
         for (int i=0;i<lines.size();i++) g.drawString(font,lines.get(i),x+8,y+28+i*10,0xffe6f0ed,false);
     }
 }
