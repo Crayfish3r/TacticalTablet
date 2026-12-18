@@ -7,6 +7,7 @@ import com.makar.utopia.shop.DocumentItem;
 import com.makar.utopia.shop.ShopMenu;
 import com.makar.utopia.shop.ShopTrader;
 import com.makar.utopia.shop.TrainingMenu;
+import com.makar.utopia.shop.TrainingSnapshot;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.MenuScreens;
 import net.minecraft.client.model.PlayerModel;
@@ -48,6 +49,11 @@ public final class ShopClient {
     public static void accept(ShopMenu.Snapshot snapshot) {
         var player = Minecraft.getInstance().player;
         if (player != null && player.containerMenu instanceof ShopMenu menu) menu.accept(snapshot);
+    }
+
+    public static void accept(TrainingSnapshot snapshot) {
+        var player = Minecraft.getInstance().player;
+        if (player != null && player.containerMenu instanceof TrainingMenu menu) menu.accept(snapshot);
     }
 
     public static void accept(Conversation.Page page) {

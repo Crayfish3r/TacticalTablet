@@ -1,6 +1,9 @@
 package com.makar.utopia.shop.client;
 
+import com.makar.utopia.shop.Conversation;
 import com.makar.utopia.shop.ShopNetwork;
+import net.minecraft.Util;
+import org.lwjgl.glfw.GLFW;
 import com.makar.utopia.shop.TrainingMenu;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
@@ -11,11 +14,37 @@ import java.util.regex.Pattern;
 
 public final class TrainingScreen extends AbstractContainerScreen<TrainingMenu> {
     private static final Pattern KEY=Pattern.compile("\\{(key\\.[a-z_\\.]+)}");
-    private final DialoguePanel dialogue;
+    private final TrainingView view = new TrainingView();
+    private TrainingLayout layout;
+    private TrainingGraphics canvas;
+    private TrainingInput input;
+    private TrainingRenderer renderer;
 
-    public TrainingScreen(TrainingMenu menu,Inventory inventory,Component title) {
-        super(menu,inventory,title);
-        dialogue=new DialoguePanel(menu::page,menu.containerId,menu.entityId(),-1,ShopNetwork::choose);
+    public TrainingScreen(TrainingMenu menu, Inventory inventory, Component title) {
+        super(menu, inventory, title);
+    }
+
+    @Override protected void init() {
+        super.init();
+        if (canvas != null) canvas.close();
+        layout = new TrainingLayout(width, height, minecraft.getWindow().getGuiScale());
+        view.scroll = Math.min(view.scroll,layout.maxScroll);
+        view.focus = view.hover = null;
+        canvas = new TrainingGraphics();
+        input = new TrainingInput(view,layout,this::send);
+        renderer = new TrainingRenderer(canvas,layout,view,input,key -> Component.keybind(key).getString());
+    }
+
+    @Override public void removed() {
+        if (canvas != null) {
+            canvas.close();
+            canvas = null;
+        }
+        super.removed();
+    }
+
+    private void send(int action) {
+        ShopNetwork.choose(new Conversation.Selection(menu.containerId,menu.session(),view.data.revision(),action));
     }
 
     static Component withKeys(String text) {
@@ -34,21 +63,49 @@ public final class TrainingScreen extends AbstractContainerScreen<TrainingMenu> 
 
     @Override public void render(GuiGraphics g,int mx,int my,float delta) {
         renderBackground(g);
-        dialogue.draw(g,width,height,mx,my);
+        long now = Util.getMillis();
+        view.hover = input.hit(mx,my);
+        view.update(menu.snapshot(),layout,now);
+        canvas.begin(g);
+        g.pose().pushPose();
+        try {
+            g.pose().translate(layout.left,layout.top-view.scroll*layout.scale,0);
+            g.pose().scale(layout.scale,layout.scale,1);
+            renderer.draw(now);
+        } finally {
+            g.pose().popPose();
+            com.mojang.blaze3d.systems.RenderSystem.disableBlend();
+        }
     }
 
     @Override public boolean mouseClicked(double x,double y,int button) {
-        if (button==0 && dialogue.click(x,y)==DialoguePanel.Action.CLOSE) onClose();
+        if (button==0) {
+            view.focus = null;
+            input.activate(input.hit(x,y),Util.getMillis());
+        }
         return true;
     }
 
     @Override public boolean keyPressed(int key,int scan,int mods) {
-        if (dialogue.key(key)==DialoguePanel.Action.CLOSE || minecraft.options.keyInventory.matches(key,scan)) onClose();
+        switch (key) {
+            case GLFW.GLFW_KEY_ESCAPE -> {
+                if (view.modal!=null) view.closeModal();
+                else onClose();
+            }
+            case GLFW.GLFW_KEY_TAB -> input.focus(hasShiftDown()?-1:1);
+            case GLFW.GLFW_KEY_RIGHT, GLFW.GLFW_KEY_DOWN -> input.focus(1);
+            case GLFW.GLFW_KEY_LEFT, GLFW.GLFW_KEY_UP -> input.focus(-1);
+            case GLFW.GLFW_KEY_ENTER, GLFW.GLFW_KEY_KP_ENTER, GLFW.GLFW_KEY_SPACE ->
+                    input.activate(view.focus,Util.getMillis());
+            default -> {
+                if (minecraft.options.keyInventory.matches(key,scan)) onClose();
+            }
+        }
         return true;
     }
 
     @Override public boolean mouseScrolled(double x,double y,double amount) {
-        dialogue.scroll(amount);
+        input.scroll(amount);
         return true;
     }
 }

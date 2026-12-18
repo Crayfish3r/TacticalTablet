@@ -106,8 +106,11 @@ final class TabletMapView implements AutoCloseable {
     }
 
     void pan(double x, double y, int height) {
+        double oldX=centerX, oldZ=centerZ;
         setCenter(centerX - x / scale, centerZ - y / scale);
         clampToMap(height);
+        if (centerX!=oldX || centerZ!=oldZ)
+            TutorialClient.observe(com.makar.utopia.tutorial.TutorialRules.Step.PAN);
     }
 
     void zoom(TabletDisplayProjection.Point point, int height, double delta) {
@@ -124,10 +127,12 @@ final class TabletMapView implements AutoCloseable {
         setCenter(nextX, nextZ);
         scale = next;
         clampToMap(height);
+        TutorialClient.observe(com.makar.utopia.tutorial.TutorialRules.Step.ZOOM);
     }
 
     void recenter() {
         followPlayer = true;
+        TutorialClient.observe(com.makar.utopia.tutorial.TutorialRules.Step.RECENTER);
     }
 
     void focus(int x,int z) {

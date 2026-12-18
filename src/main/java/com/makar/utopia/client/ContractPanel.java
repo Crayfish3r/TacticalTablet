@@ -277,6 +277,12 @@ public final class ContractPanel {
         if (y>=h-20) {
             int old=tab; tab=Math.max(0,Math.min(3,x/96));
             if (tab==3 && old!=3) market.open();
+            switch (tab) {
+                case 1 -> TutorialClient.observe(com.makar.utopia.tutorial.TutorialRules.Step.CONTRACTS);
+                case 2 -> TutorialClient.observe(com.makar.utopia.tutorial.TutorialRules.Step.REPUTATION);
+                case 3 -> TutorialClient.observe(com.makar.utopia.tutorial.TutorialRules.Step.MARKET);
+                default -> { }
+            }
             revision++; return true;
         }
         if (tab==3) { market.click(x,y,h); return true; }

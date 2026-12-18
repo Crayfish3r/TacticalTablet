@@ -156,9 +156,12 @@ public final class Waypoints {
             list.add(n);
         }
         journal.put(KEY,list);
-        if (list.equals(PlayerWallet.journal(p).getList(KEY,Tag.TAG_COMPOUND))
+        boolean learned=previous==null && !request.delete && TutorialService.available(p)
+                && TutorialService.observeServer(journal,com.makar.utopia.tutorial.TutorialRules.Step.MARKER);
+        if ((!learned && list.equals(PlayerWallet.journal(p).getList(KEY,Tag.TAG_COMPOUND)))
                 || PlayerWallet.commit(p,Map.of(),PlayerWallet.balance(p),journal)) {
             sync(p);
+            if (learned) TutorialService.sync(p);
             if (!request.delete && pin.visible) FieldWork.sound(p,com.makar.utopia.Utopia.BEEP);
         }
         else p.sendSystemMessage(Component.literal("Не удалось сохранить метку"));

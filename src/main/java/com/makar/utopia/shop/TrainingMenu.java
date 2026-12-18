@@ -26,9 +26,6 @@ public final class TrainingMenu extends AbstractContainerMenu {
             "Давай потреним, а то я забуду как ходить, хы-хы",
             "Это кто сюда прибежал? А, это ты! Добро пожаловать!"
     );
-    private record Choice(String label,String lock,Runnable next) {
-        Choice(String label,Runnable next) { this(label,"",next); }
-    }
     private record Drink(String name,Item item,long cents) {}
 
     private final ServerPlayer owner;
@@ -37,7 +34,8 @@ public final class TrainingMenu extends AbstractContainerMenu {
     private final int entityId;
     private int revision;
     private int lastTick=-1;
-    private List<Choice> choices=List.of();
+    private TrainingSnapshot snapshot;
+    private int supported;
     private Conversation.Page page;
 
     public TrainingMenu(int id,Inventory inventory,FriendlyByteBuf buffer) {
@@ -59,7 +57,7 @@ public final class TrainingMenu extends AbstractContainerMenu {
                 (id,inventory,ignored)->new TrainingMenu(id,inventory,trainer,session,trainer.getId()),Component.literal("Эдик")),
                 buffer->buffer.writeUUID(session).writeVarInt(trainer.getId()));
         if (player.containerMenu instanceof TrainingMenu opened && session.equals(opened.session))
-            opened.home(GREETINGS.get(player.getRandom().nextInt(GREETINGS.size())));
+            opened.start(GREETINGS.get(player.getRandom().nextInt(GREETINGS.size())));
     }
 
     public int entityId() { return entityId; }
@@ -76,67 +74,69 @@ public final class TrainingMenu extends AbstractContainerMenu {
         return owner==null || owner==player && trainer.shop()==Shop.Station.EDIK && trainer.allows(owner);
     }
 
-    void choose(ServerPlayer player,Conversation.Selection request) {
-        if (owner!=player || player.containerMenu!=this || !stillValid(player) || request.menu()!=containerId
-                || !session.equals(request.session()) || request.revision()!=revision || lastTick==player.tickCount
-                || request.answer()<0 || request.answer()>=choices.size()) return;
-        var choice=choices.get(request.answer());
-        if (!choice.lock.isEmpty()) return;
-        lastTick=player.tickCount;
-        choice.next.run();
+    public TrainingSnapshot snapshot() { return snapshot; }
+
+    public void accept(TrainingSnapshot incoming) {
+        if (owner == null && session.equals(incoming.session())
+                && (snapshot == null || incoming.revision() > snapshot.revision())) snapshot = incoming;
     }
 
-    private void show(String speech,Choice... options) { show(speech,List.of(options)); }
-
-    private void show(String speech,List<Choice> options) {
-        choices=List.copyOf(options);
-        String status="Жетоны тренера • "+count(Utopia.TRAINER_TOKEN.get())+"     Кошелёк • "+Shop.dollars(PlayerWallet.balance(owner));
-        var answers=choices.stream().map(choice->new Conversation.Answer(choice.label,choice.lock,false)).toList();
-        ShopNetwork.sendStory(owner,new Conversation.Page(session,++revision,"Эдик","Тренер • Лагерь",
-                speech+"\n\n"+status,answers,true,Conversation.View.STAY));
+    private static List<Drink> drinks() {
+        return List.of(new Drink("Энергетик",Supplies.ENERGY_DRINK.get(),SupplyPrices.trainerBid("energy_drink")),
+                new Drink("Monster Original",Supplies.MONSTER_ORIGINAL.get(),SupplyPrices.trainerBid("monster_original")),
+                new Drink("Monster White",Supplies.MONSTER_WHITE.get(),SupplyPrices.trainerBid("monster_white")),
+                new Drink("Monster VR45",Supplies.MONSTER_VR45.get(),SupplyPrices.trainerBid("monster_vr45")));
     }
 
-    private void home() { home("Ну, что сегодня тренируем?"); }
-    private void home(String greeting) {
-        show(greeting,new Choice("Бег и прыжки",()->skill(TrainingSkill.FAST_RUN,"")),
-                new Choice("Хват и лазание",()->skill(TrainingSkill.HANG_ON,"")),
-                new Choice("Ползание",()->skill(TrainingSkill.CRAWL,"")),
-                new Choice("Сдать энергетики",()->drinks("")),
-                new Choice("Обменять детали на жетон",()->exchange("")));
-    }
-
-    private void skill(TrainingSkill skill,String notice) {
-        var journal=PlayerWallet.journal(owner);
-        boolean learned=TrainingProgress.learned(journal,skill);
-        boolean available=ParCoolCompat.available(owner,skill);
-        var options=new ArrayList<Choice>();
-        if (!learned) {
-            String lock=!available?"Нет ParCool 4.0.2.0":
-                    !TrainingProgress.learned(journal,skill.parent)?"Нужен предыдущий навык":
-                            count(Utopia.TRAINER_TOKEN.get())==0?"Нужен жетон":"";
-            options.add(new Choice("Выучить за 1 жетон",lock,()->learn(skill)));
+    private void start(String greeting) {
+        for (var skill : TrainingSkill.values()) {
+            if (ParCoolCompat.available(owner, skill)) supported |= 1 << skill.ordinal();
         }
-        if (!skill.children().isEmpty()) options.add(new Choice("Следующие навыки",()->children(skill,0)));
-        options.add(new Choice("Назад",skill.parent==null?this::home:()->children(skill.parent,0)));
-        String prerequisite=skill.parent==null?"Базовый навык":"Требуется • "+skill.parent.title;
-        String status=learned?"Изучено":prerequisite;
-        if (!available) status+=" • ParCool недоступен";
-        show((notice.isEmpty()?"":notice+"\n\n")+skill.title+" • "+status+"\n\n"
-                +skill.description+"\n\nУправление • "+skill.controls,options);
+        reply(greeting);
     }
 
-    private void children(TrainingSkill skill,int offset) {
-        var list=skill.children();
-        var options=new ArrayList<Choice>();
-        for (var child:list.subList(offset,Math.min(offset+3,list.size()))) {
-            String label=child.title;
-            if (TrainingProgress.learned(PlayerWallet.journal(owner),child)) label="✓ "+label;
-            options.add(new Choice(label,()->skill(child,"")));
+    private TrainingSnapshot capture(int version, String speech) {
+        var journal = PlayerWallet.journal(owner);
+        int learned = 0;
+        for (var skill : TrainingSkill.values()) {
+            if (TrainingProgress.learned(journal, skill)) learned |= 1 << skill.ordinal();
         }
-        if (list.size()>3) options.add(new Choice(offset==0?"Ещё навыки":"Первая страница",
-                ()->children(skill,offset==0?3:0)));
-        options.add(new Choice("Назад",()->skill(skill,"")));
-        show("Продолжение навыка «"+skill.title+"». Выбери приём, чтобы посмотреть описание и управление.",options);
+        var stock = new ArrayList<TrainingSnapshot.Drink>();
+        for (var drink : drinks()) stock.add(new TrainingSnapshot.Drink(drink.name, drink.cents, count(drink.item)));
+        return new TrainingSnapshot(session, version, learned, supported, count(Utopia.TRAINER_TOKEN.get()),
+                PlayerWallet.balance(owner), count(QuestItem.ELECTRIC_FUSE.item()),
+                count(QuestItem.INDUSTRIAL_BATTERY.item()), stock, speech);
+    }
+
+    private void reply(String speech) {
+        snapshot = capture(++revision, speech);
+        ShopNetwork.send(owner, snapshot);
+    }
+
+    @Override public void broadcastChanges() {
+        super.broadcastChanges();
+        if (owner == null || snapshot == null || owner.tickCount % 10 != 0 || !stillValid(owner)) return;
+        if (!snapshot.equals(capture(revision, snapshot.quote()))) reply(snapshot.quote());
+    }
+
+    void choose(ServerPlayer player, Conversation.Selection request) {
+        if (owner != player || player.containerMenu != this || !stillValid(player) || request.menu() != containerId
+                || !session.equals(request.session()) || snapshot == null || lastTick == player.tickCount) return;
+        lastTick = player.tickCount;
+        if (request.revision() != revision) {
+            ShopNetwork.send(player, snapshot);
+            return;
+        }
+        int action = request.answer();
+        if (action >= 0 && action < TrainingSkill.values().length) {
+            learn(TrainingSkill.values()[action]);
+        } else if (action == TrainingSnapshot.FUSES) {
+            exchange(QuestItem.ELECTRIC_FUSE.item(), 2);
+        } else if (action == TrainingSnapshot.BATTERY) {
+            exchange(QuestItem.INDUSTRIAL_BATTERY.item(), 1);
+        } else if (action >= TrainingSnapshot.SELL && action < TrainingSnapshot.SELL + TrainingSnapshot.DRINK_COUNT) {
+            sell(drinks().get(action - TrainingSnapshot.SELL));
+        }
     }
 
     private void learn(TrainingSkill skill) {
@@ -144,68 +144,47 @@ public final class TrainingMenu extends AbstractContainerMenu {
         var token=Utopia.TRAINER_TOKEN.get();
         if (!ParCoolCompat.available(owner,skill)
                 || !skill.canLearn(candidate->TrainingProgress.learned(journal,candidate),count(token))) {
-            skill(skill,"Условия обучения изменились.");
+            reply("Условия обучения изменились.");
             return;
         }
         var plan=new InventoryPlan(owner.getInventory());
-        if (!remove(plan,token,1)) { skill(skill,"Нужен жетон тренера."); return; }
+        if (!remove(plan,token,1)) { reply("Нужен жетон тренера."); return; }
         TrainingProgress.record(journal,skill);
         if (!PlayerWallet.commit(owner,plan.changes(),PlayerWallet.balance(owner),journal)) {
-            skill(skill,"Не удалось сохранить обучение.");
+            reply("Не удалось сохранить обучение.");
             return;
         }
         boolean applied=TrainingProgress.apply(owner);
         owner.inventoryMenu.broadcastChanges();
         trainer.dealSound();
-        skill(skill,applied?"Вот это дело! Приём изучен.":"Приём сохранён. Перезайди, чтобы повторить синхронизацию с ParCool.");
-    }
-
-    private void drinks(String notice) {
-        var drinks=List.of(new Drink("Энергетик",Supplies.ENERGY_DRINK.get(),SupplyPrices.trainerBid("energy_drink")),
-                new Drink("Monster Original",Supplies.MONSTER_ORIGINAL.get(),SupplyPrices.trainerBid("monster_original")),
-                new Drink("Monster White",Supplies.MONSTER_WHITE.get(),SupplyPrices.trainerBid("monster_white")),
-                new Drink("Monster VR45",Supplies.MONSTER_VR45.get(),SupplyPrices.trainerBid("monster_vr45")));
-        var options=new ArrayList<Choice>();
-        for (var drink:drinks) options.add(new Choice(drink.name+" • "+Shop.dollars(drink.cents),
-                count(drink.item)==0?"Нет в сумке":"",()->sell(drink)));
-        options.add(new Choice("Назад",this::home));
-        show((notice.isEmpty()?"":notice+"\n\n")+"Энергетики беру поштучно. Чем реже банка, тем больше плачу.",options);
+        reply(applied?"Вот это дело! Приём изучен.":"Приём сохранён. Перезайди, чтобы повторить синхронизацию с ParCool.");
     }
 
     private void sell(Drink drink) {
         var plan=new InventoryPlan(owner.getInventory());
         long balance=PlayerWallet.balance(owner);
-        if (!remove(plan,drink.item,1)) { drinks("Этой банки больше нет в сумке."); return; }
-        if (Long.MAX_VALUE-balance<drink.cents) { drinks("Кошелёк переполнен."); return; }
+        if (!remove(plan,drink.item,1)) { reply("Этой банки больше нет в сумке."); return; }
+        if (Long.MAX_VALUE-balance<drink.cents) { reply("Кошелёк переполнен."); return; }
         if (!PlayerWallet.commit(owner,plan.changes(),balance+drink.cents)) {
-            drinks("Не удалось сохранить сделку.");
+            reply("Не удалось сохранить сделку.");
             return;
         }
         owner.inventoryMenu.broadcastChanges();
         trainer.dealSound();
-        drinks("Беру! "+Shop.dollars(drink.cents)+" за банку.");
-    }
-
-    private void exchange(String notice) {
-        show((notice.isEmpty()?"":notice+"\n\n")+"Для полосы нужны детали. За два предохранителя или один аккумулятор дам жетон.",
-                new Choice("Сдать 2 предохранителя",count(QuestItem.ELECTRIC_FUSE.item())<2?"Не хватает деталей":"",
-                        ()->exchange(QuestItem.ELECTRIC_FUSE.item(),2)),
-                new Choice("Сдать 1 аккумулятор",count(QuestItem.INDUSTRIAL_BATTERY.item())<1?"Не хватает деталей":"",
-                        ()->exchange(QuestItem.INDUSTRIAL_BATTERY.item(),1)),
-                new Choice("Назад",this::home));
+        reply("Беру! "+Shop.dollars(drink.cents)+" за банку.");
     }
 
     private void exchange(Item item,int amount) {
         var plan=new InventoryPlan(owner.getInventory());
-        if (!remove(plan,item,amount)) { exchange("Не хватает деталей."); return; }
-        if (!plan.add(new ItemStack(Utopia.TRAINER_TOKEN.get()))) { exchange("Освободи место под жетон."); return; }
+        if (!remove(plan,item,amount)) { reply("Не хватает деталей."); return; }
+        if (!plan.add(new ItemStack(Utopia.TRAINER_TOKEN.get()))) { reply("Освободи место под жетон."); return; }
         if (!PlayerWallet.commit(owner,plan.changes(),PlayerWallet.balance(owner))) {
-            exchange("Не удалось сохранить обмен.");
+            reply("Не удалось сохранить обмен.");
             return;
         }
         owner.inventoryMenu.broadcastChanges();
         trainer.dealSound();
-        exchange("Отлично, держи жетон.");
+        reply("Отлично, держи жетон.");
     }
 
     private int count(Item item) {

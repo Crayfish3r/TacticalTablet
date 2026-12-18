@@ -19,8 +19,8 @@ import java.util.List;
 import java.util.UUID;
 
 public final class ShopNetwork {
-    // 9: personal radio page cancellation and displayed ACK semantics.
-    private static final String VERSION = "12";
+    // 13 adds the trainer snapshot and binds trainer selections to its revision.
+    private static final String VERSION = "13";
     public static final int REFUGEE_RADIO_REVISION = 5401;
     public static final int REFUGEE_RADIO_SHOWN = -10;
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
@@ -66,9 +66,17 @@ public final class ShopNetwork {
                 .encoder(ShopNetwork::writeDocument).decoder(ShopNetwork::readDocument)
                 .consumerMainThread((r,c) -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                         () -> () -> ShopClient.accept(r))).add();
+        CHANNEL.messageBuilder(TrainingSnapshot.class, 5, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(TrainingSnapshot::encode).decoder(TrainingSnapshot::decode)
+                .consumerMainThread((snapshot, context) -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                        () -> () -> ShopClient.accept(snapshot))).add();
     }
 
     public static void choose(Conversation.Selection request) { CHANNEL.sendToServer(request); }
+
+    static void send(ServerPlayer player, TrainingSnapshot snapshot) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), snapshot);
+    }
 
     static void sendStory(ServerPlayer player, Conversation.Page page) {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),page);
