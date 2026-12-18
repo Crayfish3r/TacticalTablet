@@ -1,7 +1,12 @@
 package com.makar.utopia.client;
 
 import com.makar.utopia.Utopia;
+import com.makar.utopia.shop.Shop;
+import com.makar.utopia.shop.QuestItem;
+import com.makar.utopia.shop.TrainingMenu;
+import com.makar.utopia.shop.TrainingSkill;
 import com.makar.utopia.shop.TutorialNetwork;
+import com.makar.utopia.shop.Waypoints.Pin;
 import com.makar.utopia.tutorial.TutorialProgress;
 import com.makar.utopia.tutorial.TutorialRules;
 import com.makar.utopia.tutorial.TutorialRules.Step;
@@ -16,16 +21,18 @@ import net.minecraftforge.client.event.RenderGuiEvent;
 import net.minecraftforge.client.event.ScreenEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.registries.ForgeRegistries;
 
-/** Observation, batching and display on the client thread. No game input is consumed. */
+/** Client observations are cosmetic. The server alone records committed trades, training and opening. */
 @Mod.EventBusSubscriber(modid=Utopia.MOD_ID,value=Dist.CLIENT)
 public final class TutorialClient {
     private static final TutorialProgress PROGRESS=new TutorialProgress();
     private static final long RETRY=10_000, BATCH=1_000;
     private static ClientLevel level;
-    private static boolean playable;
-    private static long nextSend, lastSend, suppressedUntil;
+    private static boolean playable, trainerResources, hasCrowbar, hasToken, trainerUnavailable;
+    private static long nextSend,lastSend,suppressedUntil;
     private TutorialClient() {}
 
     public static void accept(TutorialNetwork.Snapshot snapshot) {
@@ -37,8 +44,23 @@ public final class TutorialClient {
     static void observe(Step step) {
         if (!PROGRESS.observe(step)) return;
         long now=Util.getMillis();
-        // First observation may be sent immediately; later rapid UI actions are coalesced.
         if (nextSend==0 || nextSend>now+BATCH) nextSend=Math.max(now,lastSend+BATCH);
+    }
+    public static void shopOpened(int trader) {
+        if (trader==0) observe(Step.HILL_SHOP);
+    }
+    static void marketSelected() {
+        if (TutorialRules.introDone(PROGRESS.effective()) && TutorialRules.done(PROGRESS.effective(),Step.HILL_SHOP)) observe(Step.MARKET_DATA);
+    }
+    static void marketHistory() {
+        if (TutorialRules.done(PROGRESS.effective(),Step.MARKET_DATA)) observe(Step.MARKET_HISTORY);
+    }
+    public static String shopHint(boolean selling) {
+        var mc=Minecraft.getInstance();
+        if (!canRender(mc) || !TutorialRules.introDone(PROGRESS.effective())) return "";
+        var step=selling?Step.SELL:Step.BUY;
+        if (TutorialRules.done(PROGRESS.effective(),step)) return "";
+        return selling?"Обучение: выберите предмет и количество для продажи.":"Обучение: выберите товар, проверьте цену и запас.";
     }
     @SubscribeEvent public static void tick(TickEvent.ClientTickEvent event) {
         if (event.phase!=TickEvent.Phase.END) return;
@@ -48,11 +70,22 @@ public final class TutorialClient {
         if (level!=mc.level || valid!=playable) {
             level=mc.level; playable=valid;
             PROGRESS.contextChanged(); nextSend=lastSend=0; suppressedUntil=0;
+            trainerResources=hasCrowbar=hasToken=trainerUnavailable=false;
         }
         if (!valid || SpawnCurtain.active()) return;
         long now=Util.getMillis();
         if (mc.player.hurtTime>0) suppressedUntil=now+5_000;
         if (mc.screen instanceof TabletPrototypeScreen && TabletPrototypeClient.isOpen()) observe(Step.TABLET);
+        if (PROGRESS.active() && mc.player.tickCount%10==0) {
+            int fuses=0; boolean battery=false,token=false,crowbar=false;
+            for (var stack:mc.player.getInventory().items) {
+                if (stack.is(QuestItem.ELECTRIC_FUSE.item())) fuses+=stack.getCount();
+                else if (stack.is(QuestItem.INDUSTRIAL_BATTERY.item())) battery=true;
+                else if (stack.is(Utopia.TRAINER_TOKEN.get())) token=true;
+                else if (stack.is(Utopia.CROWBAR.get())) crowbar=true;
+            }
+            hasToken=token; trainerResources=token||battery||fuses>=2; hasCrowbar=crowbar||mc.player.getOffhandItem().is(Utopia.CROWBAR.get());
+        }
         if (!PROGRESS.known() || PROGRESS.active() && PROGRESS.pending()!=0) {
             if (now<nextSend || now<lastSend+BATCH) return;
             TutorialNetwork.request(PROGRESS.pending());
@@ -60,34 +93,84 @@ public final class TutorialClient {
         }
     }
     @SubscribeEvent public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
-        PROGRESS.reset(); level=null; playable=false; nextSend=lastSend=suppressedUntil=0;
+        PROGRESS.reset();level=null;playable=false;nextSend=lastSend=suppressedUntil=0;
+        trainerResources=hasCrowbar=hasToken=trainerUnavailable=false;
+    }
+    private static boolean holdingBandage(Minecraft mc) {
+        var id=ForgeRegistries.ITEMS.getKey(mc.player.getMainHandItem().getItem());
+        return id!=null && id.toString().equals("moderndamage:israeli_bandage");
+    }
+    private static Step worldStep(Minecraft mc,int mask) {
+        return TutorialRules.world(mask,ContractPanel.tutorialStage("welcome",1),ContractPanel.tutorialStage("beyond",1),
+                mc.player.getMainHandItem().is(Utopia.CROWBAR.get()),holdingBandage(mc),ModList.get().isLoaded("parcool") && !trainerUnavailable,
+                trainerResources,ContractPanel.tutorialStage("beyond",2));
+    }
+    /** Temporary guide, never added to saved player pins or editable from the map. */
+    static Pin guide() {
+        var mc=Minecraft.getInstance();
+        if (mc.screen!=null || !canRender(mc) || !TutorialRules.introDone(PROGRESS.confirmed())) return null;
+        var step=worldStep(mc,PROGRESS.confirmed());
+        if (step==null) return null;
+        Shop.Station station=switch(step) { case HILL_SHOP,SELL -> Shop.Station.HILL;case DOC -> Shop.Station.MEDICAL;case EDIK -> Shop.Station.EDIK;default -> null; };
+        if (station==null) return null;
+        var at=station.position();
+        String title=switch(station) { case HILL -> "Бодян • обучение";case MEDICAL -> "Док • обучение";case EDIK -> "Эдик • обучение";default -> "Обучение"; };
+        return new Pin(at.getX(),at.getY(),at.getZ(),0xffa6c58e,title,true);
     }
     @SubscribeEvent public static void worldHud(RenderGuiEvent.Post event) {
         var mc=Minecraft.getInstance();
-        if (mc.screen==null && canRender(mc) && !mc.player.isUsingItem()) draw(event.getGuiGraphics(),false,true);
+        if (mc.screen!=null || !canRender(mc) || mc.player.isUsingItem()) return;
+        Step step=worldStep(mc,PROGRESS.effective());
+        if (step==null) return;
+        String message=step.text;
+        if (step==Step.TABLET && TutorialRules.done(PROGRESS.effective(),Step.TABLET)) message="Нажмите TAB, чтобы завершить знакомство с планшетом.";
+        if (step==Step.CROWBAR && !hasCrowbar) message="Монтировка вскрывает промышленные ящики. Найдите её или купите у Бодяна, если есть в наличии.";
+        if (step==Step.EDIK) message=hasToken?"У вас есть жетон. Идите к Эдику и выберите доступный приём.":
+                "Идите к Эдику. 2 предохранителя или 1 аккумулятор можно обменять на жетон для изучения приёма.";
+        draw(event.getGuiGraphics(),step,message,196,8,8,Integer.MAX_VALUE);
     }
     @SubscribeEvent public static void tabletHud(ScreenEvent.Render.Post event) {
         var mc=Minecraft.getInstance();
-        if (event.getScreen() instanceof TabletPrototypeScreen screen && TabletPrototypeClient.isOpen() && canRender(mc))
-            draw(event.getGuiGraphics(),true,screen.map().panel.isMap());
+        if (!canRender(mc)) return;
+        if (event.getScreen() instanceof TabletPrototypeScreen screen && TabletPrototypeClient.isOpen()) {
+            var step=PROGRESS.next(true);
+            if (step==null) return;
+            String message=step==Step.HILL_SHOP?"Планшет освоен. Закройте его (TAB) и идите к Бодяну по метке. Shift + ПКМ — магазин.":
+                    step.map() && !screen.map().panel.isMap()?"Откройте вкладку «Карта». "+step.text:step.text;
+            draw(event.getGuiGraphics(),step,message,196,8,8,Integer.MAX_VALUE);
+        }
+    }
+    /** Trainer tips in free margin only: never cover Codex's tree or action buttons. */
+    public static void trainerHud(GuiGraphics g,int left,int top) {
+        var mc=Minecraft.getInstance();
+        if (!canRender(mc) || !(mc.player.containerMenu instanceof TrainingMenu menu) || !TutorialRules.introDone(PROGRESS.effective())) return;
+        var data=menu.snapshot();
+        if (data==null) return;
+        if (data.supported()==0) { trainerUnavailable=true; return; }
+        if (TutorialRules.done(PROGRESS.effective(),Step.SKILL)) return;
+        boolean learned=false;
+        for (var skill:TrainingSkill.values()) if (skill.parent!=null && data.knows(skill)) { learned=true;break; }
+        if (learned) return;
+        Step step=data.tokens()>0?Step.SKILL:Step.TOKEN;
+        if (step==Step.TOKEN && TutorialRules.done(PROGRESS.effective(),Step.TOKEN)) return;
+        if (left>=120) draw(g,step,step.text,Math.min(196,left-12),8,8,g.guiHeight()-16);
+        else if (top>=58) draw(g,step,step.text,Math.min(330,g.guiWidth()-16),8,4,top-6);
     }
     private static boolean canRender(Minecraft mc) {
         return playable && PROGRESS.active() && mc.player!=null && mc.player.isAlive() && !mc.options.hideGui
                 && !SpawnCurtain.active() && mc.isWindowActive() && Util.getMillis()>=suppressedUntil;
     }
-    private static void draw(GuiGraphics g,boolean tablet,boolean map) {
-        var step=PROGRESS.next(tablet);
-        if (step==null) return;
-        int width=Math.min(196,g.guiWidth()-16);
-        if (width<110 || g.guiHeight()<100) return;
+    private static void draw(GuiGraphics g,Step step,String message,int maxWidth,int x,int y,int maxHeight) {
+        int width=Math.min(maxWidth,g.guiWidth()-x-8);
+        if (width<108 || g.guiHeight()<100) return;
         var font=Minecraft.getInstance().font;
-        String message=tablet && step.map() && !map?"Откройте вкладку «Карта». "+step.text:step.text;
         var lines=font.split(Component.literal(message),width-16);
-        int x=8,y=8, height=28+lines.size()*10;
-        // A non-interactive HUD, separate from the tablet's physical render target.
+        int height=28+lines.size()*10;
+        if (height>maxHeight || y+height>g.guiHeight()-8) return;
         g.fill(x,y,x+width,y+height,0xec101c20);
         g.fill(x,y,x+2,y+height,0xffa6c58e);
-        String counter=(TutorialRules.completed(PROGRESS.effective())+1)+"/"+TutorialRules.COUNT;
+        String counter=(TutorialRules.introDone(PROGRESS.effective())?TutorialRules.completed(PROGRESS.effective())+"/"+TutorialRules.COUNT:
+                Integer.bitCount(PROGRESS.effective()&TutorialRules.INTRO)+"/"+Integer.bitCount(TutorialRules.INTRO));
         g.drawString(font,"ОБУЧЕНИЕ",x+8,y+5,0xffa6c58e,false);
         g.drawString(font,counter,x+width-8-font.width(counter),y+5,0xffa4bbb8,false);
         g.drawString(font,font.plainSubstrByWidth(step.title,width-16),x+8,y+16,0xffe6f0ed,false);

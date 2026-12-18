@@ -56,8 +56,10 @@ public final class TrainingMenu extends AbstractContainerMenu {
         NetworkHooks.openScreen(player,new SimpleMenuProvider(
                 (id,inventory,ignored)->new TrainingMenu(id,inventory,trainer,session,trainer.getId()),Component.literal("Эдик")),
                 buffer->buffer.writeUUID(session).writeVarInt(trainer.getId()));
-        if (player.containerMenu instanceof TrainingMenu opened && session.equals(opened.session))
+        if (player.containerMenu instanceof TrainingMenu opened && session.equals(opened.session)) {
             opened.start(GREETINGS.get(player.getRandom().nextInt(GREETINGS.size())));
+            if (opened.supported!=0) TutorialService.observed(player,com.makar.utopia.tutorial.TutorialRules.Step.EDIK);
+        }
     }
 
     public int entityId() { return entityId; }
@@ -92,7 +94,9 @@ public final class TrainingMenu extends AbstractContainerMenu {
         for (var skill : TrainingSkill.values()) {
             if (ParCoolCompat.available(owner, skill)) supported |= 1 << skill.ordinal();
         }
-        reply(greeting);
+        if (supported!=0 && TutorialService.needs(owner,com.makar.utopia.tutorial.TutorialRules.Step.EDIK))
+            reply("Эй, новичок! Два предохранителя или один аккумулятор обменяю на жетон. За жетон изучишь доступный приём в дереве.");
+        else reply(greeting);
     }
 
     private TrainingSnapshot capture(int version, String speech) {
@@ -150,11 +154,15 @@ public final class TrainingMenu extends AbstractContainerMenu {
         var plan=new InventoryPlan(owner.getInventory());
         if (!remove(plan,token,1)) { reply("Нужен жетон тренера."); return; }
         TrainingProgress.record(journal,skill);
+        boolean learnedTutorial=TutorialService.available(owner) && (
+                TutorialService.observeServer(journal,com.makar.utopia.tutorial.TutorialRules.Step.TOKEN)
+                | TutorialService.observeServer(journal,com.makar.utopia.tutorial.TutorialRules.Step.SKILL));
         if (!PlayerWallet.commit(owner,plan.changes(),PlayerWallet.balance(owner),journal)) {
             reply("Не удалось сохранить обучение.");
             return;
         }
         boolean applied=TrainingProgress.apply(owner);
+        if (learnedTutorial) TutorialService.sync(owner);
         owner.inventoryMenu.broadcastChanges();
         trainer.dealSound();
         reply(applied?"Вот это дело! Приём изучен.":"Приём сохранён. Перезайди, чтобы повторить синхронизацию с ParCool.");
@@ -178,10 +186,16 @@ public final class TrainingMenu extends AbstractContainerMenu {
         var plan=new InventoryPlan(owner.getInventory());
         if (!remove(plan,item,amount)) { reply("Не хватает деталей."); return; }
         if (!plan.add(new ItemStack(Utopia.TRAINER_TOKEN.get()))) { reply("Освободи место под жетон."); return; }
-        if (!PlayerWallet.commit(owner,plan.changes(),PlayerWallet.balance(owner))) {
+        net.minecraft.nbt.CompoundTag journal=null;
+        if (TutorialService.needs(owner,com.makar.utopia.tutorial.TutorialRules.Step.TOKEN)) {
+            journal=PlayerWallet.journal(owner).copy();
+            TutorialService.observeServer(journal,com.makar.utopia.tutorial.TutorialRules.Step.TOKEN);
+        }
+        if (!PlayerWallet.commit(owner,plan.changes(),PlayerWallet.balance(owner),journal)) {
             reply("Не удалось сохранить обмен.");
             return;
         }
+        if (journal!=null) TutorialService.sync(owner);
         owner.inventoryMenu.broadcastChanges();
         trainer.dealSound();
         reply("Отлично, держи жетон.");

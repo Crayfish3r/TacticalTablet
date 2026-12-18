@@ -76,6 +76,7 @@ public final class TrainingScreen extends AbstractContainerScreen<TrainingMenu> 
             g.pose().popPose();
             com.mojang.blaze3d.systems.RenderSystem.disableBlend();
         }
+        if (view.modal==null) com.makar.utopia.client.TutorialClient.trainerHud(g,(int)layout.left,(int)layout.top);
     }
 
     @Override public boolean mouseClicked(double x,double y,int button) {

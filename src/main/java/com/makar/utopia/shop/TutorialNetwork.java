@@ -13,12 +13,13 @@ import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 
-/** UI observations only. This channel cannot grant items, money, reputation or quest progress. */
+/** Cosmetic observations and validated waypoint arrival. Cannot grant items, money, reputation or quest progress. */
 public final class TutorialNetwork {
-    private static final String VERSION="1";
+    private static final String VERSION="2";
     private static final SimpleChannel CHANNEL=NetworkRegistry.newSimpleChannel(
             ResourceLocation.fromNamespaceAndPath(Utopia.MOD_ID,"tutorial"),()->VERSION,VERSION::equals,VERSION::equals);
     private record Request(int observed) {}
+    private record Arrival() {}
     public record Snapshot(String dimension,boolean available,boolean enabled,int done) {}
     private TutorialNetwork() {}
     public static void register() {
@@ -41,7 +42,16 @@ public final class TutorialNetwork {
                     return s;
                 })
                 .consumerMainThread((s,c)->DistExecutor.unsafeRunWhenOn(Dist.CLIENT,()->()->TutorialClient.accept(s))).add();
+        CHANNEL.messageBuilder(Arrival.class,2,NetworkDirection.PLAY_TO_SERVER)
+                .encoder((r,b)->{}).decoder(b->{
+                    if (b.readableBytes()!=0) throw new IllegalArgumentException("Invalid arrival request");
+                    return new Arrival();
+                }).consumerMainThread((r,c)->{
+                    var p=c.get().getSender();
+                    if (p!=null && RequestLimits.allow(p,RequestLimits.Action.TUTORIAL)) Waypoints.arrived(p);
+                }).add();
     }
+    public static void arrived() { CHANNEL.sendToServer(new Arrival()); }
     public static void request(int observed) { CHANNEL.sendToServer(new Request(observed)); }
     static void send(ServerPlayer p,boolean available,boolean enabled,int done) {
         CHANNEL.send(PacketDistributor.PLAYER.with(()->p),new Snapshot(p.level().dimension().location().toString(),available,enabled,done));

@@ -245,6 +245,8 @@ public final class ShopMenu extends AbstractContainerMenu {
         lastResult = request.buy() ? buy(request.slot(), request.amount(),request.revision()) : sell(request);
         refresh();
         if (lastResult == Result.BOUGHT || lastResult == Result.SOLD) {
+            TutorialService.observed(player,lastResult==Result.BOUGHT
+                    ?com.makar.utopia.tutorial.TutorialRules.Step.BUY:com.makar.utopia.tutorial.TutorialRules.Step.SELL);
             player.inventoryMenu.broadcastChanges();
             var story=TrustStory.state(PlayerWallet.journal(owner));
             if (!oldStory.equals(story)) {

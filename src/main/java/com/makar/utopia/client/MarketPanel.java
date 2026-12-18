@@ -55,10 +55,17 @@ public final class MarketPanel {
         if (y>=42 && y<58 && x>=5 && x<379) {
             shortageOnly=x>=192; selected=""; scroll=0; revision++; return;
         }
-        if (x>=205 && x<379 && y>=70 && y<87) { historyPage=x>=292; revision++; return; }
+        if (x>=205 && x<379 && y>=70 && y<87) {
+            historyPage=x>=292; revision++;
+            if (historyPage && view!=null && Util.getMillis()-received<=15000 && !rows().isEmpty()) TutorialClient.marketHistory();
+            return;
+        }
         if (x>=5 && x<201 && y>=70 && y<70+visibleRows*17) {
             int i=scroll+(y-70)/17; var list=rows();
-            if (i<list.size()) { selected=list.get(i).sku(); revision++; }
+            if (i<list.size()) {
+                selected=list.get(i).sku(); revision++;
+                if (view!=null && Util.getMillis()-received<=15000) TutorialClient.marketSelected();
+            }
         }
     }
     void draw(GuiGraphics g,int h) {

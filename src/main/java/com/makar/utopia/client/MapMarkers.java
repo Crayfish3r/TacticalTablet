@@ -23,6 +23,7 @@ public final class MapMarkers {
     private static List<Pin> saved=List.of();
     private static String dimension="";
     private static long revision;
+    private static long nextArrival;
     private static final float MENU_SCALE=MarkerProjection.MENU_SCALE;
     private static Pin ping;
     private static long pingUntil;
@@ -41,7 +42,21 @@ public final class MapMarkers {
         saved=pins;
         revision++;
     }
-    static void clear() { receive("",List.of()); labels.clear(); ping=null; }
+    static void clear() { receive("",List.of()); labels.clear(); ping=null; nextArrival=0; }
+    @SubscribeEvent public static void arrivalTick(net.minecraftforge.event.TickEvent.ClientTickEvent event) {
+        if (event.phase!=net.minecraftforge.event.TickEvent.Phase.END) return;
+        var mc=Minecraft.getInstance();
+        if (mc.player==null || mc.getConnection()==null || mc.screen!=null || !mc.player.isAlive()
+                || mc.player.isSpectator() || SpawnCurtain.active() || !sameLevel() || mc.player.tickCount%10!=0) return;
+        long now=net.minecraft.Util.getMillis();
+        if (now<nextArrival) return;
+        for (Pin pin:saved) if (pin.visible() && com.makar.utopia.tutorial.TutorialRules.near(
+                mc.player.getX(),mc.player.getY(),mc.player.getZ(),pin.x(),pin.y(),pin.z())) {
+            nextArrival=now+2000;
+            com.makar.utopia.shop.TutorialNetwork.arrived();
+            return;
+        }
+    }
     static long revision() {
         if (ping!=null && net.minecraft.Util.getMillis()>=pingUntil) { ping=null; revision++; }
         return revision;
@@ -176,18 +191,26 @@ public final class MapMarkers {
         if (e.getStage()!=RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
         labels.clear();
         var mc=Minecraft.getInstance();
-        if (mc.screen!=null || mc.options.hideGui || !sameLevel() || SpawnCurtain.active()) return;
+        if (mc.screen!=null || mc.options.hideGui || mc.player==null || SpawnCurtain.active()) return;
         var eye=e.getCamera().getPosition();
         var viewProjection=new Matrix4f(e.getProjectionMatrix()).mul(e.getPoseStack().last().pose());
-        for (Pin pin:pins()) if (pin.visible()) {
-            var at=MarkerProjection.project(viewProjection,pin.x(),pin.y(),pin.z(),eye.x,eye.y,eye.z);
-            if (at!=null) labels.add(new Label(at.u(),at.v(),pin,at.distance()));
+        var guide=TutorialClient.guide();
+        if (guide!=null) projectPin(mc,viewProjection,eye,guide);
+        if (sameLevel()) for (Pin pin:pins()) if (pin.visible()) {
+            if (guide!=null && pin.x()==guide.x() && pin.y()==guide.y() && pin.z()==guide.z()) continue;
+            projectPin(mc,viewProjection,eye,pin);
         }
+    }
+
+    private static void projectPin(Minecraft mc,Matrix4f projection,net.minecraft.world.phys.Vec3 eye,Pin pin) {
+        if (com.makar.utopia.tutorial.TutorialRules.near(mc.player.getX(),mc.player.getY(),mc.player.getZ(),pin.x(),pin.y(),pin.z())) return;
+        var at=MarkerProjection.project(projection,pin.x(),pin.y(),pin.z(),eye.x,eye.y,eye.z);
+        if (at!=null) labels.add(new Label(at.u(),at.v(),pin,at.distance()));
     }
 
     @SubscribeEvent public static void hud(RenderGuiEvent.Post event) {
         var mc=Minecraft.getInstance();
-        if (mc.screen!=null || mc.options.hideGui || !sameLevel() || SpawnCurtain.active()) return;
+        if (mc.screen!=null || mc.options.hideGui || mc.player==null || SpawnCurtain.active()) return;
         var g=event.getGuiGraphics();
         var font=mc.font;
         List<int[]> used=new ArrayList<>();

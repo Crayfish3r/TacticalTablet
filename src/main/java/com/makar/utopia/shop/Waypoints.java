@@ -122,6 +122,28 @@ public final class Waypoints {
         Performance.Snapshot.WAYPOINTS.sent();
     }
 
+    /** Arrival hides the world display only. Coordinates come from the stored pins, not the client. */
+    static void arrived(ServerPlayer p) {
+        if (!p.isAlive() || p.isSpectator() || p.containerMenu!=p.inventoryMenu || !PlayerWallet.ready(p)) return;
+        String dim=p.level().dimension().location().toString();
+        var current=PlayerWallet.journal(p);
+        var original=current.getList(KEY,Tag.TAG_COMPOUND);
+        if (original.size()>LIMIT) return;
+        CompoundTag journal=null;
+        ListTag list=null;
+        for (int i=0;i<original.size();i++) {
+            var pin=original.getCompound(i);
+            if (!pin.getBoolean("visible") || !dim.equals(pin.getString("dim")) || !pin.contains("y",Tag.TAG_INT)
+                    || !com.makar.utopia.tutorial.TutorialRules.near(p.getX(),p.getY(),p.getZ(),pin.getInt("x"),pin.getInt("y"),pin.getInt("z"))) continue;
+            if (journal==null) {
+                journal=current.copy();
+                list=journal.getList(KEY,Tag.TAG_COMPOUND);
+            }
+            list.getCompound(i).putBoolean("visible",false);
+        }
+        if (journal!=null && PlayerWallet.commit(p,Map.of(),PlayerWallet.balance(p),journal)) sync(p);
+    }
+
     private static void handle(ServerPlayer p, Edit request) {
         if (!RequestLimits.allow(p,RequestLimits.Action.WAYPOINT) || !People.viewing(p) || p.containerMenu!=p.inventoryMenu || !p.isAlive() || p.isSpectator()
                 || !p.level().dimension().location().toString().equals(request.dimension)) return;

@@ -62,6 +62,26 @@ public final class TutorialService {
         write(journal,true,done(journal)|step.bit);
         return true;
     }
+    static boolean needs(ServerPlayer p,Step step) {
+        if (!available(p)) return false;
+        var journal=PlayerWallet.journal(p);
+        return enabled(journal) && !TutorialRules.done(done(journal),step);
+    }
+    /** Post-action, cosmetic only. At most one extra journal save per newly learned action. */
+    public static void observed(ServerPlayer p,Step step) {
+        if (!available(p)) return;
+        var current=PlayerWallet.journal(p);
+        if (!enabled(current) || TutorialRules.done(done(current),step)) return;
+        var journal=current.copy();
+        if (observeServer(journal,step)
+                && TransactionService.commit(p,Map.of(),PlayerWallet.balance(p),journal,null).ok()) sync(p);
+    }
+    /** ModernDamage may use a custom action; only a genuine vanilla finish event is counted here. */
+    @SubscribeEvent public static void medicine(net.minecraftforge.event.entity.living.LivingEntityUseItemEvent.Finish event) {
+        if (!(event.getEntity() instanceof ServerPlayer p)) return;
+        var id=net.minecraftforge.registries.ForgeRegistries.ITEMS.getKey(event.getItem().getItem());
+        if (id!=null && id.toString().equals("moderndamage:israeli_bandage")) observed(p,Step.MED_USE);
+    }
     @SubscribeEvent public static void commands(RegisterCommandsEvent event) {
         // Standalone root deliberately avoids any permission inherited from admin /utopia subcommands.
         event.getDispatcher().register(Commands.literal("utopiahints")

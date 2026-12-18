@@ -17,7 +17,7 @@ public final class TutorialProgress {
         if (!this.enabled) pending=0;
     }
     public boolean observe(TutorialRules.Step step) {
-        if (!active() || !step.client || TutorialRules.done(effective(),step)) return false;
+        if (!active() || !step.client || step.retired() || TutorialRules.done(effective(),step)) return false;
         pending |= step.bit;
         return true;
     }

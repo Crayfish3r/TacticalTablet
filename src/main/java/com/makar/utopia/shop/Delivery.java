@@ -157,7 +157,7 @@ final class Delivery {
         }
         if (t==MEDICAL) {
             if (s==Stage.INTRO) return say("Я Витя, здесь зовут Доком. За работой зайди к Бодяну за стену. Медикаменты могу продать и сейчас.");
-            if (s==Stage.DOC) return say("Бодян прислал? Руки покажи. Целые? Тогда не будем тратить бинты зря.",
+            if (s==Stage.DOC) return say("Бодян прислал? Руки покажи. Целые? Тогда не будем тратить бинты зря. При кровотечении бери израильский бандаж и удерживай ПКМ. Перед вылазкой проверь лекарства: читай описания, подбирай средство под травму.",
                     line("pair","[Получить] Бодян оплатил пару бандажей."),line("ask_med","[Получить] Часто раненых приносят?"));
             if (canPrepare(j)) return say("Там лекарства. Десять лет назад сестра Богдана отдала нашу поставку за проход для семей. У меня осталось девятнадцать пациентов. Возьми ещё один бандаж.",
                     line("help","[Получить] Найду партию — решу на месте."));
@@ -211,6 +211,7 @@ final class Delivery {
         if (action.equals("collect")) return grant(p,j,0,"Выдача припасов");
         int cash=0;
         String note="";
+        boolean learnedMedical=false;
         boolean first=!j.getBoolean("reply31_"+action);
         j.putBoolean("reply31_"+action,true);
         switch(action) {
@@ -223,6 +224,7 @@ final class Delivery {
                 reward(j,BAND,2);
                 rep(j,HILL,5); rep(j,MEDICAL,5);
                 move(j,Stage.OFFER);
+                learnedMedical=TutorialService.available(p) && TutorialService.observeServer(j,com.makar.utopia.tutorial.TutorialRules.Step.DOC);
                 note="Док • Бандаж от кровотечения — удерживай ПКМ. За работой к Бодяну";
             }
             case "port" -> {
@@ -254,7 +256,9 @@ final class Delivery {
             case "cache_retry" -> move(j,Stage.CACHE);
             default -> { return false; }
         }
-        return grant(p,j,cash,note);
+        boolean granted=grant(p,j,cash,note);
+        if (granted && learnedMedical) TutorialService.sync(p);
+        return granted;
     }
 
     private static boolean finish(ServerPlayer p,Side side) {

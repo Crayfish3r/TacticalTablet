@@ -61,6 +61,11 @@ public final class ContractPanel {
     static void clear() { board=null; timeout=0; revision++; }
     long frameKey() { return revision + Util.getMillis()/1000 + (tab==3?market.revision():0); }
     boolean isMap() { return tab==0; }
+    static boolean tutorialStage(String id,int step) {
+        if (board==null) return false;
+        for (var c:board.cards()) if (c.id().equals(id) && active(c) && c.step()==step) return true;
+        return false;
+    }
 
     @SubscribeEvent
     public static void found(net.minecraftforge.event.entity.player.ItemTooltipEvent event) {

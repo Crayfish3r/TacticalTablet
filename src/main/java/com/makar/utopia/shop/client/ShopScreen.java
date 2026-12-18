@@ -191,8 +191,13 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
             return;
         }
         if (view != null) {
+            com.makar.utopia.client.TutorialClient.shopOpened(trader);
             if (sell) renderSales(graphics, mouseX, mouseY);
             else renderPurchase(graphics, mouseX, mouseY);
+            if (!hasFeedback() && (sell ? selection()==null : purchaseSelection()==null)) {
+                String hint=com.makar.utopia.client.TutorialClient.shopHint(sell);
+                if (!hint.isEmpty()) text(graphics,Component.literal(hint),leftPos+12,bottomButtonY()-13,imageWidth-24,ACCENT);
+            }
         }
         if (hasFeedback()) {
             Component status = pending > 0 ? label("pending") : Component.translatable(feedback.key());
