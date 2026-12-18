@@ -69,8 +69,7 @@ final class MarketRules {
         return policy.orders()<=1 || total>0 && total%policy.orders()==0;
     }
     static int adjust(int current,int units,Policy rule) {
-        long n=(long)current+units;
-        return n<0?-1:(int)Math.min(n,rule.normal()*4L);
+        return EconomyMath.adjust(current,units,rule.normal()*4);
     }
     static int afterLoss(String owner,boolean food,int count) {
         return count*(owner.equals("HILL")?(food?60:75):50)/100;

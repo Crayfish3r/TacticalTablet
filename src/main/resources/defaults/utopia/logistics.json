@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "intakeSeconds": {"WEAPONS": 300, "ATTACHMENTS": 120, "AMMO": 60, "GEAR": 180, "FOOD": 30},
+  "routes": {
+    "HILL": {"minMinutes": 30, "maxMinutes": 60, "lines": 8, "minPacks": 1, "maxPacks": 3},
+    "MEDICAL": {"minMinutes": 15, "maxMinutes": 30, "lines": 5, "minPacks": 1, "maxPacks": 3},
+    "MARKET": {"minMinutes": 60, "maxMinutes": 120, "lines": 6, "minPacks": 1, "maxPacks": 2}
+  },
+  "contractLines": 4,
+  "eventLines": 8
+}

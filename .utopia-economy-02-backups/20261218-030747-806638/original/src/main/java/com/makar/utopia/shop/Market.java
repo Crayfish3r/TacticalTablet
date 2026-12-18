@@ -1,0 +1,479 @@
+package com.makar.utopia.shop;
+
+import com.makar.utopia.shop.TransactionService.Result;
+import com.makar.utopia.Performance;
+import com.makar.utopia.Utopia;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.storage.LevelResource;
+
+import java.io.IOException;
+import java.util.*;
+import java.util.concurrent.ThreadLocalRandom;
+
+import static com.makar.utopia.shop.MarketRules.*;
+
+/** The prepared new market is authoritative iff its transaction ID reached the atomic player save. */
+public final class Market {
+    record Ledger(Map<String,Stock> goods,Map<String,Long> orders,long event,PortLease port,PressureRun pressure) {
+        Ledger(Map<String,Stock> goods,Map<String,Long> orders,long event) { this(goods,orders,event,null,null); }
+        Ledger copy() { return new Ledger(new HashMap<>(goods),new HashMap<>(orders),event,port,pressure); }
+        Ledger award(long id) { return id<=event?null:new Ledger(goods,orders,id,port,pressure); }
+        Ledger withPort(PortLease lease) { return new Ledger(goods,orders,event,lease,pressure); }
+        Ledger withPressure(PressureRun run) { return new Ledger(goods,orders,event,port,run); }
+    }
+    record Prepared(Ledger previous,Ledger next,UUID player,UUID token) {
+        Ledger recover(CompoundTag persisted) {
+            return persisted.hasUUID(PlayerWallet.TX) && persisted.getUUID(PlayerWallet.TX).equals(token)?next:previous;
+        }
+    }
+    record Change(Shop.Station owner,ShopCatalog.Product product,int units,int expectedStock) {
+        Change(Shop.Station owner,ShopCatalog.Product product,int units) { this(owner,product,units,-1); }
+    }
+    record Offer(long cents,int lots,int units,int normal,boolean resale) {}
+    record Sale(ShopCatalog.Quote quote,List<Long> totals,int stock,int normal,int capacity) {
+        Sale { totals=List.copyOf(totals); }
+    }
+    private static MarketConfig config;
+    private static final Map<Shop.Station,List<ShopCatalog.Product>> catalogs=new EnumMap<>(Shop.Station.class);
+    private static final Map<Shop.Station,Set<ShopCatalog.Product>> specialOnly=new EnumMap<>(Shop.Station.class);
+    private static final Map<String,List<ShopCatalog.Product>> offersByKey=new HashMap<>();
+    private static final Set<String> resaleKeys=new HashSet<>();
+    private static final Map<String,Policy> policies=new HashMap<>();
+    private static final Map<String,Integer> capacities=new HashMap<>();
+
+    static List<ShopCatalog.Product> catalog(Shop.Station station) { return catalogs.getOrDefault(station,List.of()); }
+    static boolean permitted(Shop.Station station,ShopCatalog.Product product,boolean special) {
+        return special || !specialOnly.getOrDefault(station,Set.of()).contains(product);
+    }
+    static boolean visible(Shop.Station station,ShopCatalog.Product product,boolean special,Offer offer) {
+        return permitted(station,product,special) && (!offer.resale() || offer.units()>0);
+    }
+    private static void buildCatalogs() {
+        products.clear(); catalogs.clear(); specialOnly.clear(); offersByKey.clear(); resaleKeys.clear();
+        policies.clear(); capacities.clear();
+        for (var t:Shop.Station.values()) {
+            var base=ShopCatalog.purchases(t);
+            var all=new ArrayList<>(ShopCatalog.special(t));
+            var extras=new HashSet<>(all); extras.removeAll(base);
+            specialOnly.put(t,Set.copyOf(extras));
+            // Supply and incident logic sees only the original catalogue, never player-only resales.
+            products.put(t,all.stream().filter(p->!Safes.product(p)).toList());
+            for (var p:products.get(t)) offersByKey.computeIfAbsent(key(t,p),k->new ArrayList<>()).add(p);
+            for (var p:ShopCatalog.accepted(t)) {
+                String k=key(t,p);
+                if (p.sellCents()<=0 || Safes.product(p) || tag(p) || offersByKey.containsKey(k)
+                        || p.newStack().isEmpty()) continue;
+                var resale=p.resale(config.resaleBase(p.buyCents(),p.sellCents(),p.quantity()));
+                all.add(resale);
+                offersByKey.put(k,List.of(resale));
+                resaleKeys.add(k);
+            }
+            if (all.size()>256) throw new IllegalStateException("Economy catalogue exceeds protocol limit: "+t);
+            catalogs.put(t,List.copyOf(all));
+        }
+        config.validateKeys(offersByKey.keySet());
+        for (var t:Shop.Station.values()) for (var p:catalog(t)) {
+            if (Safes.product(p)) continue;
+            String k=key(t,p);
+            if (policies.containsKey(k)) continue;
+            Policy rule=config.policy(k,basePolicy(t,p));
+            int capacity=config.capacity(k,rule);
+            int largest=offersByKey.get(k).stream().mapToInt(ShopCatalog.Product::quantity).max().orElseThrow();
+            if (capacity<largest || rule.normal()<largest) throw new IllegalArgumentException("Stock norm/capacity below purchase bundle: "+k);
+            policies.put(k,rule); capacities.put(k,capacity);
+        }
+    }
+    private static MarketStore store;
+    private static boolean committing;
+    private static Ledger state;
+    private static final Map<Shop.Station,List<ShopCatalog.Product>> products=new EnumMap<>(Shop.Station.class);
+
+    static void start(MinecraftServer server) {
+        var data=server.getWorldPath(LevelResource.ROOT).resolve("data");
+        store=new MarketStore(data,server.getWorldPath(LevelResource.PLAYER_DATA_DIR));
+        try {
+            config=MarketConfig.load(server);
+            buildCatalogs();
+            state=store.load();
+            boolean changed=state==null || store.needsMigration();
+            if (state==null) state=new Ledger(new HashMap<>(),new HashMap<>(),0);
+            long now=System.currentTimeMillis();
+            if (state.port!=null && !state.port.bulk() && state.port.taken()==0) {
+                var port=state.port;
+                state=state.withPort(new PortLease(port.id(),port.until(),port.spare(),port.bonus(),port.stocked(),0));
+                changed=true;
+            }
+            var random=ThreadLocalRandom.current();
+            for (var t:Shop.Station.values()) {
+                products.put(t,ShopCatalog.special(t).stream().filter(p->!Safes.product(p)).toList());
+                for (var item:products.get(t)) {
+                    if (state.goods.containsKey(key(t,item))) continue;
+                    state.goods.put(key(t,item),at(policy(t,item).initial(random),now));
+                    changed=true;
+                }
+            }
+            if (changed) store.write(new Prepared(null,state,null,null),null);
+        } catch (IOException|RuntimeException ex) {
+            state=null;
+            throw new IllegalStateException("Cannot restore "+data,ex);
+        }
+    }
+
+    private static String name(ShopCatalog.Product item) {
+        return item.variant().isEmpty()?item.itemId().getPath():item.variant().substring(item.variant().indexOf(':')+1);
+    }
+    private static String key(Shop.Station t,ShopCatalog.Product item) {
+        return t+"/"+item.itemId()+"/"+item.variant();
+    }
+    private static Policy basePolicy(Shop.Station t,ShopCatalog.Product item) {
+        var name=name(item);
+        int pack=switch(name) {
+            case "canned_salo","hardtack" -> 1;
+            case "israeli_bandage" -> 3;
+            case "gunpowder" -> 32;
+            default -> item.quantity();
+        };
+        return MarketRules.policy(t.name(),item.category().name(),name,pack);
+    }
+    private static Policy policy(Shop.Station t,ShopCatalog.Product item) {
+        var rule=policies.get(key(t,item));
+        if (rule==null) throw new IllegalStateException("Missing market policy: "+key(t,item));
+        return rule;
+    }
+    private static int capacity(Shop.Station t,ShopCatalog.Product item) { return capacities.get(key(t,item)); }
+    private static int quantity(Ledger ledger,Shop.Station t,ShopCatalog.Product item,long now) {
+        String k=key(t,item);
+        var policy=policy(t,item);
+        // Resales have no passive replenishment, no decay and no synthetic starting balance.
+        if (resaleKeys.contains(k)) {
+            var actual=ledger.goods.get(k);
+            return actual==null?0:actual.count();
+        }
+        var stock=ledger.goods.getOrDefault(k,at(policy.orders()>1?0:policy.normal(),now));
+        if (t==Shop.Station.HILL && policy.orders()==0 && stock.tick()<ledger.orders.getOrDefault("hillMissed",0L))
+            now=Math.max(stock.tick()*PERIOD,now-PERIOD);
+        return available(policy,stock,now);
+    }
+
+    static boolean tag(ShopCatalog.Product p) {
+        return p!=null && p.itemId().getNamespace().equals("utopia")
+                && Set.of("raider_tag","north_tag","looter_tag").contains(name(p));
+    }
+
+    public static boolean critical(Shop.Station owner) {
+        if (state==null) return false;
+        long now=System.currentTimeMillis();
+        int available=0, total=0;
+        for (var item:products.get(owner)) {
+            var rule=policy(owner,item);
+            if (owner==Shop.Station.MEDICAL ? rule.orders()==0 : rule.orders()>0) continue;
+            total++;
+            if (quantity(state,owner,item,now)*4>=rule.normal()) available++;
+        }
+        return total>0 && available*4<total;
+    }
+
+    public static boolean resolve(Shop.Station t, UUID run, boolean success) {
+        if (state==null || committing) return false;
+        if (Objects.equals(state.orders.get("incidentHi"),run.getMostSignificantBits())
+                && Objects.equals(state.orders.get("incidentLo"),run.getLeastSignificantBits())) return true;
+        var next=state.copy();
+        long now=System.currentTimeMillis();
+        next.orders.put("incidentHi",run.getMostSignificantBits());
+        next.orders.put("incidentLo",run.getLeastSignificantBits());
+        if (success) {
+            next.orders.remove(t+"Blocked");
+            next.orders.remove(t+"Skip");
+            if (t==Shop.Station.HILL) next.orders.remove("hillMissed");
+            supply(next,t,now);
+        } else {
+            if (t==Shop.Station.MEDICAL) next.orders.put(t+"Skip",1L);
+            else next.orders.put(t+"Blocked",now+(t==Shop.Station.HILL?60:45)*60000L);
+            Set<String> seen=new HashSet<>();
+            for (var item:products.get(t)) {
+                if (!seen.add(key(t,item))) continue;
+                var rule=policy(t,item);
+                if (t==Shop.Station.MEDICAL && rule.orders()==0) continue;
+                int n=quantity(next,t,item,now);
+                int kept=MarketRules.afterLoss(t.name(),item.category()==ShopMenu.Category.FOOD,n);
+                next.goods.put(key(t,item),at(kept,now));
+            }
+            if (t==Shop.Station.HILL) next.orders.put("hillMissed",now/PERIOD+1);
+        }
+        try { store.write(new Prepared(null,next,null,null),null); }
+        catch (IOException|RuntimeException ex) { Utopia.LOGGER.error("Incident settlement failed",ex); return false; }
+        state=next;
+        return true;
+    }
+
+    public static void participation(ServerPlayer player,Shop.Station owner) {
+        if (!PlayerWallet.initialize(player)) return;
+        var journal=TransactionService.journal(player);
+        TransactionService.reputation(journal,owner.name(),1);
+        if (TransactionService.commit(player,Map.of(),PlayerWallet.balance(player),journal,null).ok())
+            Contracts.sync(player,"Зачистка • +1 репутации");
+        else player.sendSystemMessage(net.minecraft.network.chat.Component.literal("Не удалось сохранить репутацию"));
+
+    }
+    static Offer offer(Shop.Station t,ShopCatalog.Product item,int rep) {
+        if (Safes.product(item)) return new Offer(Safes.price(t),1,1,0,false);
+        int count=quantity(state,t,item,System.currentTimeMillis());
+        int normal=policy(t,item).normal();
+        long price=EconomyMath.ask(item.buyCents(),count,normal,ContractBook.discount(rep),config.rates);
+        return new Offer(price,count/item.quantity(),count,normal,resaleKeys.contains(key(t,item)));
+    }
+    static ShopCatalog.Quote quote(Shop.Station t,ItemStack stack) {
+        var sale=sale(t,stack);
+        return sale==null?null:sale.quote();
+    }
+    static Sale sale(Shop.Station t,ItemStack stack) {
+        var q=ShopCatalog.quote(t,stack);
+        if (q==null) return null;
+        var item=ShopCatalog.match(t,stack);
+        boolean ambush=ShopCatalog.ambushTag(t,stack);
+        if (!ambush && tag(item) && com.makar.utopia.boundary.Incidents.fighting(t)) return null;
+        var offers=item==null?null:offersByKey.get(key(t,item));
+        boolean stocked=!ambush && !tag(item) && offers!=null;
+        int n=stocked?quantity(state,t,item,System.currentTimeMillis()):0;
+        int normal=stocked?policy(t,item).normal():0;
+        int cap=stocked?capacity(t,item):0;
+        int count=Math.min(64,stack.getCount());
+        if (stocked) count=Math.min(count,EconomyMath.room(n,cap));
+        var restriction=q.restriction();
+        if (restriction==ShopMenu.Result.NONE && count==0) restriction=ShopMenu.Result.STOCK_FULL;
+        var totals=new ArrayList<Long>();
+        long total=0, first=0;
+        int largest=stocked?offers.stream().mapToInt(ShopCatalog.Product::quantity).max().orElseThrow():1;
+        if (restriction==ShopMenu.Result.NONE) for (int i=0;i<count;i++) {
+            long unit=q.cents();
+            if (stocked) {
+                unit=EconomyMath.bid(q.cents(),n+i,normal,config.rates);
+                // A just-purchased bundle can never be sold back at a profit at this trader.
+                // Use maximum reputation and the cheapest of all bundle offers, including special offers.
+                for (var offer:offers) {
+                    long ask=EconomyMath.ask(offer.buyCents(),n+i+largest,normal,ContractBook.discount(1000),config.rates);
+                    unit=Math.min(unit,EconomyMath.cap(ask,offer.quantity(),config.rates));
+                }
+            }
+            if (unit<=0) break;
+            if (i==0) first=unit;
+            total=Math.addExact(total,unit);
+            totals.add(total);
+        }
+        if (restriction==ShopMenu.Result.NONE && totals.isEmpty()) restriction=ShopMenu.Result.NO_VALUE;
+        return new Sale(new ShopCatalog.Quote(first,q.gun(),restriction),totals,n,normal,cap);
+    }
+
+    private static void supply(Ledger ledger,Shop.Station t,long now) {
+        String key=t.name();
+        long tick=now/PERIOD;
+        boolean skip=ledger.orders.remove(t+"Skip")!=null;
+        boolean blocked=ledger.orders.getOrDefault(t+"Blocked",0L)>now;
+        long last=ledger.orders.getOrDefault(key+"Time",tick);
+        long total=1+(tick-last>=4 ? 0 : ledger.orders.getOrDefault(key,0L));
+        ledger.orders.put(key,total);
+        ledger.orders.put(key+"Time",tick);
+        Set<String> seen=new HashSet<>();
+        for (var item:products.get(t)) {
+            var rule=policy(t,item);
+            if (rule.orders()>0 && (skip || blocked && (t!=Shop.Station.MARKET || total%8!=0))) continue;
+            if (!seen.add(key(t,item)) || !unlock(total,rule)) continue;
+            int n=quantity(ledger,t,item,now);
+            if (n<rule.normal()) ledger.goods.put(key(t,item),at(Math.min(rule.normal(),n+rule.pack()),now));
+        }
+    }
+
+    private static boolean missedContract(Ledger ledger,Shop.Station station,long now) {
+        var candidates=new ArrayList<>(products.get(station));
+        Collections.shuffle(candidates,ThreadLocalRandom.current());
+        Set<String> affected=new HashSet<>();
+        for (var item:candidates) {
+            String key=key(station,item);
+            if (affected.contains(key)) continue;
+            int current=quantity(ledger,station,item,now);
+            int remaining=afterMissedContract(policy(station,item),current);
+            if (current<item.quantity() || remaining==current) continue;
+            ledger.goods.put(key,at(remaining,now));
+            affected.add(key);
+            if (affected.size()==2) break;
+        }
+        return !affected.isEmpty();
+    }
+
+    public static long collected(UUID id) {
+        return Objects.equals(state.orders.get("shipmentHi"),id.getMostSignificantBits())
+                && Objects.equals(state.orders.get("shipmentLo"),id.getLeastSignificantBits())
+                ?state.orders.getOrDefault("shipmentTaken",0L):0L;
+    }
+
+    private static void restockFood(Ledger ledger,int loads,long now) {
+        Set<String> seen=new HashSet<>();
+        for (var item:products.get(Shop.Station.HILL)) {
+            String key=key(Shop.Station.HILL,item);
+            if (item.category()!=ShopMenu.Category.FOOD || !seen.add(key)) continue;
+            var rule=policy(Shop.Station.HILL,item);
+            if (rule.orders()>0) continue;
+            int n=quantity(ledger,Shop.Station.HILL,item,now);
+            if (n<rule.normal()) ledger.goods.put(key,at(Math.min(rule.normal(),n+loads*rule.pack()),now));
+        }
+    }
+
+    static boolean eventClaimed(long id) { return state.event>=id; }
+
+    static PortLease port() { return state==null?null:state.port; }
+    public static PressureRun pressure() { return state==null?null:state.pressure; }
+
+    static boolean updatePort(PortLease lease) {
+        if (committing) return false;
+        var next=state.withPort(lease);
+        try { store.write(new Prepared(null,next,null,null),null); }
+        catch (IOException|RuntimeException ex) { Utopia.LOGGER.error("Cannot save port store",ex); return false; }
+        state=next;
+        return true;
+    }
+
+    static Result commit(ServerPlayer p, Map<Integer,ItemStack> changes,long balance,CompoundTag journal,
+                         Change trade,List<Shop.Station> missed,Shop.Station delivery) {
+        if (committing) return Result.BUSY;
+        if (state==null || !PlayerWallet.ready(p) || !consistent(p)) return Result.WALLET_UNAVAILABLE;
+        long started=Performance.Time.TRANSACTION.start();
+        committing=true;
+        try {
+            var result=apply(p,changes,balance,journal,trade,missed,delivery);
+            if (result.ok()) Performance.committed();
+            return result;
+        } finally {
+            committing=false;
+            Performance.Time.TRANSACTION.end(started);
+        }
+    }
+
+    static boolean consistent(ServerPlayer player) {
+        if (store!=null && store.consistent(player.getUUID(),PlayerWallet.token(player))) return true;
+        PlayerWallet.reportFailure("Market transaction mismatch for "+player.getUUID(),
+                new IOException("Cannot reconcile live wallet with market"));
+        return false;
+    }
+
+    private static Result apply(ServerPlayer p, Map<Integer,ItemStack> changes,long balance,CompoundTag journal,
+                                 Change trade,List<Shop.Station> missed,Shop.Station delivery) {
+        var before=PlayerWallet.journal(p);
+        if (balance<0) return Result.BALANCE_LIMIT;
+        if (journal==null && trade==null && missed.isEmpty()) return PlayerWallet.persist(p,changes,balance,null,null);
+        var next=state.copy();
+        long now=System.currentTimeMillis();
+        boolean modified=trade!=null;
+        if (trade!=null) {
+            String k=key(trade.owner,trade.product);
+            if (offersByKey.containsKey(k)) {
+                int beforeTrade=quantity(next,trade.owner,trade.product,now);
+                if (trade.expectedStock>=0 && beforeTrade!=trade.expectedStock) return Result.CONFLICT;
+                int n=EconomyMath.adjust(beforeTrade,trade.units,capacity(trade.owner,trade.product));
+                if (n<0) return Result.CONFLICT;
+                next.goods.put(k,at(n,now));
+            } else if (trade.units<0) return Result.CONFLICT;
+            // Non-stock redemptions do not create an invisible balance. Keep the existing trade/story event.
+            if (journal==null) journal=before.copy();
+            if (!TrustStory.progress(journal,TrustStory.Goal.TRADE,trade.owner.name()))
+                TrustStory.work(journal,false,System.currentTimeMillis());
+        }
+        if (journal!=null) {
+            var oldRun=PortStore.run(before);
+            var oldPressure=Pressure.run(before);
+            var newPressure=Pressure.run(journal);
+            var current=state.pressure;
+            if (!oldPressure.hasUUID(Pressure.KEY) && newPressure.hasUUID(Pressure.KEY)) {
+                if (current!=null && current.live(now)) return Result.CONFLICT;
+                next=next.withPressure(new PressureRun(newPressure.getUUID(Pressure.KEY),p.getUUID(),newPressure.getLong("until"),0));
+                modified=true;
+            } else if (current!=null && oldPressure.hasUUID(Pressure.KEY)
+                    && current.id().equals(oldPressure.getUUID(Pressure.KEY)) && current.owner().equals(p.getUUID())) {
+                if (!newPressure.hasUUID(Pressure.KEY)) {
+                    next=next.withPressure(current.release());
+                    modified=true;
+                } else if (oldPressure.getInt("step")==0 && newPressure.getInt("step")==1) {
+                    if (!current.searching(now)) return Result.CONFLICT;
+                    next=next.withPressure(current.finish(now));
+                    modified=true;
+                }
+            }
+            var newRun=PortStore.run(journal);
+            if (newRun.hasUUID(PortStore.KEY) && !oldRun.hasUUID(PortStore.KEY)) {
+                if (state.port!=null && state.port.live(now)) return Result.CONFLICT;
+                next=next.withPort(new PortLease(newRun.getUUID(PortStore.KEY),newRun.getLong("until"),
+                        ThreadLocalRandom.current().nextInt(3),newRun.getBoolean("bonus"),false,0));
+                modified=true;
+            } else if (oldRun.hasUUID(PortStore.KEY) && !newRun.hasUUID(PortStore.KEY)
+                    && state.port!=null && state.port.id().equals(oldRun.getUUID(PortStore.KEY))) {
+                next=next.withPort(state.port.end());
+                modified=true;
+            }
+            if (journal.hasUUID("portPickup") && (!before.hasUUID("portPickup")
+                    || !journal.getUUID("portPickup").equals(before.getUUID("portPickup"))
+                    || journal.getInt("portSlot")!=before.getInt("portSlot"))) {
+                int slot=journal.getInt("portSlot");
+                if (state.port==null || !state.port.fits(journal.getUUID("portPickup"),now)
+                        || !state.port.available(slot,now) || slot==state.port.spare()) return Result.CONFLICT;
+                next=next.withPort(state.port.take(slot,now));
+                modified=true;
+            }
+            if (journal.hasUUID(Shipment.RUN) && (!before.hasUUID(Shipment.RUN)
+                    || !before.getUUID(Shipment.RUN).equals(journal.getUUID(Shipment.RUN))
+                    || before.getInt(Shipment.SLOT)!=journal.getInt(Shipment.SLOT))) {
+                UUID run=journal.getUUID(Shipment.RUN);
+                int slot=journal.getInt(Shipment.SLOT);
+                long mask=collected(run);
+                if (!FieldRules.available(mask,slot)) return Result.CONFLICT;
+                next.orders.put("shipmentHi",run.getMostSignificantBits());
+                next.orders.put("shipmentLo",run.getLeastSignificantBits());
+                next.orders.put("shipmentTaken",mask | (1L<<slot));
+                modified=true;
+            }
+            int delivered=before.getInt(Shipment.LOAD)-journal.getInt(Shipment.LOAD);
+            if (delivered>0 && delivered<=3) {
+                restockFood(next,delivered,now);
+                modified=true;
+            }
+            if (delivery!=null) {
+                supply(next,delivery,now);
+                modified=true;
+            }
+            if (!before.contains("supplySide") && journal.contains("supplySide") && !journal.getString("supplySide").equals("FREE")) {
+                supply(next,Shop.Station.valueOf(journal.getString("supplySide")),now);
+                modified=true;
+            }
+            long event=journal.getLong("radioWin");
+            if (event!=before.getLong("radioWin")) {
+                next=next.award(event);
+                if (next==null) return Result.CONFLICT;
+                modified=true;
+            }
+        }
+        for (var station:missed) modified|=missedContract(next,station,now);
+        if (!modified) return PlayerWallet.persist(p,changes,balance,journal,null);
+        var tx=UUID.randomUUID();
+        try {
+            store.write(new Prepared(state,next,p.getUUID(),tx),PlayerWallet.token(p));
+        } catch (IOException|RuntimeException e) {
+            PlayerWallet.reportFailure("Cannot save market",e);
+            return Result.MARKET_WRITE_FAILED;
+        }
+        var result=PlayerWallet.persist(p,changes,balance,journal,tx);
+        if (!result.ok()) return result;
+        store.confirmed(p.getUUID(),tx);
+        state=next;
+        return Result.COMMITTED;
+    }
+
+    static void stop() {
+        // Both durable copies already identify the committed ledger. Keep its recovery evidence.
+        state=null;
+        store=null;
+        products.clear(); catalogs.clear(); specialOnly.clear(); offersByKey.clear(); resaleKeys.clear();
+        policies.clear(); capacities.clear(); config=null;
+    }
+    private Market() {}
+}

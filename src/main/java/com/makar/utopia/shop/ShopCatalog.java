@@ -35,6 +35,10 @@ final class ShopCatalog {
             return variant.isEmpty() || (tag != null && variant.equals(tag.getString(variantTag())));
         }
 
+        Product resale(long price) {
+            return new Product(category,itemId,variant,gun,quantity,price,sellCents);
+        }
+
         ItemStack newStack() {
             var supplied=FieldLoot.preset(this);
             if (!supplied.isEmpty()) return supplied;
@@ -232,7 +236,7 @@ final class ShopCatalog {
         return List.copyOf(list);
     }
 
-    private static List<Product> accepted(Shop.Station station) {
+    static List<Product> accepted(Shop.Station station) {
         return switch (station) {
             case HILL -> HILL_SALES;
             case MEDICAL -> DOC_SALES;

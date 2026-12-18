@@ -77,6 +77,11 @@ public final class Contracts {
     }
 
     @SubscribeEvent
+    public static void logistics(TickEvent.ServerTickEvent e) {
+        if (e.phase==TickEvent.Phase.END) Market.logisticsTick();
+    }
+
+    @SubscribeEvent
     public static void stop(ServerStoppedEvent e) {
         Antennas.stop();
         Market.stop();
@@ -468,7 +473,10 @@ public final class Contracts {
     }
 
     static boolean purchase(ServerPlayer p, Shop.Station trader, ShopCatalog.Product product, InventoryPlan plan, long balance) {
-        var trade=new Market.Change(trader,product,-product.quantity());
+        return purchase(p,trader,product,plan,balance,-1);
+    }
+    static boolean purchase(ServerPlayer p, Shop.Station trader, ShopCatalog.Product product, InventoryPlan plan, long balance,int expectedStock) {
+        var trade=new Market.Change(trader,product,-product.quantity(),expectedStock);
         if (!eligible(p) || PlayerWallet.journal(p).getCompound("active").isEmpty())
             return TransactionService.commit(p,plan.changes(),balance,null,trade).ok();
         var journal = PlayerWallet.journal(p).copy();

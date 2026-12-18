@@ -215,8 +215,14 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         if (items.isEmpty()) text(graphics, label("empty_category"), x + 4, listY() + 8, w - 8, MUTED);
         for (int i = 0; i < visibleRows() && scroll + i < items.size(); i++) {
             var item = items.get(scroll + i);
-            drawRow(graphics, x, listY() + i * ROW_HEIGHT, w, mouseX, mouseY, item.id() == purchaseId,
-                    item.icon(), item.count(), item.cents());
+            int rowY=listY()+i*ROW_HEIGHT;
+            drawRow(graphics,x,rowY,w,mouseX,mouseY,item.id()==purchaseId,item.icon(),item.count()+"×"+item.lots(),item.cents());
+            if (item.normal()>0) {
+                int bar=Math.min(w-8,(int)((long)(w-8)*item.units()/item.normal()));
+                graphics.fill(x+4,rowY+ROW_HEIGHT-3,x+w-4,rowY+ROW_HEIGHT-1,LINE);
+                if (bar>0) graphics.fill(x+4,rowY+ROW_HEIGHT-3,x+4+bar,rowY+ROW_HEIGHT-1,stockColor(item));
+                else graphics.fill(x+4,rowY+ROW_HEIGHT-3,x+12,rowY+ROW_HEIGHT-1,ERROR);
+            }
         }
         scrollbar(graphics, x + w, items.size());
         var selected = purchaseSelection();
@@ -225,7 +231,7 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         if (!hasFeedback() && selected.status() != ShopMenu.Result.NONE) {
             text(graphics, Component.translatable(selected.status().key()), x, bottomButtonY() - 13, w, ERROR);
         }
-        button(graphics, label("buy_for", Shop.dollars(selected.cents())), x, bottomButtonY(), Math.min(w, 152),
+        button(graphics, selected.lots()==0?label(selected.normal()==0?"stock.personal_limit":stockKey(selected)):label("buy_for", Shop.dollars(selected.cents())), x, bottomButtonY(), Math.min(w, 152),
                 false, canSubmit() && selected.status() == ShopMenu.Result.NONE, mouseX, mouseY);
     }
 
@@ -235,7 +241,7 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
     }
 
     private int pages(ShopMenu.Purchase item) {
-        return Math.max(1, (description(item).size() + INFO_LINES - 1) / INFO_LINES);
+        return (item.normal()>0?1:0)+Math.max(1, (description(item).size() + INFO_LINES - 1) / INFO_LINES);
     }
 
     private void renderInfo(GuiGraphics graphics, ShopMenu.Purchase item, int x, int w) {
@@ -246,16 +252,41 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
             return;
         }
         int pages = pages(item);
-        text(graphics, Component.literal("Остаток "+item.lots()+" • ").append(item.icon().getHoverName()), x + 6, y + 5, w - (pages > 1 ? 64 : 12), ACCENT);
+        Component stock=item.normal()==0?label(item.lots()>0?"stock.personal_ready":"stock.personal_limit"):
+                Component.empty().append(label(stockKey(item))).append(" • ").append(label(item.resale()?"stock.resale":"stock.amount",item.units(),item.normal(),item.lots(),item.count()));
+        text(graphics,stock,x+6,y+5,w-(pages>1?64:12),stockColor(item));
         if (pages > 1) right(graphics, Component.literal((infoPage + 1) + "/" + pages + "  >"),
                 x + w - 6, y + 5, 52, ACCENT);
+        if (item.normal()>0 && infoPage==0) {
+            text(graphics,item.pending()>0?label("logistics.intake",item.pending(),eta(item.intakeMinutes())):label("logistics.no_intake"),x+6,y+17,w-12,MUTED);
+            text(graphics,item.planned()>0?label(item.delayed()?"logistics.delayed":"logistics.import",item.planned(),eta(item.supplyMinutes())):label("logistics.no_import"),x+6,y+26,w-12,ACCENT);
+            text(graphics,item.reason()==0?label("logistics.no_movement"):label("logistics.last",label("logistics.reason."+item.reason()),item.moved()),x+6,y+35,w-12,TEXT);
+            text(graphics,label("logistics.prices"),x+6,y+44,w-12,MUTED);
+            return;
+        }
         var lines = description(item);
-        int start = infoPage * INFO_LINES;
+        int start = (infoPage-(item.normal()>0?1:0)) * INFO_LINES;
         for (int i = 0; i < INFO_LINES && start + i < lines.size(); i++) {
             graphics.drawString(font, lines.get(start + i), x + 6, y + 17 + 9 * i, TEXT, false);
         }
     }
 
+    private static Component eta(int minutes) {
+        return minutes==0?label("logistics.due"):label("logistics.minutes",minutes);
+    }
+    private static String stockKey(ShopMenu.Purchase p) {
+        if (p.lots()==0) return p.units()>0?"stock.no_pack":"stock.none";
+        if (p.normal()==0) return "stock.personal_ready";
+        long percent=(long)p.units()*100/p.normal();
+        return percent<30?"stock.shortage":percent<60?"stock.low":percent>120?"stock.surplus":"stock.normal";
+    }
+    private static int stockColor(ShopMenu.Purchase p) {
+        return switch (stockKey(p)) {
+            case "stock.none","stock.no_pack","stock.shortage" -> ERROR;
+            case "stock.low" -> ACCENT;
+            default -> 0xff9fca91;
+        };
+    }
     private void renderSales(GuiGraphics graphics, int mouseX, int mouseY) {
         int x = leftPos + 12;
         int w = imageWidth - 24;
@@ -270,31 +301,37 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         scrollbar(graphics, x + w, rows.size());
         ShopMenu.Row row = selection();
         if (row == null) return;
-        if (!hasFeedback() && (row.restriction() != ShopMenu.Result.NONE || row.gun())) {
-            boolean blocked = row.restriction() != ShopMenu.Result.NONE;
-            text(graphics, blocked ? Component.translatable(row.restriction().key()) : label("gun_rounds"),
-                    x, bottomButtonY() - 13, w, blocked ? ERROR : MUTED);
+        if (!hasFeedback()) {
+            boolean blocked=row.restriction()!=ShopMenu.Result.NONE;
+            Component detail=blocked?Component.translatable(row.restriction().key()):row.gun()?label("gun_rounds"):row.normal()>0
+                    ?label("logistics.sell",row.stock(),row.capacity(),row.maxSale()):label("stock.redemption");
+            text(graphics,detail,x,bottomButtonY()-13,w,blocked?ERROR:MUTED);
         }
         int y = bottomButtonY();
-        boolean enabled = pending == 0;
+        boolean enabled = pending == 0 && row.maxSale()>0;
+        amount=Math.max(1,Math.min(amount,row.maxSale()));
         button(graphics, Component.literal("1"), x, y, 18, false, enabled, mouseX, mouseY);
         button(graphics, Component.literal("−"), x + 21, y, 16, false, enabled && amount > 1, mouseX, mouseY);
         text(graphics, Component.literal(Integer.toString(amount)), x + 41, y + 6, 25, TEXT);
-        button(graphics, Component.literal("+"), x + 62, y, 16, false, enabled && amount < row.count(), mouseX, mouseY);
+        button(graphics, Component.literal("+"), x + 62, y, 16, false, enabled && amount < row.maxSale(), mouseX, mouseY);
         button(graphics, label("all"), x + 81, y, 31, false, enabled, mouseX, mouseY);
         int saleWidth = Math.min(134, w - 117);
-        button(graphics, label("sell_for", Shop.dollars(row.unitCents() * amount)), x + w - saleWidth, y, saleWidth,
+        button(graphics, label("sell_for", Shop.dollars(row.total(amount))), x + w - saleWidth, y, saleWidth,
                 false, canSubmit() && row.restriction() == ShopMenu.Result.NONE, mouseX, mouseY);
     }
 
     private void drawRow(GuiGraphics graphics, int x, int y, int w, int mouseX, int mouseY, boolean selected,
                          ItemStack icon, int count, long cents) {
+        drawRow(graphics,x,y,w,mouseX,mouseY,selected,icon,"×"+count,cents);
+    }
+    private void drawRow(GuiGraphics graphics, int x, int y, int w, int mouseX, int mouseY, boolean selected,
+                         ItemStack icon, String count, long cents) {
         boolean active = selected || inside(mouseX, mouseY, x, y, w, ROW_HEIGHT - 2);
         graphics.fill(x, y, x + w, y + ROW_HEIGHT - 2, active ? SELECTED : SURFACE);
         if (selected) graphics.fill(x, y, x + 2, y + ROW_HEIGHT - 2, ACCENT);
         graphics.renderItem(icon, x + 5, y + 1);
         text(graphics, icon.getHoverName(), x + 27, y + 5, w - 118, TEXT);
-        right(graphics, Component.literal("×" + count), x + w - 56, y + 5, 32, MUTED);
+        right(graphics, Component.literal(count), x + w - 56, y + 5, 36, MUTED);
         right(graphics, Component.literal(Shop.dollars(cents)), x + w - 5, y + 5, 50, ACCENT);
     }
 
@@ -429,10 +466,10 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
             int saleWidth = Math.min(134, w - 117);
             if (inside(mouseX, mouseY, x, y, 18, 20)) amount = 1;
             else if (inside(mouseX, mouseY, x + 21, y, 16, 20)) amount = Math.max(1, amount - 1);
-            else if (inside(mouseX, mouseY, x + 62, y, 16, 20)) amount = Math.min(row.count(), amount + 1);
-            else if (inside(mouseX, mouseY, x + 81, y, 31, 20)) amount = row.count();
+            else if (inside(mouseX, mouseY, x + 62, y, 16, 20)) amount = Math.max(1,Math.min(row.maxSale(), amount + 1));
+            else if (inside(mouseX, mouseY, x + 81, y, 31, 20)) amount = Math.max(1,row.maxSale());
             else if (inside(mouseX, mouseY, x + w - saleWidth, y, saleWidth, 20)
-                    && row.restriction() == ShopMenu.Result.NONE) send(false, row.slot(), amount, row.revision());
+                    && row.restriction() == ShopMenu.Result.NONE && amount<=row.maxSale()) send(false, row.slot(), amount, row.revision());
         }
         return true;
     }

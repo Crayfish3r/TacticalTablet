@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "askShortagePercent": 60,
+  "askSurplusDiscountPercent": 20,
+  "bidShortagePercent": 60,
+  "bidSurplusDiscountPercent": 65,
+  "minimumSpreadPercent": 5,
+  "capacityMultiplier": 4,
+  "resaleMarkupPercent": 80,
+  "overrides": {}
+}

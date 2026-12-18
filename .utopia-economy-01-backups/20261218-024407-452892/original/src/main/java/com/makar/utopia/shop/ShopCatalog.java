@@ -1,0 +1,366 @@
+package com.makar.utopia.shop;
+
+import com.makar.utopia.compat.FracturePointKevlar;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraftforge.registries.ForgeRegistries;
+
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+
+final class ShopCatalog {
+    private static final List<String> ATTACHMENT_SLOTS =
+            List.of("SCOPE", "MUZZLE", "STOCK", "GRIP", "LASER", "EXTENDED_MAG");
+
+    private record GunSetup(String mode, int rounds, boolean chamber, Map<String, String> oem, List<String> emptySlots) { }
+
+    record Product(ShopMenu.Category category, ResourceLocation itemId, String variant, GunSetup gun,
+                   int quantity, long buyCents, long sellCents) {
+        private String variantTag() {
+            return switch (category) {
+                case WEAPONS -> "GunId";
+                case ATTACHMENTS -> "AttachmentId";
+                case AMMO -> "AmmoId";
+                default -> "";
+            };
+        }
+
+        boolean matches(ItemStack stack, ResourceLocation item) {
+            if (!itemId.equals(item) || stack.hasTag() && stack.getTag().hasUUID(DocRules.KEY)) return false;
+            CompoundTag tag = stack.getTag();
+            return variant.isEmpty() || (tag != null && variant.equals(tag.getString(variantTag())));
+        }
+
+        ItemStack newStack() {
+            var supplied=FieldLoot.preset(this);
+            if (!supplied.isEmpty()) return supplied;
+            var item = ForgeRegistries.ITEMS.getValue(itemId);
+            if (item == null || item == Items.AIR) return ItemStack.EMPTY;
+            var stack = new ItemStack(item, quantity);
+            if (!variant.isEmpty()) {
+                var data = stack.getOrCreateTag();
+                data.putString(variantTag(), variant);
+                if (gun != null) {
+                    data.putString("GunFireMode", gun.mode());
+                    data.putInt("GunCurrentAmmoCount", gun.rounds());
+                    data.putBoolean("HasBulletInBarrel", gun.chamber());
+                    for (String slot : gun.emptySlots()) {
+                        var empty = new CompoundTag();
+                        empty.putString("id", "minecraft:air");
+                        empty.putByte("Count", (byte) 0);
+                        data.put("Attachment" + slot, empty);
+                    }
+                    gun.oem().forEach((slot, variant) -> {
+                        var part = new CompoundTag();
+                        part.putString("id", "tacz:attachment");
+                        part.putByte("Count", (byte) 1);
+                        var tag = new CompoundTag();
+                        tag.putString("AttachmentId", variant);
+                        tag.putBoolean("VirtualOemAttachment", true);
+                        part.put("tag", tag);
+                        data.put("Attachment" + slot, part);
+                    });
+                }
+            }
+            return stack;
+        }
+    }
+
+    private static final List<Product> PRODUCTS = List.of(
+            gun("uzi", "AUTO", true, 6000, 3600),
+            gun("m1897", "AUTO", false, 7500, 4600),
+            gun("db_short", "BURST", false, 4000, 2400),
+            gun("db_long", "SEMI", false, 5000, 3000),
+            gun("m870", "SEMI", false, 6800, 4200),
+            gun("m700", "SEMI", false, 10000, 6000),
+            gun("kar98", "SEMI", false, 9000, 5400),
+            gun("hk_mp5a5", "AUTO", true, 8500, 5100),
+            gun("tec_9", "AUTO", false, 5800, 3200),
+            gun("taurus943", "SEMI", false, 5100, 2800),
+            gun("glock_17", "SEMI", false, 6400, 3600),
+            gun("cz75", "AUTO", false, 6200, 3300),
+            gun("m1866", "AUTO", false, 7600, 3900),
+            gun("ak47",new GunSetup("AUTO",0,false,Map.of("STOCK","tacz:oem_stock_tactical"),
+                    List.of()),12800,5500),
+            gear("utopia:player_safe",20000,0),
+            gear("utopia:portable_signal_antenna",900,0),
+            gear("utopia:master_key",1600,0),
+            gun("aa12", "SEMI", false, 0, 4800),
+            attachment("sight_okp7", 1800, 1000),
+            attachment("sight_pk06_pistol", 1500, 850),
+            attachment("sight_rmr_dot", 1600, 900),
+            attachment("sight_fastfire_pistol", 1300, 700),
+            attachment("sight_deltapoint_rifle", 1600, 900),
+            attachment("sight_1p87", 1900, 1100),
+            attachment("sight_deltapoint_pistol", 1300, 700),
+            attachment("sight_t1", 1500, 850),
+            attachment("sight_t2", 1700, 950),
+            attachment("sight_coyote", 1600, 900),
+            attachment("sight_sro_dot", 1400, 800),
+            attachment("light_extended_mag_1", 0, 1000),
+            attachment("shotgun_extended_mag_1", 0, 1200),
+            ammo("9mm", 30, 900, 16),
+            ammo("12g", 12, 600, 25),
+            ammo("30_06", 10, 850, 35),
+            ammo("792x57", 10, 800, 32),
+            ammo("45acp", 24, 1100, 22),
+            ammo("22wmr", 24, 800, 14),
+            ammo("762x39", 30, 2400, 42),
+            gear("minecraft:gunpowder", 0, 10),
+            gear("fracturepoint:woven_kevlar", 0, 550),
+            gear("utopia:crowbar", 500, 300),
+            gear("packengine:fracturepoint_balaclava_eyes_mouth", 1400, 650),
+            gear("fracturepoint:nvg_battery", 500, 220),
+            gear("fracturepoint:simple_nvg_goggles", 9500, 4900),
+            gear("packengine:fracturepoint_ratnik_helmet", 5500, 2800),
+            gear("packengine:fracturepoint_balaclava_open_face", 1200, 550),
+            gear("packengine:fracturepoint_balaclava_eye_slit", 1400, 650),
+            gear("packengine:fracturepoint_ratnik_crew_vest", 7800, 4300),
+            gear(FracturePointKevlar.ITEM.toString(), 3200, 1600),
+            gear("packengine:fracturepoint_ratnik_6sh72", 4500, 2375),
+            gear("packengine:fracturepoint_propital", 2200, 1000),
+            gear("packengine:fracturepoint_cure", 3000, 1400));
+
+    private static final List<Product> MEDICAL = supplies(SupplyPrices.MEDICINE, ShopMenu.Category.GEAR, "moderndamage:");
+    private static final List<Product> HILL_FOOD = supplies(SupplyPrices.HILL_FOOD, ShopMenu.Category.FOOD, "utopia:");
+    private static final List<Product> MARKET_FOOD = supplies(SupplyPrices.MARKET_FOOD, ShopMenu.Category.FOOD, "utopia:");
+
+    private static final List<Product> BLACK_MARKET = List.of(
+            gear("utopia:player_safe",30000,0),
+            gear("utopia:portable_signal_antenna",900,0),
+            gear("utopia:master_key",1600,0),
+            attachment("scope_reap_ir",12000,5500),
+            attachment("scope_standard_8x",6500,3000),
+            attachment("scope_mk5hd",8500,3900),
+            gun("mrad","SEMI",false,28000,13500),
+            gun("scar_l", new GunSetup("AUTO", 30, true,
+                    Map.of("GRIP", "tacz:oem_grip_cover", "LASER", "tacz:oem_side_cover"), List.of()), 18000, 10800),
+            gun("ak74m", new GunSetup("AUTO", 0, false, Map.of(), List.of("MUZZLE", "SCOPE", "STOCK")), 16500, 9900),
+            gun("fn_fal", "SEMI", false, 21000, 12600),
+            gun("vector45", new GunSetup("AUTO", 0, false,
+                    Map.of("STOCK", "tacz:oem_stock_light"), List.of()), 18500, 11100),
+            gun("ai_awp", "SEMI", false, 30000, 18000),
+            ammo("545x39", 60, 4500, 45),
+            ammo("308", 48, 7000, 85),
+            ammo("556x45", 60, 5400, 55),
+            ammo("338", 30, 9000, 180),
+            gear("packengine:fracturepoint_ghillie_helmet_acacia", 4400, 2200),
+            gear("packengine:fracturepoint_ghillie_uniform_acacia", 6500, 3250),
+            gear("packengine:fracturepoint_ghillie_chestplate_acacia", 8500, 4250),
+            gear("packengine:fracturepoint_ghillie_boots_acacia", 3800, 1900),
+            attachment("sniper_extended_mag_2", 5200, 2900),
+            attachment("shotgun_extended_mag_2", 5500, 3100),
+            attachment("extended_mag_2", 4800, 2700),
+            attachment("ammo_mod_hp", 4200, 2300),
+            plate("fracturepoint_polyethylene_plate_level_iii", 4800, 2400),
+            plate("fracturepoint_ceramic_plate_level_iv", 7600, 3800),
+            attachment("muzzle_brake_mastiff_sg", 3600, 2000),
+            attachment("muzzle_brake_cthulhu", 3900, 2150),
+            attachment("muzzle_silencer_phantom_s1", 5500, 3100),
+            attachment("sight_deltapoint_rifle", 1600, 900),
+            attachment("sight_infitac_fmp13", 3700, 2000),
+            attachment("sight_acro_pistol", 2600, 1450),
+            attachment("scope_acog_ta31", 4900, 2700),
+            attachment("sight_apm4s", 2900, 1600),
+            attachment("scope_qmk152", 4400, 2450),
+            attachment("scope_retro_2x", 3400, 1900),
+            attachment("scope_c79", 4500, 2500),
+            attachment("scope_contender", 4200, 2300),
+            attachment("grip_osovets_black", 2300, 1250),
+            attachment("grip_td", 2400, 1300),
+            attachment("grip_cobra", 2400, 1300),
+            attachment("grip_magpul_afg_2", 2550, 1400),
+            attachment("grip_se_5", 2600, 1450),
+            attachment("grip_troy", 2650, 1450),
+            attachment("grip_vertical_talon", 2550, 1400),
+            attachment("grip_magpul_afg", 2500, 1350),
+            attachment("grip_rk6", 2600, 1450));
+
+    private static final List<Product> SELLABLE = Stream.of(PRODUCTS, BLACK_MARKET, MARKET_FOOD, List.of(
+            gun("m16a4", "BURST", false, 0, 6500))).flatMap(List::stream).toList();
+
+    private static List<Product> withTag(List<Product> products, String tag, long cents) {
+        return Stream.concat(products.stream(), Stream.of(gear("utopia:"+tag,0,cents))).toList();
+    }
+    private static final List<Product> HILL_SALES = withTag(SELLABLE,"north_tag",800);
+    private static final List<Product> DOC_SALES = withTag(MEDICAL,"looter_tag",400);
+    private static final List<Product> MARKET_SALES = withTag(SELLABLE,"raider_tag",500);
+    private static final Product AMBUSH_TAG=gear("utopia:looter_tag",0,1500);
+
+    static boolean ambushTag(Shop.Station station,ItemStack stack) {
+        return station!=Shop.Station.EDIK && stack.hasTag() && stack.getTag().hasUUID(AmbulanceQuest.BANDIT_TAG)
+                && AMBUSH_TAG.matches(stack,ForgeRegistries.ITEMS.getKey(stack.getItem()));
+    }
+
+    record Quote(long cents, boolean gun, ShopMenu.Result restriction) { }
+
+    private ShopCatalog() { }
+
+    static List<Product> purchases() {
+        return purchases(Shop.Station.HILL);
+    }
+
+    static List<Product> purchases(Shop.Station station) {
+        Stream<Product> stock = switch (station) {
+            case HILL -> Stream.concat(PRODUCTS.stream(), HILL_FOOD.stream());
+            case MEDICAL -> MEDICAL.stream();
+            case MARKET -> Stream.concat(Stream.concat(BLACK_MARKET.stream(), MARKET_FOOD.stream()),
+                    Stream.of(gear("utopia:trainer_token",5500,0)));
+            case EDIK -> Stream.empty();
+        };
+        return stock.filter(product -> product.buyCents > 0 && !product.newStack().isEmpty()).toList();
+    }
+
+    static Quote quote(ItemStack stack) {
+        return quote(Shop.Station.HILL, stack);
+    }
+
+    static List<Product> special(Shop.Station station) {
+        if (station==Shop.Station.EDIK) return List.of();
+        var extra=switch(station) {
+            case HILL -> product(ShopMenu.Category.FOOD,"utopia:canned_salo","",null,3,550,150);
+            case MEDICAL -> product(ShopMenu.Category.GEAR,"moderndamage:israeli_bandage","",null,6,550,50);
+            case MARKET -> gear("utopia:crowbar",550,300);
+            case EDIK -> throw new IllegalArgumentException("Edik does not sell items");
+        };
+        var list=new java.util.ArrayList<>(purchases(station));
+        if (!extra.newStack().isEmpty()) list.add(extra);
+        return List.copyOf(list);
+    }
+
+    private static List<Product> accepted(Shop.Station station) {
+        return switch (station) {
+            case HILL -> HILL_SALES;
+            case MEDICAL -> DOC_SALES;
+            case MARKET -> MARKET_SALES;
+            case EDIK -> List.of();
+        };
+    }
+
+    static Quote quote(Shop.Station station, ItemStack stack) {
+        if (stack.isEmpty() || com.makar.utopia.survival.Supplies.halfBar(stack)) return null;
+        if (ambushTag(station,stack)) return new Quote(AMBUSH_TAG.sellCents(),false,ShopMenu.Result.NONE);
+        ResourceLocation item = ForgeRegistries.ITEMS.getKey(stack.getItem());
+        for (Product product : accepted(station)) {
+            if (!product.matches(stack, item)) continue;
+            long cents = product.sellCents;
+            boolean gun = product.category == ShopMenu.Category.WEAPONS;
+            ShopMenu.Result restriction = ShopMenu.Result.NONE;
+            if (FracturePointKevlar.ITEM.equals(item)) {
+                cents = FracturePointKevlar.sellPrice(stack, cents);
+            } else if (stack.getMaxDamage() > 0 && !gun) {
+                cents = SupplyPrices.wornPrice(cents, stack.getMaxDamage(), stack.getDamageValue());
+            }
+            if (gun && hasInstalledAttachment(stack.getTag(), product.gun().oem())) {
+                restriction = ShopMenu.Result.REMOVE_ATTACHMENTS;
+            } else if (product.category == ShopMenu.Category.GEAR
+                    && product.itemId.getNamespace().equals("packengine") && hasGearContents(stack)) {
+                restriction = ShopMenu.Result.EMPTY_GEAR;
+            } else if (cents <= 0) restriction = ShopMenu.Result.NO_VALUE;
+            return new Quote(cents, gun, restriction);
+        }
+        return null;
+    }
+
+    static Product match(Shop.Station station,ItemStack stack) {
+        if (ambushTag(station,stack)) return AMBUSH_TAG;
+        var id=ForgeRegistries.ITEMS.getKey(stack.getItem());
+        for (var product:accepted(station)) if (product.matches(stack,id)) return product;
+        return null;
+    }
+
+    private static boolean hasInstalledAttachment(CompoundTag gun, Map<String, String> oemParts) {
+        // TaCZ 1.2.0-hotfix stores each installed attachment as ItemStack.save under Attachment<TYPE>.
+        for (String slot : ATTACHMENT_SLOTS) {
+            String key = "Attachment" + slot;
+            if (!gun.contains(key)) continue;
+            if (!gun.contains(key, Tag.TAG_COMPOUND)) return true;
+            var attachment = gun.getCompound(key);
+            var tag = attachment.getCompound("tag");
+            String id = attachment.getString("id");
+            String variant = tag.getString("AttachmentId");
+            String expected = oemParts.get(slot);
+            if (expected != null && id.equals("tacz:attachment") && tag.getBoolean("VirtualOemAttachment")
+                    && (expected.equals(variant) || expected.equals("tacz:oem_stock_unfolded")
+                    && variant.equals("tacz:oem_stock_removed"))) continue;
+            if (!attachment.contains("Count", Tag.TAG_BYTE) || attachment.getByte("Count") != 0
+                    || !"minecraft:air".equals(id)) return true;
+        }
+        return false;
+    }
+
+    private static boolean hasGearContents(ItemStack stack) {
+        var tag = stack.getTag();
+        if (tag != null && (!tag.getList("Items", Tag.TAG_COMPOUND).isEmpty() || !tag.getCompound("PlateData").isEmpty())) {
+            return true;
+        }
+        return !stack.serializeNBT().getCompound("ForgeCaps").getCompound("fracturepoint:storage").isEmpty();
+    }
+
+    static ItemStack icon(ItemStack stack) {
+        return icon(Shop.Station.HILL, stack);
+    }
+
+    /** Retain display fields without sending unrelated player-supplied NBT. */
+    static ItemStack icon(Shop.Station station, ItemStack stack) {
+        if (ambushTag(station,stack)) return new ItemStack(stack.getItem())
+                .setHoverName(net.minecraft.network.chat.Component.literal("Жетон бандита"));
+        ResourceLocation item = ForgeRegistries.ITEMS.getKey(stack.getItem());
+        for (Product product : accepted(station)) {
+            if (!product.matches(stack, item)) continue;
+            var icon = new ItemStack(stack.getItem());
+            if (stack.getMaxDamage() > 0) icon.setDamageValue(stack.getDamageValue());
+            if (FracturePointKevlar.ITEM.equals(item)) FracturePointKevlar.copyWear(stack, icon);
+            if (!product.variant.isEmpty()) icon.getOrCreateTag().putString(product.variantTag(), product.variant);
+            if (product.category == ShopMenu.Category.WEAPONS) {
+                var tag = stack.getTag();
+                var display = icon.getOrCreateTag();
+                String mode = tag.getString("GunFireMode");
+                if (mode.equals("SEMI") || mode.equals("AUTO") || mode.equals("BURST")) display.putString("GunFireMode", mode);
+                display.putInt("GunCurrentAmmoCount", Math.max(0, tag.getInt("GunCurrentAmmoCount")));
+                display.putBoolean("HasBulletInBarrel", tag.getBoolean("HasBulletInBarrel"));
+            }
+            return icon;
+        }
+        return ItemStack.EMPTY;
+    }
+
+    private static Product gun(String id, String mode, boolean oemStock, long buy, long sell) {
+        var oem = oemStock ? Map.of("STOCK", "tacz:oem_stock_unfolded") : Map.<String, String>of();
+        return gun(id, new GunSetup(mode, 0, false, oem, List.of()), buy, sell);
+    }
+
+    private static Product gun(String id, GunSetup setup, long buy, long sell) {
+        return product(ShopMenu.Category.WEAPONS, "tacz:modern_kinetic_gun", "tacz:" + id, setup, 1, buy, sell);
+    }
+
+    private static Product attachment(String id, long buy, long sell) {
+        return product(ShopMenu.Category.ATTACHMENTS, "tacz:attachment", "tacz:" + id, null, 1, buy, sell);
+    }
+
+    private static Product plate(String id, long buy, long sell) {
+        return product(ShopMenu.Category.ATTACHMENTS, "packengine:" + id, "", null, 1, buy, sell);
+    }
+
+    private static Product ammo(String id, int quantity, long buy, long sell) {
+        return product(ShopMenu.Category.AMMO, "tacz:ammo", "tacz:" + id, null, quantity, buy, sell);
+    }
+
+    private static Product gear(String item, long buy, long sell) {
+        return product(ShopMenu.Category.GEAR, item, "", null, 1, buy, sell);
+    }
+
+    private static List<Product> supplies(List<SupplyPrices.Offer> offers, ShopMenu.Category category, String prefix) {
+        return offers.stream().map(o -> product(category, prefix + o.id(), "", null,
+                o.quantity(), o.price(), o.buyback())).toList();
+    }
+
+    private static Product product(ShopMenu.Category category, String item, String variant, GunSetup setup,
+                                   int quantity, long buy, long sell) {
+        return new Product(category, ResourceLocation.tryParse(item), variant, setup, quantity, buy, sell);
+    }
+}
