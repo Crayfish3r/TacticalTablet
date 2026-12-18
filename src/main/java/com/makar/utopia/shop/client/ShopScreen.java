@@ -120,7 +120,13 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         }
         ShopMenu.Snapshot incoming = menu.view();
         if (incoming == null || incoming == view) return;
+        var previousPurchase=view==null || purchaseId<0?null:purchaseSelection();
         view = incoming;
+        descriptions.keySet().removeIf(id->id>=256);
+        if (previousPurchase!=null && previousPurchase.used()) {
+            var current=purchaseSelection();
+            if (current==null || current.quote()!=previousPurchase.quote()) { purchaseId=-1; infoPage=0; }
+        }
         if (pending != 0 && incoming.reply() == pending) {
             pending = 0;
             feedback = incoming.result();
@@ -252,11 +258,23 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
             return;
         }
         int pages = pages(item);
-        Component stock=item.normal()==0?label(item.lots()>0?"stock.personal_ready":"stock.personal_limit"):
-                Component.empty().append(label(stockKey(item))).append(" • ").append(label(item.resale()?"stock.resale":"stock.amount",item.units(),item.normal(),item.lots(),item.count()));
+        Component stock=item.used()?label("used.lot",item.count()):item.normal()==0?label(item.lots()>0?"stock.personal_ready":"stock.personal_limit"):
+                Component.empty().append(label(stockKey(item))).append(" • ").append(label("used.standard",item.units(),item.normal(),item.lots(),item.count()));
         text(graphics,stock,x+6,y+5,w-(pages>1?64:12),stockColor(item));
         if (pages > 1) right(graphics, Component.literal((infoPage + 1) + "/" + pages + "  >"),
                 x + w - 6, y + 5, 52, ACCENT);
+        if (item.used() && infoPage==0) {
+            var icon=item.icon();
+            text(graphics,label("used.original"),x+6,y+17,w-12,ACCENT);
+            var tag=icon.getTag();
+            Component condition=icon.getMaxDamage()>0?label("used.durability",Math.max(0,icon.getMaxDamage()-icon.getDamageValue()),icon.getMaxDamage()):label("used.condition");
+            if (tag!=null && tag.contains("PlateDurability",99)) condition=label("used.plate",String.format(java.util.Locale.ROOT,"%.1f",tag.getFloat("PlateDurability")));
+            else if (item.category()==ShopMenu.Category.WEAPONS && tag!=null) condition=label("used.ammo",(long)Math.max(0,tag.getInt("GunCurrentAmmoCount"))+(tag.getBoolean("HasBulletInBarrel")?1:0));
+            text(graphics,condition,x+6,y+26,w-12,TEXT);
+            text(graphics,label("used.free_slot"),x+6,y+35,w-12,MUTED);
+            text(graphics,label("used.preview"),x+6,y+44,w-12,MUTED);
+            return;
+        }
         if (item.normal()>0 && infoPage==0) {
             text(graphics,item.pending()>0?label("logistics.intake",item.pending(),eta(item.intakeMinutes())):label("logistics.no_intake"),x+6,y+17,w-12,MUTED);
             text(graphics,item.planned()>0?label(item.delayed()?"logistics.delayed":"logistics.import",item.planned(),eta(item.supplyMinutes())):label("logistics.no_import"),x+6,y+26,w-12,ACCENT);
@@ -275,6 +293,7 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         return minutes==0?label("logistics.due"):label("logistics.minutes",minutes);
     }
     private static String stockKey(ShopMenu.Purchase p) {
+        if (p.used()) return "used.available";
         if (p.lots()==0) return p.units()>0?"stock.no_pack":"stock.none";
         if (p.normal()==0) return "stock.personal_ready";
         long percent=(long)p.units()*100/p.normal();
@@ -446,7 +465,7 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
             var purchase = purchaseSelection();
             if (purchase != null && inside(mouseX, mouseY, x, y, Math.min(w, 152), 20)
                     && purchase.status() == ShopMenu.Result.NONE) {
-                send(true, purchase.id(), 1, purchase.cents());
+                send(true, purchase.id(), 1, purchase.quote());
             }
             return true;
         }

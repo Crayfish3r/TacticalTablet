@@ -101,6 +101,15 @@ final class MarketStore {
                 tokens.put(player, value.isEmpty() ? null : UUID.fromString(value));
             }
         }
+        // Old generations only contain quantities. They cannot reconstruct sold item state.
+        var nextRaw=root.getAsJsonObject("next");
+        var previousRaw=root.getAsJsonObject("previous");
+        boolean secondaryMigration=nextRaw!=null && !nextRaw.has("used");
+        if (previousRaw!=null) require(previousRaw.has("used")!=secondaryMigration);
+        if (secondaryMigration) {
+            nextRaw.add("used",new JsonObject());
+            if (previousRaw!=null) previousRaw.add("used",new JsonObject());
+        }
         var record = JSON.fromJson(root,Prepared.class);
         boolean trade = record.player()!=null;
         require(trade == (record.token()!=null) && trade == (record.previous()!=null));
@@ -138,6 +147,7 @@ final class MarketStore {
             DurableFiles.write(head,digest(bytes).getBytes(StandardCharsets.US_ASCII));
         }
         if (!matches(backup,digest(bytes))) DurableFiles.write(backup,bytes);
+        if (secondaryMigration) { archive("before-secondary03",bytes); migrate=true; }
         return result;
     }
 
@@ -212,7 +222,7 @@ final class MarketStore {
             if (!fields.has("passiveTick")) fields.addProperty("passiveTick",0);
         }
         var orders = ledger.orders();
-        try { LogisticsLedger.validate(orders); }
+        try { LogisticsLedger.validate(orders); Market.validateUsed(ledger); }
         catch (RuntimeException ex) { throw new IOException("Invalid logistics ledger",ex); }
         for (var entry : orders.entrySet()) {
             String key = entry.getKey();

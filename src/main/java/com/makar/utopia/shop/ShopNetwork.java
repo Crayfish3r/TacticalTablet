@@ -20,7 +20,7 @@ import java.util.UUID;
 
 public final class ShopNetwork {
     // 9: personal radio page cancellation and displayed ACK semantics.
-    private static final String VERSION = "11";
+    private static final String VERSION = "12";
     public static final int REFUGEE_RADIO_REVISION = 5401;
     public static final int REFUGEE_RADIO_SHOWN = -10;
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(

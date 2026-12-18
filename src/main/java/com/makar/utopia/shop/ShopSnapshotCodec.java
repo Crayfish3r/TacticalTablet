@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.UUID;
 
 final class ShopSnapshotCodec {
-    private static final int MAX_PRODUCTS = 256;
+    private static final int MAX_PRODUCTS = UsedStock.MAX_ID;
 
     private ShopSnapshotCodec() { }
 
@@ -30,6 +30,7 @@ final class ShopSnapshotCodec {
             buffer.writeVarInt(item.units()).writeVarInt(item.normal()).writeBoolean(item.resale());
             buffer.writeVarInt(item.pending()).writeVarInt(item.intakeMinutes()).writeVarInt(item.planned())
                     .writeVarInt(item.supplyMinutes()).writeVarInt(item.reason()).writeVarInt(item.moved()).writeBoolean(item.delayed());
+            buffer.writeVarLong(item.quote());
         }
         buffer.writeVarInt(snapshot.rows().size());
         for (ShopMenu.Row row : snapshot.rows()) {
@@ -80,8 +81,12 @@ final class ShopSnapshotCodec {
                     || moved<0 || moved>LogisticsLedger.LIMIT || (reason==0)!=(moved==0)
                     || pending==0 && intake!=0 || planned==0 && (supply!=0 || delayed)
                     || normal==0 && (pending!=0 || planned!=0 || reason!=0)) throw new IllegalArgumentException("Invalid logistics view");
+            long quote=buffer.readVarLong();
+            if (quote<=0 || id<UsedStock.FIRST_ID && quote!=price || id>=UsedStock.FIRST_ID &&
+                    (!resale || lots!=1 || units!=quantity || normal!=quantity || pending!=0 || planned!=0 || reason!=0))
+                throw new IllegalArgumentException("Invalid secondary offer");
             catalog.add(new ShopMenu.Purchase(id, category, icon, quantity, price, lots,status,units,normal,resale,
-                    pending,intake,planned,supply,reason,moved,delayed));
+                    pending,intake,planned,supply,reason,moved,delayed,quote));
         }
         int count = buffer.readVarInt();
         if (count < 0 || count > Inventory.INVENTORY_SIZE) {

@@ -201,5 +201,19 @@
   "shop.utopia.logistics.reason.10": "Успешное событие +",
   "shop.utopia.logistics.reason.11": "Сюжетная поставка +",
   "shop.utopia.logistics.delayed": "Задержка: до %s ед. • %s",
-  "shop.utopia.logistics.sell": "Склад + приёмка %s/%s • до %s ед."
+  "shop.utopia.logistics.sell": "Склад + приёмка %s/%s • до %s ед.",
+  "shop.utopia.result.bound_item": "Квестовый предмет нельзя перепродать",
+  "shop.utopia.result.secondary_data": "Невозможно безопасно сохранить данные предмета",
+  "shop.utopia.result.secondary_full": "Нет места для уникальных партий",
+  "shop.utopia.used.title": "С рук: %s",
+  "shop.utopia.used.lot": "Вторичный рынок • %s ед.",
+  "shop.utopia.used.original": "Оригинальный предмет, а не новый экземпляр",
+  "shop.utopia.used.durability": "Прочность: %s/%s",
+  "shop.utopia.used.condition": "Исходное состояние сохранено",
+  "shop.utopia.used.free_slot": "Нужен один свободный слот",
+  "shop.utopia.used.preview": "Предпросмотр без полного NBT",
+  "shop.utopia.used.available": "С рук",
+  "shop.utopia.used.standard": "Стандарт: %s/%s • %s×%s",
+  "shop.utopia.used.plate": "Состояние пластины: %s",
+  "shop.utopia.used.ammo": "Патронов в оружии: %s"
 }

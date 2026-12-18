@@ -1,0 +1,69 @@
+{
+  "baseline": "9268f51f7c3e2a17c917ce9e26df25e3b6ccb6ee",
+  "files": {
+    "src/main/java/com/makar/utopia/shop/Market.java": {
+      "before": "0143dbb959d23cb8f47b51527447b783c775dcdb9470b8d196848ba2b4753d6f",
+      "after": "040ff26d74056d2954d411d1694ddea84536cbb77888bfec2717166dbf26c6ee"
+    },
+    "src/main/java/com/makar/utopia/shop/MarketStore.java": {
+      "before": "72ddbd5f1d332a1b3a20e07a3a2a4fab7b7e17efa0062eef2c8ab6b50e0de5eb",
+      "after": "e9078fc3ceeedb9d028a0e7bb4ca85ded5a8cb6cb2830494312fd0565f3731a6"
+    },
+    "src/main/java/com/makar/utopia/shop/Delivery.java": {
+      "before": "c59e7c097125d45fdcd29379e17f69c991527ce80db98edc027354c4cfb3aa29",
+      "after": "2005b34ea5b07c2a903b2796a2ffb75ab064012cad7901448415cddab2a9dc00"
+    },
+    "src/main/java/com/makar/utopia/shop/Contracts.java": {
+      "before": "b6fe61c87863be056e87655559d00d3cc5feb2b443831649063b373d4bce028c",
+      "after": "2da381a6f87698249f3717fdb373469fc832369aaf4fd3ba533521a1f482ff70"
+    },
+    "src/main/java/com/makar/utopia/shop/ShopMenu.java": {
+      "before": "76c45e3c786418c24fc4d9f6b69893ac562c454e36e23ef143adfbda9970165f",
+      "after": "089eeb9263d9270112e890e4bc30e8b9281721f5b502a5e809b1adf563b8a087"
+    },
+    "src/main/java/com/makar/utopia/shop/ShopSnapshotCodec.java": {
+      "before": "55c2e538425d84ac61e34ad6ff9fb4d04aab92348637993b404b87f7cc8bb302",
+      "after": "0ff572d183f884341db8fe75a0c25fed5d43b98f8d94edb5af699387ea3cbdcb"
+    },
+    "src/main/java/com/makar/utopia/shop/ShopNetwork.java": {
+      "before": "daeb7b12c8036adb42a8d50df6f5e253993af9e5e61452c161aaa3286762a189",
+      "after": "b92063d26c3a207b24caae6606a27689fb79c750946b2aef25ed1e00e39425e3"
+    },
+    "src/main/java/com/makar/utopia/shop/client/ShopScreen.java": {
+      "before": "cce3ee82c245d4ef40a41c64b51abb74ff0336e01e60aa4b870972d8174fdb2c",
+      "after": "a5ea6ac642673b7c04164080b1af323fc6c844848cedb9051bb6bd9f18faeb69"
+    },
+    "tools/testing/ShopSnapshotProbe.java": {
+      "before": "582c5b9a751090f03c2057fcc81bf0db1e37e622e2c5b014a742eec17d993d51",
+      "after": "a390cfd934dd5cf60b208f3e1368ef014fd7071e67240b12dcc05f4b117828f3"
+    },
+    "tools/testing/server-rules-src/com/makar/utopia/shop/ShopCatalogProbe.java": {
+      "before": "64c4176c2fc320e321bda0f2aa38b5416a44f1968148d7ec2c6f220c8d641bf6",
+      "after": "1d7bcf200b47a9333db25a45aa48091695aad478cde2b01ed39603fa3bc310b9"
+    },
+    "src/main/resources/assets/utopia/lang/ru_ru.json": {
+      "before": "667f62afa37d2762e7eb55469990075e8297b2204bd2e8d023f144b33cfa5360",
+      "after": "3718bd7c32313d005f88f5fdb6ff49b7e16c56fd3e84d1a7b400c29c57b1c28e"
+    },
+    "src/main/resources/assets/utopia/lang/en_us.json": {
+      "before": "28e973bea895bf9890eab1802b7d8da3fbe0c5b29463439deef9fda9be4ef3ef",
+      "after": "ad6a5d1edfdb5a0bd098ea4fd8318ed4c2cccf04de1f14a128e81d72aacbe317"
+    },
+    "src/main/java/com/makar/utopia/shop/UsedItems.java": {
+      "before": null,
+      "after": "9e96390b832fd3786c926dddb2e618cc1f881f1abb8bde905a094e56063c5552"
+    },
+    "src/main/java/com/makar/utopia/shop/UsedStock.java": {
+      "before": null,
+      "after": "0f9ecf6a2f5a90eceda711b772344586085c25a31b0bc846fac00638aa6d1474"
+    },
+    "tools/testing/SecondaryStage03Probe.java": {
+      "before": null,
+      "after": "a754d41eea024cf3a9b8ec724a7bee7625a928c14203f5609997761f9ea3ee25"
+    },
+    "tools/testing/server-rules-src/com/makar/utopia/shop/UsedItemsProbe.java": {
+      "before": null,
+      "after": "8a4b604cbc3e2149ba9fd32b3e7c09ed1130b6ac2afcfcdf8a07ec059d3a3901"
+    }
+  }
+}

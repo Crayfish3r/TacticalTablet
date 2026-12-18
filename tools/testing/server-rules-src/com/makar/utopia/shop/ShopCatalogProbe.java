@@ -15,6 +15,7 @@ public final class ShopCatalogProbe {
     private ShopCatalogProbe() { }
 
     public static void verify() {
+        UsedItemsProbe.verify();
         boolean tacz = ModList.get().isLoaded("tacz");
         boolean fracturePoint = ModList.get().isLoaded("fracturepoint");
         List<ShopCatalog.Product> purchases = ShopCatalog.purchases();

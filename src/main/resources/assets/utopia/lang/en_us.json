@@ -201,5 +201,19 @@
   "shop.utopia.logistics.reason.10": "Successful event +",
   "shop.utopia.logistics.reason.11": "Story delivery +",
   "shop.utopia.logistics.delayed": "Delayed: up to %s units • %s",
-  "shop.utopia.logistics.sell": "Stock + intake %s/%s • up to %s units"
+  "shop.utopia.logistics.sell": "Stock + intake %s/%s • up to %s units",
+  "shop.utopia.result.bound_item": "Quest-bound item cannot be resold",
+  "shop.utopia.result.secondary_data": "Cannot safely preserve item data",
+  "shop.utopia.result.secondary_full": "Secondary storage is full",
+  "shop.utopia.used.title": "Resale: %s",
+  "shop.utopia.used.lot": "Secondary market • %s units",
+  "shop.utopia.used.original": "Original item, not a new copy",
+  "shop.utopia.used.durability": "Durability: %s/%s",
+  "shop.utopia.used.condition": "Original condition preserved",
+  "shop.utopia.used.free_slot": "One empty inventory slot required",
+  "shop.utopia.used.preview": "Preview omits full NBT",
+  "shop.utopia.used.available": "Resale",
+  "shop.utopia.used.standard": "Standard: %s/%s • %s×%s",
+  "shop.utopia.used.plate": "Plate durability: %s",
+  "shop.utopia.used.ammo": "Loaded rounds: %s"
 }
