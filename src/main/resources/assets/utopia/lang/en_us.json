@@ -162,5 +162,9 @@
   "block.utopia.pine_supply_crate": "Pine supply crate",
   "block.utopia.placed_antenna": "Deployed antenna",
   "tooltip.utopia.antenna": "Place on a solid surface. Return to the marker after 18s to check the signal. Sneak and right-click to recover an antenna without a signal.",
-  "tooltip.utopia.key": "Opens one limited crate"
+  "tooltip.utopia.key": "Opens one limited crate",
+  "item.utopia.player_safe": "Personal safe",
+  "block.utopia.player_safe": "Personal safe",
+  "shop.utopia.info.player_safe": "For those who need more pockets - a special personal safe! Place it outside the Hill for long-term storage of personal belongings. Shown on the map. Beware: other players can break into it. Quantity is limited.",
+  "tablet.utopia.safe_pin": "Safe #%s"
 }

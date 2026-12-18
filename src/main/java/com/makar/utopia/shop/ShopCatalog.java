@@ -86,6 +86,7 @@ final class ShopCatalog {
             gun("m1866", "AUTO", false, 7600, 3900),
             gun("ak47",new GunSetup("AUTO",0,false,Map.of("STOCK","tacz:oem_stock_tactical"),
                     List.of()),12800,5500),
+            gear("utopia:player_safe",20000,0),
             gear("utopia:portable_signal_antenna",900,0),
             gear("utopia:master_key",1600,0),
             gun("aa12", "SEMI", false, 0, 4800),
@@ -129,6 +130,7 @@ final class ShopCatalog {
     private static final List<Product> MARKET_FOOD = supplies(SupplyPrices.MARKET_FOOD, ShopMenu.Category.FOOD, "utopia:");
 
     private static final List<Product> BLACK_MARKET = List.of(
+            gear("utopia:player_safe",30000,0),
             gear("utopia:portable_signal_antenna",900,0),
             gear("utopia:master_key",1600,0),
             attachment("scope_reap_ir",12000,5500),

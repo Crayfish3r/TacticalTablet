@@ -27,6 +27,7 @@ final class ContractMechanics {
     static boolean use(ServerPlayer player,BlockPos pos,Direction face) {
         if (!pos.closerToCenterThan(player.position(),6) || !Antennas.loaded(player.serverLevel(),pos)) return false;
         var state=player.serverLevel().getBlockState(pos);
+        if (Safes.route(player,pos,face,state)) return true;
         for (var handler:BLOCKS) if (handler.use(player,pos,face,state)) return true;
         return false;
     }

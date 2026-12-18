@@ -105,6 +105,10 @@ public final class Utopia {
             BLOCKS.register("industrial_crate", IndustrialCrateBlock::new);
     private static final RegistryObject<Item> INDUSTRIAL_CRATE_ITEM = ITEMS.register("industrial_crate",
             () -> new BlockItem(INDUSTRIAL_CRATE.get(), new Item.Properties()));
+    public static final RegistryObject<Block> SAFE=BLOCKS.register("player_safe",com.makar.utopia.shop.SafeBlock::new);
+    public static final RegistryObject<Item> SAFE_ITEM=ITEMS.register("player_safe",com.makar.utopia.shop.SafeItem::new);
+    public static final RegistryObject<BlockEntityType<com.makar.utopia.shop.SafeBlock.Marker>> SAFE_MARKER=
+            BLOCK_ENTITIES.register("player_safe",()->BlockEntityType.Builder.of(com.makar.utopia.shop.SafeBlock.Marker::new,SAFE.get()).build(null));
     public static final RegistryObject<Item> CROWBAR = ITEMS.register("crowbar", CrowbarItem::new);
 
     public Utopia(FMLJavaModLoadingContext context) {

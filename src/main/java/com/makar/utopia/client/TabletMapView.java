@@ -76,7 +76,7 @@ final class TabletMapView implements AutoCloseable {
     record Frame(double centerX, double centerZ, double scale, Vec3 marker, Vec3 player, float yaw,
                  MapNetwork.Geometry geometry, CityZone zone, int portSeconds, int tishinaSeconds,
                  int pierSeconds, int factorySeconds, List<ShopPin> shops, ShopPin hoveredShop,
-                 MapNetwork.Incident incident, boolean overIncident, long peopleRevision,long markerRevision,List<Contact> contacts,long terrainRevision, long contractsRevision) { }
+                 MapNetwork.Incident incident, boolean overIncident, long peopleRevision,long markerRevision,List<Contact> contacts,long terrainRevision, long contractsRevision,List<MapNetwork.SafePin> safes) { }
 
     private record ShopPin(Shop.Station station, int x, int y, int anchorX, int anchorY) { }
 
@@ -227,7 +227,7 @@ final class TabletMapView implements AutoCloseable {
                 geometry==null?null:TabletMapState.incident,
                 TabletMapState.incident!=null && overMap(pointer,height)
                         && TabletMapState.incident.area().contains(projection.worldX(pointer.x()),projection.worldZ(pointer.y())),
-                PeoplePanel.revision(),MapMarkers.revision(),contacts, terrain == null ? 0 : terrain.revision(),panel.frameKey());
+                PeoplePanel.revision(),MapMarkers.revision(),contacts, terrain == null ? 0 : terrain.revision(),panel.frameKey(),TabletMapState.safePins(minecraft.level));
     }
 
     void render(GuiGraphics graphics, Frame frame, int height, int textureWidth, int textureHeight) {
@@ -373,6 +373,24 @@ final class TabletMapView implements AutoCloseable {
                         graphics.drawCenteredString(font,i.status(),x,y+11,0xffffffff);
                         if (frame.overIncident) graphics.drawCenteredString(font,i.detail(),x,y+22,0xffffdab3);
                     }
+                }
+                for (var safe:frame.safes()) {
+                    int x=Math.round(projection.x(safe.x()+.5)),y=Math.round(projection.y(safe.z()+.5));
+                    String label=Component.translatable("tablet.utopia.safe_pin",safe.slot()).getString();
+                    int color=0xffefcf85;
+                    if(x<9 || x>WIDTH-9 || y<MAP_TOP+10 || y>height-56) {
+                        bearing(graphics,x,y,height,color,label,safe.x(),safe.z());
+                        continue;
+                    }
+                    var font=Minecraft.getInstance().font;
+                    graphics.fill(x-5,y-5,x+6,y+6,MARKER_OUTLINE);
+                    graphics.renderOutline(x-5,y-5,11,11,color);
+                    graphics.drawCenteredString(font,Integer.toString(safe.slot()),x,y-4,color);
+                    int hw=font.width(label)/2+4;
+                    graphics.fill(x-hw,y-18,x+hw,y-6,0xda071116);
+                    graphics.drawCenteredString(font,label,x,y-16,color);
+                    markers.hit(x,y,safe.x(),safe.z(),label,color,false);
+                    markers.hit(x,y-12,safe.x(),safe.z(),label,color,false);
                 }
                 if (frame.hoveredShop != null) drawShopName(graphics, frame.hoveredShop, bottom);
             }

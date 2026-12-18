@@ -12,6 +12,11 @@ public final class TabletMapState {
     private static Sample sample;
     private static WaveSample waves;
     static MapNetwork.Incident incident;
+    private static MapNetwork.SafePins safePins;
+    public static void setSafePins(MapNetwork.SafePins packet) { safePins=packet; }
+    static java.util.List<MapNetwork.SafePin> safePins(ClientLevel level) {
+        return safePins!=null && safePins.dimension().equals(level.dimension().location().toString())?safePins.pins():java.util.List.of();
+    }
 
     public static void setIncident(MapNetwork.Incident packet) {
         incident=packet.area()==null?null:packet;
@@ -79,5 +84,6 @@ public final class TabletMapState {
         sample = null;
         waves = null;
         incident = null;
+        safePins = null;
     }
 }

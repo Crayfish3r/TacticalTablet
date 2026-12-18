@@ -86,6 +86,7 @@ public final class Waypoints {
     }
 
     static void sync(ServerPlayer p) {
+        Safes.syncMap(p);
         String dim=p.level().dimension().location().toString();
         List<Pin> pins=new ArrayList<>();
         var saved=PlayerWallet.journal(p);

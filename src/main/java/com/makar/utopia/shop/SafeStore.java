@@ -1,0 +1,141 @@
+package com.makar.utopia.shop;
+
+import com.makar.utopia.persistence.DurableFiles;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.Tag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.storage.LevelResource;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.*;
+
+/** One server-thread writer. The prepared snapshot is resolved by the actor's durable receipt. */
+final class SafeStore {
+    static final int SIZE=54;
+    private static final int LEGACY_SIZE=9;
+    private static final int VERSION=2;
+    static final String RECEIPT="safeTxn054";
+    private static final long MAX_BYTES=32L*1024*1024;
+    record Key(UUID owner,int slot) { }
+    record Site(String dimension,BlockPos pos,Direction facing) { }
+    record Safe(Key key, UUID id, Site site, boolean breached, long revision, List<ItemStack> items) {
+        Safe { items=items.stream().map(ItemStack::copy).toList(); }
+        boolean empty() { return items.stream().allMatch(ItemStack::isEmpty); }
+        Safe place(Site at) { return new Safe(key,id,at,false,revision+1,items); }
+        Safe pack() { return new Safe(key,UUID.randomUUID(),null,false,revision+1,items); }
+        Safe lock(boolean open) { return new Safe(key,id,site,open,revision+1,items); }
+        Safe contents(List<ItemStack> next) { return new Safe(key,id,site,breached,revision+1,next); }
+    }
+    static List<ItemStack> emptyItems() { return Collections.nCopies(SIZE,ItemStack.EMPTY); }
+    private final Path file;
+    private Map<Key,Safe> current;
+    SafeStore(MinecraftServer server) throws IOException {
+        file=server.getWorldPath(LevelResource.ROOT).resolve("data/utopia-safes054.dat");
+        if (Files.notExists(file)) { current=Map.of(); checkpoint(); return; }
+        if (Files.size(file)>MAX_BYTES) throw new IOException("Oversized safe store");
+        var root=NbtIo.readCompressed(file.toFile());
+        int version=root.getInt("version");
+        if ((version!=1 && version!=VERSION) || !root.contains("next",Tag.TAG_LIST)) throw new IOException("Invalid safe store version");
+        int savedSize=version==1?LEGACY_SIZE:SIZE;
+        var next=decode(root.getList("next",Tag.TAG_COMPOUND),savedSize);
+        if (root.contains("token")) {
+            if (!root.hasUUID("token") || !root.hasUUID("actor") || !root.contains("previous",Tag.TAG_LIST)
+                    || root.contains("prior") && !root.hasUUID("prior")) throw new IOException("Invalid safe receipt");
+            var previous=decode(root.getList("previous",Tag.TAG_COMPOUND),savedSize);
+            var journal=PlayerWallet.readWallet(server.getWorldPath(LevelResource.PLAYER_DATA_DIR),root.getUUID("actor")).getCompound("UtopiaContracts");
+            UUID actual=receipt(journal), prior=root.hasUUID("prior")?root.getUUID("prior"):null;
+            if (root.getUUID("token").equals(actual)) current=next;
+            else if (Objects.equals(prior,actual)) current=previous;
+            else throw new IOException("Unrelated safe transaction receipt; restore matching backups");
+        } else {
+            if (root.contains("previous") || root.contains("actor") || root.contains("prior")) throw new IOException("Incomplete safe receipt");
+            current=next;
+        }
+        if(version==1) {
+            Path backup=file.resolveSibling("utopia-safes054.before54.dat");
+            if(Files.notExists(backup)) DurableFiles.archive(file,backup);
+        }
+        if(version==1 || root.contains("token")) checkpoint();
+    }
+    Map<Key,Safe> current() { return current; }
+    void prepare(UUID actor,CompoundTag journal,Map<Key,Safe> next) throws IOException {
+        var root=record(next); var token=UUID.randomUUID();
+        root.put("previous",encode(current)); root.putUUID("actor",actor); root.putUUID("token",token);
+        UUID prior=receipt(journal); if(prior!=null) root.putUUID("prior",prior);
+        write(root); journal.putUUID(RECEIPT,token);
+    }
+    void committed(Map<Key,Safe> next) { current=Map.copyOf(next); }
+    void checkpoint() throws IOException { write(record(current)); }
+    // Administrative test-only change, with no player inventory mutation.
+    void replace(Map<Key,Safe> next) throws IOException {
+        write(record(next)); current=Map.copyOf(next);
+    }
+    private static UUID receipt(CompoundTag journal) throws IOException {
+        if (journal.contains(RECEIPT) && !journal.hasUUID(RECEIPT)) throw new IOException("Malformed safe receipt");
+        return journal.hasUUID(RECEIPT)?journal.getUUID(RECEIPT):null;
+    }
+    private static CompoundTag record(Map<Key,Safe> next) {
+        var tag=new CompoundTag(); tag.putInt("version",VERSION); tag.put("next",encode(next)); return tag;
+    }
+    private void write(CompoundTag root) throws IOException {
+        var bytes=new ByteArrayOutputStream(); NbtIo.writeCompressed(root,bytes);
+        if(bytes.size()>MAX_BYTES) throw new IOException("Safe store size limit");
+        DurableFiles.write(file,bytes.toByteArray());
+    }
+    private static ListTag encode(Map<Key,Safe> safes) {
+        var list=new ListTag();
+        for (var s:safes.values()) {
+            var tag=new CompoundTag(); tag.putUUID("owner",s.key.owner); tag.putInt("slot",s.key.slot);
+            tag.putUUID("id",s.id); tag.putLong("revision",s.revision); tag.putBoolean("breached",s.breached);
+            if(s.site!=null) {
+                tag.putString("dimension",s.site.dimension); tag.putLong("pos",s.site.pos.asLong());
+                tag.putString("facing",s.site.facing.getName());
+            }
+            var items=new ListTag(); for(var item:s.items) items.add(item.save(new CompoundTag()));
+            tag.put("items",items); list.add(tag);
+        }
+        return list;
+    }
+    private static Map<Key,Safe> decode(ListTag list,int savedSize) throws IOException {
+        var map=new HashMap<Key,Safe>(); var ids=new HashSet<UUID>(); var sites=new HashSet<String>();
+        if(list.size()>10000) throw new IOException("Too many safes");
+        for(var element:list) {
+            if(!(element instanceof CompoundTag tag) || !tag.hasUUID("owner") || !tag.hasUUID("id")
+                    || !tag.contains("slot",Tag.TAG_INT) || !tag.contains("revision",Tag.TAG_LONG)
+                    || !tag.contains("items",Tag.TAG_LIST)) throw new IOException("Invalid safe record");
+            int slot=tag.getInt("slot"); long revision=tag.getLong("revision");
+            if(slot<1 || slot>2 || revision<0 || revision==Long.MAX_VALUE) throw new IOException("Invalid safe slot/revision");
+            var key=new Key(tag.getUUID("owner"),slot); var id=tag.getUUID("id");
+            Site site=null;
+            if(tag.contains("dimension")) {
+                String dimension=tag.getString("dimension"); var facing=Direction.byName(tag.getString("facing"));
+                if(ResourceLocation.tryParse(dimension)==null || facing==null || !facing.getAxis().isHorizontal()
+                        || !tag.contains("pos",Tag.TAG_LONG)) throw new IOException("Invalid safe location");
+                long pos=tag.getLong("pos"); site=new Site(dimension,BlockPos.of(pos),facing);
+                if(!sites.add(dimension+"/"+pos)) throw new IOException("Duplicate safe location");
+            } else if(tag.contains("pos") || tag.contains("facing") || tag.getBoolean("breached")) throw new IOException("Invalid packed safe");
+            var stored=tag.getList("items",Tag.TAG_COMPOUND); if(stored.size()!=savedSize) throw new IOException("Invalid safe inventory");
+            var items=new ArrayList<ItemStack>(SIZE);
+            for(int i=0;i<savedSize;i++) {
+                var saved=stored.getCompound(i); var item=ItemStack.of(saved);
+                if(item.isEmpty() && saved.getByte("Count")>0 || !item.isEmpty() && item.getCount()>item.getMaxStackSize())
+                    throw new IOException("Missing or invalid safe item");
+                items.add(item);
+            }
+            while(items.size()<SIZE) items.add(ItemStack.EMPTY);
+            var safe=new Safe(key,id,site,tag.getBoolean("breached"),revision,items);
+            if(site==null && !safe.empty() || !ids.add(id) || map.put(key,safe)!=null) throw new IOException("Duplicate/invalid safe");
+        }
+        for(var key:map.keySet()) if(key.slot==2 && !map.containsKey(new Key(key.owner,1))) throw new IOException("Missing first safe");
+        return Map.copyOf(map);
+    }
+}

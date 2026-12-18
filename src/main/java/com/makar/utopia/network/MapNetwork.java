@@ -26,7 +26,7 @@ public final class MapNetwork {
     public static final int MAX_DIMENSION_LENGTH = 128;
     private static final int MAX_DISTRICT_ID_LENGTH = 32;
     private static final int MAX_DISTRICTS = MapDistrict.values().length;
-    private static final String VERSION = "8";
+    private static final String VERSION = "9";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(Utopia.MOD_ID, "map"), () -> VERSION, VERSION::equals, VERSION::equals);
 
@@ -46,6 +46,13 @@ public final class MapNetwork {
         Performance.Snapshot.INCIDENT.sent();
     }
 
+    public record SafePin(int slot,int x,int y,int z) { }
+    public record SafePins(String dimension,List<SafePin> pins) {
+        public SafePins { pins=List.copyOf(pins); }
+    }
+    public static void sendSafePins(ServerPlayer player,String dimension,List<SafePin> pins) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(()->player),new SafePins(dimension,pins));
+    }
     private record Snapshot(Geometry geometry, Status status) { }
 
     private MapNetwork() { }
@@ -59,6 +66,22 @@ public final class MapNetwork {
     }
 
     public static void register() {
+        CHANNEL.messageBuilder(SafePins.class,5,NetworkDirection.PLAY_TO_CLIENT)
+                .encoder((r,b)->{
+                    b.writeUtf(r.dimension(),MAX_DIMENSION_LENGTH).writeVarInt(r.pins().size());
+                    for(var pin:r.pins()) b.writeVarInt(pin.slot()).writeInt(pin.x()).writeInt(pin.y()).writeInt(pin.z());
+                }).decoder(b->{
+                    String dimension=b.readUtf(MAX_DIMENSION_LENGTH); int n=b.readVarInt(), seen=0;
+                    if(n<0 || n>2) throw new IllegalArgumentException("Invalid safe pin count");
+                    var pins=new ArrayList<SafePin>(n);
+                    for(int i=0;i<n;i++) {
+                        int slot=b.readVarInt();
+                        if(slot<1 || slot>2 || (seen & (1<<slot))!=0) throw new IllegalArgumentException("Invalid safe pin slot");
+                        seen|=1<<slot;
+                        pins.add(new SafePin(slot,b.readInt(),b.readInt(),b.readInt()));
+                    }
+                    return new SafePins(dimension,pins);
+                }).consumerMainThread((r,c)->DistExecutor.unsafeRunWhenOn(Dist.CLIENT,()->()->TabletMapState.setSafePins(r))).add();
         CHANNEL.messageBuilder(Arrival.class,4,NetworkDirection.PLAY_TO_CLIENT)
                 .encoder((r,b)->{b.writeBoolean(r.ready);b.writeUtf(r.reason,96);})
                 .decoder(b->new Arrival(b.readBoolean(),b.readUtf(96)))

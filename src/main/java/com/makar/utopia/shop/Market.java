@@ -52,7 +52,7 @@ public final class Market {
             }
             var random=ThreadLocalRandom.current();
             for (var t:Shop.Station.values()) {
-                products.put(t,ShopCatalog.special(t));
+                products.put(t,ShopCatalog.special(t).stream().filter(p->!Safes.product(p)).toList());
                 for (var item:products.get(t)) {
                     if (state.goods.containsKey(key(t,item))) continue;
                     state.goods.put(key(t,item),at(policy(t,item).initial(random),now));
@@ -151,6 +151,7 @@ public final class Market {
 
     }
     static Offer offer(Shop.Station t,ShopCatalog.Product item,int rep) {
+        if (Safes.product(item)) return new Offer(Safes.price(t),1);
         int count=quantity(state,t,item,System.currentTimeMillis());
         return new Offer(ask(item.buyCents(),count,policy(t,item).normal(),rep),count/item.quantity());
     }

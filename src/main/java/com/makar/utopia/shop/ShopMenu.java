@@ -202,6 +202,7 @@ public final class ShopMenu extends AbstractContainerMenu {
         long price=offer.cents();
         if (price!=expected) return Result.CHANGED;
         if (balance < price) return Result.NO_MONEY;
+        if (Safes.product(product)) return Safes.purchase(owner,trader.shop(),price);
         ItemStack purchase = product.newStack();
         if (purchase.isEmpty()) return Result.INVALID;
         var plan = new InventoryPlan(owner.getInventory());
@@ -231,6 +232,7 @@ public final class ShopMenu extends AbstractContainerMenu {
     }
 
     private Result buyStatus(ShopCatalog.Product product, long cents,Market.Offer offer) {
+        if (Safes.product(product) && !Safes.canBuy(owner,trader.shop())) return Result.OUT_OF_STOCK;
         if (offer.lots()==0) return Result.OUT_OF_STOCK;
         if (cents < offer.cents()) return Result.NO_MONEY;
         var inventory = owner.getInventory();
