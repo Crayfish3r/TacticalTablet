@@ -26,8 +26,13 @@ public final class StoryNetwork {
     private StoryNetwork() {}
     public static void register() {
         CHANNEL.messageBuilder(Snapshot.class,0,NetworkDirection.PLAY_TO_CLIENT)
-                .encoder((r,b)->b.writeUtf(r.dimension(),128).writeByte(r.phase().ordinal()).writeUUID(r.token())
-                        .writeVarInt(r.remaining()).writeBoolean(r.warned()))
+                .encoder((r,b)->{
+                    b.writeUtf(r.dimension(),128);
+                    b.writeByte(r.phase().ordinal());
+                    b.writeUUID(r.token());
+                    b.writeVarInt(r.remaining());
+                    b.writeBoolean(r.warned());
+                })
                 .decoder(b->{
                     var r=new Snapshot(b.readUtf(128),Phase.decode(b.readUnsignedByte()),b.readUUID(),b.readVarInt(),b.readBoolean());
                     if (r.remaining()<0 || r.remaining()>StoryRules.DROP_TICKS*50) throw new IllegalArgumentException("Invalid story timer");
@@ -40,7 +45,10 @@ public final class StoryNetwork {
                     if (p!=null && RequestLimits.allow(p,RequestLimits.Action.STORY)) StoryRework.sync(p,true);
                 }).add();
         CHANNEL.messageBuilder(Use.class,2,NetworkDirection.PLAY_TO_SERVER)
-                .encoder((r,b)->b.writeByte(r.phase().ordinal()).writeUUID(r.token()))
+                .encoder((r,b)->{
+                    b.writeByte(r.phase().ordinal());
+                    b.writeUUID(r.token());
+                })
                 .decoder(b->new Use(Phase.decode(b.readUnsignedByte()),b.readUUID()))
                 .consumerMainThread((r,c)->{
                     var p=c.get().getSender();
