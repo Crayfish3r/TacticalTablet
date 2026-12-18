@@ -132,6 +132,7 @@ public final class Utopia {
         MapNetwork.register();
         com.makar.utopia.shop.People.register();
         com.makar.utopia.shop.ContractNetwork.register();
+        com.makar.utopia.shop.EconomyNetwork.register();
     }
 
     private void addCreativeItems(BuildCreativeModeTabContentsEvent event) {

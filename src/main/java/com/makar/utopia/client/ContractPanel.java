@@ -29,6 +29,9 @@ public final class ContractPanel {
     private static long received, timeout, revision;
     private final int trader;
     private int tab, filter, scroll, detail;
+    private final MarketPanel market=new MarketPanel();
+    void marketAccept(com.makar.utopia.shop.EconomyNetwork.Brief packet) { if (tab==3) market.acceptView(packet); }
+    void marketTick() { if (tab==3) market.tick(); }
     private String selected="", confirm="";
     private long confirmUntil;
     private int width, height;
@@ -56,7 +59,7 @@ public final class ContractPanel {
     }
 
     static void clear() { board=null; timeout=0; revision++; }
-    long frameKey() { return revision + Util.getMillis()/1000; }
+    long frameKey() { return revision + Util.getMillis()/1000 + (tab==3?market.revision():0); }
     boolean isMap() { return tab==0; }
 
     @SubscribeEvent
@@ -134,7 +137,8 @@ public final class ContractPanel {
     }
 
     void tablet(GuiGraphics g,int h) {
-        if (tab!=0) {
+        if (tab==3) market.draw(g,h);
+        else if (tab!=0) {
             g.fill(0,0,384,h,BG);
             long count=board==null ? 0 : board.cards().stream().filter(c->active(c) && c.chapter()==0 && !personal(c)
                     && QuestType.of(c.id())!=QuestType.EVENT).count();
@@ -152,7 +156,7 @@ public final class ContractPanel {
                         10,y+16,218,PAPER);
             }
         }
-        for (int i=0;i<3;i++) button(g,128*i,h-19,128,List.of("Карта","Контракты","Репутация").get(i),tab==i);
+        for (int i=0;i<4;i++) button(g,96*i,h-19,96,List.of("Карта","Контракты","Репутация","Рынок").get(i),tab==i);
     }
 
     private void reputation(GuiGraphics g) {
@@ -270,7 +274,12 @@ public final class ContractPanel {
     }
 
     boolean tabletClick(int x,int y,int h,TabletMapView map) {
-        if (y>=h-20) { tab=Math.min(2,x/128); revision++; return true; }
+        if (y>=h-20) {
+            int old=tab; tab=Math.max(0,Math.min(3,x/96));
+            if (tab==3 && old!=3) market.open();
+            revision++; return true;
+        }
+        if (tab==3) { market.click(x,y,h); return true; }
         if (tab==0) return false;
         if (tab==1 && y>=21) {
             var pin=click(x-5,y-21);
@@ -320,6 +329,7 @@ public final class ContractPanel {
     private void send(Card c,Action action) { ContractNetwork.request(action,c.id(),board.revision()); }
 
     public void scroll(double x,double delta) {
+        if (tab==3) { market.scroll(delta); return; }
         if (x<split()) scroll=Math.max(0,scroll-(int)Math.signum(delta));
         else detail=Math.max(0,detail-(int)Math.signum(delta));
         revision++;

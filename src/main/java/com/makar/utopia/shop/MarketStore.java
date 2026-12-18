@@ -156,6 +156,9 @@ final class MarketStore {
     void archiveBeforeLogistics() throws IOException {
         if (!Files.notExists(file)) archive("before-logistics02",read(file));
     }
+    void archiveBeforeInformation() throws IOException {
+        if (!Files.notExists(file)) archive("before-information04",read(file));
+    }
 
     private void archive(String name,byte[] bytes) throws IOException {
         Path path = file.resolveSibling("utopia-market."+name+".json");
@@ -222,7 +225,7 @@ final class MarketStore {
             if (!fields.has("passiveTick")) fields.addProperty("passiveTick",0);
         }
         var orders = ledger.orders();
-        try { LogisticsLedger.validate(orders); Market.validateUsed(ledger); }
+        try { LogisticsLedger.validate(orders); Market.validateUsed(ledger); InfoStats.validate(orders); }
         catch (RuntimeException ex) { throw new IOException("Invalid logistics ledger",ex); }
         for (var entry : orders.entrySet()) {
             String key = entry.getKey();

@@ -32,7 +32,7 @@ final class TabletPrototypeScreen extends Screen {
 
     @Override
     public void tick() {
-        if (minecraft.getConnection()!=null) PeoplePanel.retryRoster();
+        if (minecraft.getConnection()!=null) { PeoplePanel.retryRoster(); map.panel.marketTick(); }
         if (minecraft.player != null && minecraft.level != null) map.tick(minecraft.level, minecraft.player);
     }
 

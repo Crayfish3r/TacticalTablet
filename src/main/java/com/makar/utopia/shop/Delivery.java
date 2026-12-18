@@ -285,7 +285,8 @@ final class Delivery {
     static boolean sale(ServerPlayer p,Shop.Station station,int slot,ItemStack sold,ItemStack rest,long balance,int expectedStock) {
         if (Market.tag(ShopCatalog.match(station,sold)))
             return TransactionService.commit(p,Map.of(slot,rest),balance,null,null).ok();
-        var trade=new Market.Change(station,ShopCatalog.match(station,sold),sold.getCount()-rest.getCount(),expectedStock,sold,null);
+        var trade=new Market.Change(station,ShopCatalog.match(station,sold),sold.getCount()-rest.getCount(),expectedStock,sold,null,
+                balance-PlayerWallet.balance(p));
         if (station!=HILL || !portSale(p,sold))
             return TransactionService.commit(p,Map.of(slot,rest),balance,null,trade).ok();
         var j=PlayerWallet.journal(p).copy();

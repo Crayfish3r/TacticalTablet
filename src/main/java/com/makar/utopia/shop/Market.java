@@ -31,7 +31,10 @@ public final class Market {
             return persisted.hasUUID(PlayerWallet.TX) && persisted.getUUID(PlayerWallet.TX).equals(token)?next:previous;
         }
     }
-    record Change(Shop.Station owner,ShopCatalog.Product product,int units,int expectedStock,ItemStack source,String lotId) {
+    record Change(Shop.Station owner,ShopCatalog.Product product,int units,int expectedStock,ItemStack source,String lotId,long payment) {
+        Change(Shop.Station owner,ShopCatalog.Product product,int units,int expectedStock,ItemStack source,String lotId) {
+            this(owner,product,units,expectedStock,source,lotId,-1);
+        }
         Change(Shop.Station owner,ShopCatalog.Product product,int units,int expectedStock) { this(owner,product,units,expectedStock,null,null); }
         Change(Shop.Station owner,ShopCatalog.Product product,int units) { this(owner,product,units,-1); }
     }
@@ -97,6 +100,9 @@ public final class Market {
     private static MarketConfig config;
     private static LogisticsConfig logistics;
     private static long nextLogisticsAt=Long.MAX_VALUE,retryLogisticsAt;
+    private static long nextInfoAt=Long.MAX_VALUE;
+    private static Ledger infoCacheState;
+    private static final Map<Shop.Station,EconomyNetwork.Brief> infoCache=new EnumMap<>(Shop.Station.class);
     private static final Map<Shop.Station,List<ShopCatalog.Product>> catalogs=new EnumMap<>(Shop.Station.class);
     private static final Map<Shop.Station,Set<ShopCatalog.Product>> specialOnly=new EnumMap<>(Shop.Station.class);
     private static final Map<String,List<ShopCatalog.Product>> offersByKey=new HashMap<>();
@@ -197,7 +203,15 @@ public final class Market {
                 }
             }
             validateLogistics(state);
+            if (!InfoStats.active(state.orders)) {
+                store.archiveBeforeInformation();
+                InfoStats.initialize(state.orders,now);
+                changed=true;
+            }
+            changed|=sampleInfo(state,now);
+            InfoStats.validate(state.orders);
             if (changed) store.write(new Prepared(null,state,null,null),null);
+            nextInfoAt=InfoStats.nextSample(now);
             UsedItems.clear();
             retryLogisticsAt=0;
             rearm();
@@ -351,6 +365,91 @@ public final class Market {
             retryLogisticsAt=now+10000;
             PlayerWallet.reportFailure("Cannot commit logistics delivery",ex);
         } finally { committing=false; }
+    }
+
+    /** One canonical, public offer per SKU. Special/personal offers stay private. */
+    private static List<ShopCatalog.Product> infoProducts(Shop.Station station) {
+        var result=new ArrayList<ShopCatalog.Product>(); var seen=new HashSet<String>();
+        for (var item:catalog(station)) {
+            if (Safes.product(item) || !permitted(station,item,false) || !seen.add(key(station,item))) continue;
+            result.add(item);
+        }
+        return result;
+    }
+    private static long infoAsk(Ledger ledger,Shop.Station station,ShopCatalog.Product item,long now) {
+        return EconomyMath.ask(item.buyCents(),owned(ledger,station,item,now),policy(station,item).normal(),0,config.rates);
+    }
+    private static boolean sampleInfo(Ledger ledger,long now) {
+        if (!InfoStats.due(ledger.orders,now)) return false;
+        var quotes=new TreeMap<String,Long>();
+        for (var station:Shop.Station.values()) {
+            if (station==Shop.Station.EDIK) continue;
+            for (var item:infoProducts(station)) {
+                String k=key(station,item);
+                if (resaleKeys.contains(k) && owned(ledger,station,item,now)==0) continue;
+                quotes.put(InfoStats.quoteKey(k,item.quantity()),infoAsk(ledger,station,item,now));
+            }
+        }
+        return InfoStats.sample(ledger.orders,now,quotes);
+    }
+    /** A single bounded snapshot at each two-hour boundary. No writes on requests. */
+    static void infoTick() {
+        long now=System.currentTimeMillis();
+        if (state==null || committing || now<nextInfoAt) return;
+        committing=true;
+        try {
+            var next=state.copy();
+            if (sampleInfo(next,now)) {
+                InfoStats.validate(next.orders);
+                store.write(new Prepared(null,next,null,null),null);
+                state=next;
+            }
+            nextInfoAt=InfoStats.nextSample(now);
+        } catch (IOException|RuntimeException ex) {
+            nextInfoAt=now+60000;
+            PlayerWallet.reportFailure("Cannot commit economy price observation",ex);
+        } finally { committing=false; }
+    }
+    static EconomyNetwork.Brief infoBrief(Shop.Station station,long nonce) {
+        if (state==null || station==Shop.Station.EDIK) return null;
+        long now=System.currentTimeMillis();
+        if (infoCacheState!=state) { infoCache.clear(); infoCacheState=state; }
+        var cached=infoCache.get(station);
+        if (cached!=null && now>=cached.at() && now-cached.at()<2000)
+            return new EconomyNetwork.Brief(station.ordinal(),nonce,cached.at(),cached.since(),cached.rows());
+        var rows=new ArrayList<EconomyNetwork.Row>();
+        for (var item:infoProducts(station)) {
+            String k=key(station,item);
+            var price=offer(station,item,0);
+            int shelf=quantity(state,station,item,now), normal=policy(station,item).normal(), cap=capacity(station,item);
+            if (price.resale() && shelf==0 && price.pending()==0) continue;
+            var sample=item.newStack();
+            var quote=ShopCatalog.quote(station,sample);
+            int owned=owned(state,station,item,now);
+            long bid=quote!=null && quote.restriction()==ShopMenu.Result.NONE && quote.cents()>0 && owned<cap
+                    ?marginal(quote.cents(),owned,normal,offersByKey.get(k)):0;
+            String label=item.variant().isEmpty()?sample.getItem().getDescriptionId():name(item);
+            var history=InfoStats.history(state.orders,InfoStats.quoteKey(k,item.quantity()),now).stream()
+                    .map(p->new EconomyNetwork.Point(p.at(),p.cents())).toList();
+            rows.add(new EconomyNetwork.Row(k,label,item.quantity(),shelf,price.units(),shelf-price.units(),price.pending(),normal,cap,
+                    price.planned(),price.intakeMinutes(),price.supplyMinutes(),price.delayed(),price.resale(),price.cents(),Math.max(0,bid),history));
+        }
+        rows.sort(Comparator.comparingLong((EconomyNetwork.Row r)->1000L*r.shelf()/r.normal()).thenComparing(EconomyNetwork.Row::sku));
+        var brief=new EconomyNetwork.Brief(station.ordinal(),nonce,now,InfoStats.since(state.orders),rows);
+        infoCache.put(station,brief); return brief;
+    }
+    static long infoSince() { return state==null?0:InfoStats.since(state.orders); }
+    static InfoStats.Cash infoCash() { return InfoStats.cash(state.orders); }
+    static InfoStats.Cash infoRecent() { return InfoStats.recent(state.orders,System.currentTimeMillis()); }
+    static InfoStats.Trade infoTrade(Shop.Station station) { return InfoStats.trade(state.orders,station.name()); }
+    static Map<String,InfoStats.Trade> infoItems(Shop.Station station) { return InfoStats.items(state.orders,station.name()); }
+    static String infoAudit() {
+        if (state==null) return "Market unavailable";
+        validateLogistics(state); InfoStats.validate(state.orders);
+        long ready=state.used.values().stream().filter(UsedStock.Lot::ready).count();
+        long pending=0;
+        for (String k:offersByKey.keySet()) pending+=LogisticsLedger.pending(state.orders,k);
+        return "SKU: "+offersByKey.size()+"; on intake: "+pending+"; exact lots: "+state.used.size()+" (ready "+ready+"); invariants OK";
     }
 
     static boolean tag(ShopCatalog.Product p) {
@@ -573,10 +672,12 @@ public final class Market {
                                  Change trade,List<Shop.Station> missed,Shop.Station delivery) {
         var before=PlayerWallet.journal(p);
         if (balance<0) return Result.BALANCE_LIMIT;
-        if (journal==null && trade==null && missed.isEmpty()) return PlayerWallet.persist(p,changes,balance,null,null);
+        long beforeBalance=PlayerWallet.balance(p);
+        if (journal==null && trade==null && missed.isEmpty() && delivery==null && balance==beforeBalance)
+            return PlayerWallet.persist(p,changes,balance,null,null);
         var next=state.copy();
         long now=System.currentTimeMillis();
-        boolean modified=trade!=null;
+        boolean modified=trade!=null || balance!=beforeBalance;
         if (trade!=null) {
             String k=key(trade.owner,trade.product);
             if (offersByKey.containsKey(k)) {
@@ -689,6 +790,10 @@ public final class Market {
         }
         for (var station:missed) modified|=missedContract(next,station,now);
         if (!modified) return PlayerWallet.persist(p,changes,balance,journal,null);
+        // Record only in the candidate ledger. Recovery selects it iff the wallet save commits.
+        InfoStats.cash(next.orders,beforeBalance,balance,now);
+        if (trade!=null && trade.payment>=0)
+            InfoStats.trade(next.orders,trade.owner.name(),key(trade.owner,trade.product),trade.units,trade.payment,now);
         var tx=UUID.randomUUID();
         try {
             validateLogistics(next);
@@ -711,6 +816,7 @@ public final class Market {
         store=null;
         products.clear(); catalogs.clear(); specialOnly.clear(); offersByKey.clear(); resaleKeys.clear();
         policies.clear(); capacities.clear(); config=null; logistics=null; UsedItems.clear();
+        nextInfoAt=Long.MAX_VALUE; infoCache.clear(); infoCacheState=null;
         nextLogisticsAt=Long.MAX_VALUE; retryLogisticsAt=0;
     }
     private Market() {}

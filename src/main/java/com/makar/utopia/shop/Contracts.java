@@ -78,7 +78,7 @@ public final class Contracts {
 
     @SubscribeEvent
     public static void logistics(TickEvent.ServerTickEvent e) {
-        if (e.phase==TickEvent.Phase.END) Market.logisticsTick();
+        if (e.phase==TickEvent.Phase.END) { Market.logisticsTick(); Market.infoTick(); }
     }
 
     @SubscribeEvent
@@ -476,12 +476,13 @@ public final class Contracts {
         return purchase(p,trader,product,plan,balance,-1);
     }
     static boolean purchase(ServerPlayer p, Shop.Station trader, ShopCatalog.Product product, InventoryPlan plan, long balance,int expectedStock) {
-        return purchase(p,trader,product,plan,balance,new Market.Change(trader,product,-product.quantity(),expectedStock),product.quantity());
+        return purchase(p,trader,product,plan,balance,new Market.Change(trader,product,-product.quantity(),expectedStock,null,null,
+                PlayerWallet.balance(p)-balance),product.quantity());
     }
     static boolean purchaseUsed(ServerPlayer p,Shop.Station trader,Market.UsedOffer offer,InventoryPlan plan,long balance) {
         int units=offer.lot().units();
         return purchase(p,trader,offer.product(),plan,balance,
-                new Market.Change(trader,offer.product(),-units,offer.shelf(),null,offer.id()),units);
+                new Market.Change(trader,offer.product(),-units,offer.shelf(),null,offer.id(),offer.cents()),units);
     }
     private static boolean purchase(ServerPlayer p,Shop.Station trader,ShopCatalog.Product product,InventoryPlan plan,long balance,Market.Change trade,int units) {
         if (!eligible(p) || PlayerWallet.journal(p).getCompound("active").isEmpty())
