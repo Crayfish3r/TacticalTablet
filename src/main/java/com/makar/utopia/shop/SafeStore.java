@@ -103,6 +103,24 @@ final class SafeStore {
     private static CompoundTag record(Map<Key,Safe> next) {
         var tag=new CompoundTag(); tag.putInt("version",VERSION); tag.put("next",encode(next)); return tag;
     }
+    /** Stage 02: stable candidate only, with the original v2 codec and validator. */
+    static byte[] stage02Checkpoint(Map<Key,Safe> next) throws IOException {
+        var root=record(next);
+        var restored=decode(root.getList("next",Tag.TAG_COMPOUND),SIZE);
+        if(!restored.keySet().equals(next.keySet())) throw new IOException("Safe key round-trip failed");
+        for(var entry:next.entrySet()) {
+            Safe before=entry.getValue(), after=restored.get(entry.getKey());
+            for(int i=0;i<SIZE;i++) {
+                if(!before.items().get(i).save(new CompoundTag()).equals(after.items().get(i).save(new CompoundTag())))
+                    throw new IOException("Lossy safe item serialization");
+            }
+        }
+        var bytes=new ByteArrayOutputStream();
+        NbtIo.writeCompressed(root,bytes);
+        if(bytes.size()>MAX_BYTES) throw new IOException("Safe store size limit");
+        return bytes.toByteArray();
+    }
+
     private void write(CompoundTag root) throws IOException {
         var bytes=new ByteArrayOutputStream();
         long perfCompress = Performance.Time.SAFE_COMPRESS.start();

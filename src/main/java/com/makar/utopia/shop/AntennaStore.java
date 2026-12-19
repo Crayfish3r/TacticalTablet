@@ -96,6 +96,14 @@ final class AntennaStore {
         current=next;
     }
 
+    /** Stage 02: stable candidate only; do not checkpoint the live store here. */
+    static byte[] stage02Checkpoint(Snapshot next) throws IOException {
+        next.validate();
+        byte[] bytes=JSON.toJson(new Record(1,null,next,null,null,null)).getBytes(StandardCharsets.UTF_8);
+        if(bytes.length>LIMIT) throw new IOException("Antenna journal exceeds storage limit");
+        return bytes;
+    }
+
     private void write(Record record) throws IOException {
         try {
             record.next().validate();

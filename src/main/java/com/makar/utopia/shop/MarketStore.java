@@ -168,6 +168,23 @@ final class MarketStore {
         if (Files.notExists(path)) DurableFiles.write(path,bytes);
     }
 
+    /** Stage 02: stable candidate only; the transaction WAL owns publication. */
+    byte[] stage02Checkpoint(Ledger next, UUID actor, UUID prior, UUID transaction) throws IOException {
+        if(actor==null || transaction==null || transaction.equals(new UUID(0,0)) || !consistent(actor,prior))
+            throw new IOException("Market candidate receipt conflict");
+        var record=new Prepared(null,next,null,null);
+        var root=JSON.toJsonTree(record).getAsJsonObject();
+        validate(next,root.getAsJsonObject("next"));
+        require(JSON.toJsonTree(JSON.fromJson(root,Prepared.class)).equals(root));
+        var markers=new JsonObject();
+        tokens.forEach((id,token)->markers.addProperty(id.toString(),Objects.toString(token,"")));
+        markers.addProperty(actor.toString(),transaction.toString());
+        root.add("walletTokens",markers);
+        byte[] bytes=JSON.toJson(root).getBytes(StandardCharsets.UTF_8);
+        if(bytes.length>LIMIT) throw new IOException("Market exceeds storage limit");
+        return bytes;
+    }
+
     boolean consistent(UUID player,UUID token) {
         return Objects.equals(tokens.get(player),token);
     }
