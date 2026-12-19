@@ -48,6 +48,11 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
     @Override
     public InteractionResult use(BlockState state, Level level, BlockPos pos, Player player,
                                  InteractionHand hand, BlockHitResult hit) {
+        if (state.is(Utopia.INCIDENT_CRATE.get()) && player instanceof ServerPlayer p
+                && !com.makar.utopia.shop.NewPlayerExperience.canStart(p)) {
+            com.makar.utopia.shop.NewPlayerExperience.hint(p,com.makar.utopia.shop.NewPlayerExperience.LOCKED);
+            return InteractionResult.CONSUME;
+        }
         if (state.is(Utopia.INCIDENT_CRATE.get()) && state.getValue(LID)==Lid.CLOSED && level instanceof ServerLevel server
                 && !Incidents.unlocked(server,pos)) {
             player.displayClientMessage(net.minecraft.network.chat.Component.literal("Ящик закрыт. Доступен после зачистки, пока идёт сбор добычи"),true);

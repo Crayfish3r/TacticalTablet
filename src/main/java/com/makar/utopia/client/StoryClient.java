@@ -7,6 +7,9 @@ import com.makar.utopia.shop.Shop;
 import com.makar.utopia.shop.StoryNetwork;
 import com.makar.utopia.shop.Waypoints.Pin;
 import com.makar.utopia.tutorial.StoryRules.Phase;
+import com.makar.utopia.tutorial.NewPlayerRules;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import java.util.UUID;
 import com.makar.utopia.tutorial.StoryRules.Point;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
@@ -40,17 +43,33 @@ public final class StoryClient {
     private static FallingCrateEntity model;
     private static MultiBufferSource.BufferSource privateBuffers;
     private static long received, nextRequest, warningUntil;
+    private static long nextCompletionAck, safeAfter, chapterAccentUntil;
+    private static int completedChapter;
+    private static final UUID NONE=new UUID(0,0);
+    private static UUID confirmedCompletion=NONE,lastRadioToken=NONE;
     private StoryClient() {}
     public static void accept(StoryNetwork.Snapshot packet) {
         var mc=Minecraft.getInstance();
         if (mc.level==null || mc.player==null || !packet.dimension().equals(mc.level.dimension().location().toString())) return;
         context(mc);
         if (state!=null && !state.warned() && packet.warned()) warningUntil=Util.getMillis()+12_000;
+        if (state!=null) {
+            int oldChapter=NewPlayerRules.chapter(state.phase()),chapter=NewPlayerRules.chapter(packet.phase());
+            if (!NONE.equals(packet.completion()) && NONE.equals(state.completion()))
+                sound(Utopia.NOTICE.get(),0.75f,0.30f);
+            else if (oldChapter>0 && chapter>oldChapter) {
+                completedChapter=chapter-1; chapterAccentUntil=Util.getMillis()+2500;
+                sound(Utopia.NOTICE.get(),0.85f,0.28f);
+            } else if (state.phase()==Phase.RADIO && packet.phase()==Phase.WHISKEY_READY)
+                sound(Utopia.BEEP.get(),0.9f,0.24f);
+        }
+        if (!packet.completion().equals(confirmedCompletion)) { confirmedCompletion=NONE; nextCompletionAck=0; }
         state=packet; received=Util.getMillis();
     }
     private static void context(Minecraft mc) {
         if (level!=mc.level || player!=mc.player) {
             level=mc.level; player=mc.player; state=null; model=null; nextRequest=received=warningUntil=0;
+            confirmedCompletion=NONE; nextCompletionAck=safeAfter=chapterAccentUntil=0; completedChapter=0;
         }
     }
     private static boolean valid(Minecraft mc) {
@@ -59,6 +78,26 @@ public final class StoryClient {
     }
     private static Phase phase() { return state==null?Phase.LEGACY:state.phase(); }
     static boolean active() { return state!=null && phase().active(); }
+    static boolean onboarding() { return ready(Minecraft.getInstance()) && state.onboarding(); }
+    static boolean warning() { return phase()==Phase.PARCEL && Util.getMillis()<warningUntil; }
+    static int chapter() { return NewPlayerRules.chapter(phase()); }
+    static String chapterCaption() { return Util.getMillis()<chapterAccentUntil?"ГЛАВА "+completedChapter+" ЗАВЕРШЕНА":"СЮЖЕТ"; }
+    private static void sound(net.minecraft.sounds.SoundEvent sound,float pitch,float volume) {
+        Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(sound,pitch,volume));
+    }
+    public static void radioShown(UUID token) {
+        if (!ready(Minecraft.getInstance()) || phase()!=Phase.RADIO || !state.token().equals(token) || token.equals(lastRadioToken)) return;
+        lastRadioToken=token; sound(Utopia.SCAN.get(),0.9f,0.35f);
+    }
+    static boolean completionValid(UUID token) {
+        return ready(Minecraft.getInstance()) && !NONE.equals(token) && token.equals(state.completion());
+    }
+    static void confirmCompletion(UUID token) {
+        if (!completionValid(token)) return;
+        confirmedCompletion=token;
+        nextCompletionAck=Util.getMillis()+5000;
+        StoryNetwork.confirmCompletion(token);
+    }
     static boolean training() { return state!=null && phase()==Phase.TRAIN; }
     private static boolean ready(Minecraft mc) { return valid(mc) && state!=null && level==mc.level && player==mc.player && !SpawnCurtain.active(); }
     @SubscribeEvent public static void tick(TickEvent.ClientTickEvent e) {
@@ -67,9 +106,21 @@ public final class StoryClient {
         if (!valid(mc) || SpawnCurtain.active()) return;
         long now=Util.getMillis();
         if (state==null && now>=nextRequest) { nextRequest=now+5_000; StoryNetwork.request(); }
+        if (mc.player.hurtTime>0) safeAfter=now+3000;
+        if (state==null || NONE.equals(state.completion())) return;
+        if (state.completion().equals(confirmedCompletion)) {
+            if (now>=nextCompletionAck) { nextCompletionAck=now+5000; StoryNetwork.confirmCompletion(confirmedCompletion); }
+            return;
+        }
+        if (ready(mc) && now>=safeAfter && mc.screen==null && mc.isWindowActive() && !mc.options.hideGui
+                && !mc.player.isUsingItem() && mc.player.containerMenu==mc.player.inventoryMenu
+                && mc.player.inventoryMenu.getCarried().isEmpty() && mc.getWindow().getGuiScaledHeight()>=110
+                && mc.getWindow().getGuiScaledWidth()>=180)
+            mc.setScreen(new StoryCompletionScreen(state.completion()));
     }
     @SubscribeEvent public static void logout(ClientPlayerNetworkEvent.LoggingOut e) {
         state=null; level=null; player=null; model=null; nextRequest=received=warningUntil=0;
+        confirmedCompletion=NONE; nextCompletionAck=safeAfter=chapterAccentUntil=0; completedChapter=0;
     }
     private static Point station(Shop.Station station) { var at=station.position(); return new Point(at.getX(),at.getY(),at.getZ()); }
     private static Point target(Phase phase) {

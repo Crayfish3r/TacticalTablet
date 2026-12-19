@@ -506,7 +506,7 @@ public final class Market {
     }
 
     public static void participation(ServerPlayer player,Shop.Station owner) {
-        if (!PlayerWallet.initialize(player)) return;
+        if (!NewPlayerExperience.canStart(player) || !PlayerWallet.initialize(player)) return;
         var journal=TransactionService.journal(player);
         TransactionService.reputation(journal,owner.name(),1);
         if (TransactionService.commit(player,Map.of(),PlayerWallet.balance(player),journal,null).ok())

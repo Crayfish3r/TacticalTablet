@@ -4,6 +4,9 @@ import com.makar.utopia.Utopia;
 import com.makar.utopia.crate.CrateDrops;
 import com.makar.utopia.network.MapNetwork;
 import com.makar.utopia.survival.Supplies;
+import com.makar.utopia.shop.NewPlayerExperience;
+import com.makar.utopia.tutorial.NewPlayerRules;
+import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -258,10 +261,57 @@ public final class CityBoundaries {
         }
         if (attacker != null && attacker.isCreative()) return;
         if (attacker != null && attacker != player) {
+            if (newPlayerPvp(attacker,player)) { event.setCanceled(true); return; }
             if (pvpProtected(player, zone) || pvpProtected(attacker, zoneAt(attacker))) event.setCanceled(true);
         } else if (zone.sanctuary() && attacker != player && !source.is(DamageTypes.STARVE)
                 && !source.is(DamageTypes.FALL) && !source.is(Supplies.ALCOHOL_OVERDOSE)) {
             event.setCanceled(true);
+        }
+    }
+
+    private static boolean newPlayerPvp(ServerPlayer attacker,ServerPlayer victim) {
+        if (attacker==victim || attacker.isCreative() || victim.isCreative()) return false;
+        if (!NewPlayerRules.pvpBlocked(NewPlayerExperience.protectedPlayer(attacker),NewPlayerExperience.protectedPlayer(victim))) return false;
+        NewPlayerExperience.hint(attacker,NewPlayerExperience.PROTECTED);
+        return true;
+    }
+
+    private static boolean tacticalNpc(Entity entity) {
+        if (NewPlayerNpcCompat.isNpc(entity)) return true;
+        if (entity instanceof Projectile projectile) return NewPlayerNpcCompat.isNpc(projectile.getOwner());
+        return entity instanceof OwnableEntity owned && NewPlayerNpcCompat.isNpc(owned.getOwner());
+    }
+
+    @SubscribeEvent(priority=EventPriority.HIGHEST)
+    public static void incidentAttack(LivingAttackEvent event) {
+        if (runningAdminDamage || event.getSource().is(DamageTypes.GENERIC_KILL)
+                || !(event.getEntity().level() instanceof ServerLevel level) || !isLesetsk(level)
+                || !Incidents.eventNpc(event.getEntity())) return;
+        var source=event.getSource();
+        ServerPlayer attacker=playerOwner(source.getEntity());
+        if (attacker==null) attacker=playerOwner(source.getDirectEntity());
+        if (attacker!=null && !attacker.isCreative() && !NewPlayerExperience.canStart(attacker)) {
+            event.setCanceled(true); NewPlayerExperience.hint(attacker,NewPlayerExperience.LOCKED);
+        }
+    }
+
+    @SubscribeEvent(priority=EventPriority.HIGHEST)
+    public static void onboardingHurt(LivingHurtEvent event) {
+        if (runningAdminDamage || event.getSource().is(DamageTypes.GENERIC_KILL)
+                || !(event.getEntity().level() instanceof ServerLevel level) || !isLesetsk(level)) return;
+        var source=event.getSource();
+        ServerPlayer attacker=playerOwner(source.getEntity());
+        if (attacker==null) attacker=playerOwner(source.getDirectEntity());
+        if (event.getEntity() instanceof ServerPlayer victim) {
+            if (attacker!=null && newPlayerPvp(attacker,victim)) { event.setCanceled(true); return; }
+            if (attacker==null && (tacticalNpc(source.getEntity()) || tacticalNpc(source.getDirectEntity()))
+                    && NewPlayerExperience.protectedPlayer(victim))
+                event.setAmount(NewPlayerRules.npcDamage(event.getAmount(),true));
+        } else if (attacker!=null && !attacker.isCreative() && NewPlayerNpcCompat.isNpc(event.getEntity())) {
+            if (Incidents.eventNpc(event.getEntity()) && !NewPlayerExperience.canStart(attacker)) {
+                event.setCanceled(true); NewPlayerExperience.hint(attacker,NewPlayerExperience.LOCKED);
+            } else if (NewPlayerExperience.protectedPlayer(attacker))
+                event.setAmount(NewPlayerRules.npcDamage(event.getAmount(),true));
         }
     }
 

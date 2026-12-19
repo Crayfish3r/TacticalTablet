@@ -6,7 +6,8 @@
   "mixins": [
     "ParCoolLearningMixin",
     "ParCoolUnlockMixin",
-    "AdvancementAnnouncementMixin"
+    "AdvancementAnnouncementMixin",
+    "IncidentDropMergeMixin"
   ],
   "client": [
     "RecipeBookMixin",

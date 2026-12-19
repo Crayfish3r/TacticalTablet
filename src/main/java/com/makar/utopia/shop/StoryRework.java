@@ -319,6 +319,7 @@ public final class StoryRework {
             case MARKET -> Delivery.reward(j,"utopia:energy_drink",1);
             case FREE -> Delivery.move(j,Stage.CACHE);
         }
+        NewPlayerExperience.markCompletion(j);
         // Same pending reward handling as Delivery; the consumed/retained bottle is in the same inventory plan.
         if (!Delivery.grant(p,j,side.cash,side==Side.FREE?"Бутылка остаётся у тебя • Личный тайник":"Выбор сделан • "+side.title,plan)) return false;
         sync(p,false); TutorialService.sync(p); return true;
@@ -400,10 +401,12 @@ public final class StoryRework {
             remaining=(int)Math.max(0,Math.min(DROP_TICKS,r.landTick-p.serverLevel().getGameTime()))*50;
         } else if (phase.opening()) remaining=StoryRules.remaining(System.currentTimeMillis(),data(j).getLong("openAt"),OPEN_MS);
         UUID token=data(j).hasUUID("token")?data(j).getUUID("token"):ZERO;
-        var packet=new StoryNetwork.Snapshot(p.level().dimension().location().toString(),phase,token,remaining,data(j).getBoolean("bandits"));
+        var packet=new StoryNetwork.Snapshot(p.level().dimension().location().toString(),phase,token,remaining,data(j).getBoolean("bandits"),
+                NewPlayerExperience.training(j),NewPlayerExperience.completion(j));
         var old=r.sent;
         // Timer changes alone never produce traffic; on reconnect/request send remaining time.
         if (force || old==null || old.phase()!=packet.phase() || !old.token().equals(packet.token()) || old.warned()!=packet.warned()
+                || old.onboarding()!=packet.onboarding() || !old.completion().equals(packet.completion())
                 || !old.dimension().equals(packet.dimension())) { StoryNetwork.send(p,packet); r.sent=packet; }
     }
     static void tick(ServerPlayer p,long now) {

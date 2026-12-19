@@ -19,6 +19,7 @@ public final class Shipment {
     static void hint(ServerPlayer p,String text) { p.displayClientMessage(Component.literal(text),true); }
 
     public static boolean take(ServerPlayer p,UUID run,int slot,boolean pry) {
+        if (!NewPlayerExperience.canStart(p)) { NewPlayerExperience.hint(p,NewPlayerExperience.LOCKED); return false; }
         if (!PlayerWallet.initialize(p)) return false;
         int n=carried(p);
         if (!pry && !FieldRules.canCarry(n)) { hint(p,"Уже 3/3 • Отнесите груз Бодяну"); return false; }

@@ -213,9 +213,13 @@ public final class ContractPanel {
             int y=21+rows()*22*scroll/cards.size();
             g.fill(split()-3,y,split()-1,y+rows()*22*rows()/cards.size(),GOLD);
         }
-        if (c==null) text(g,filter==0 ? "Работу выдают лично. См. «Доступные»" : "Здесь пока пусто",9,36,w-18,MUTED);
+        if (c==null && filter==1 && StoryClient.onboarding()) {
+            var lines=font().split(Component.literal("Дополнительные контракты станут доступны после завершения вступительной истории."),Math.max(1,w-18));
+            for (int i=0;i<lines.size() && 36+i*10<h-12;i++) g.drawString(font(),lines.get(i),9,36+i*10,MUTED,false);
+        } else if (c==null) text(g,filter==0 ? "Работу выдают лично. См. «Доступные»" : "Здесь пока пусто",9,36,w-18,MUTED);
         else details(g,c);
         if (Util.getMillis()<timeout) text(g,notice.replace('\n',' '),3,h-10,w-5,noticeColor);
+        else if (filter==1 && StoryClient.onboarding()) text(g,"Доп. контракты доступны после обучения",3,h-10,w-5,MUTED);
         else if (c!=null) text(g,QuestType.of(c.id()).label+"  •  "+footer(c),3,h-10,w-5,color(c));
         g.pose().popPose();
     }

@@ -50,6 +50,7 @@ public final class Contracts {
         long retryAmbulanceAt;
         long stockVerificationUntil;
         long nextSaveNotice;
+        long nextNpeHint;
         long portPaymentUntil;
         long reserveUntil;
         BlockPos portCrate;
@@ -128,6 +129,14 @@ public final class Contracts {
                 && CityBoundaries.isLesetsk(p.serverLevel());
     }
 
+    static void npeHint(ServerPlayer p,String message) {
+        var session=sessions.get(p.getUUID());
+        long now=System.currentTimeMillis();
+        if (session==null || now<session.nextNpeHint) return;
+        session.nextNpeHint=now+2000;
+        p.displayClientMessage(Component.literal(message),true);
+    }
+
     private static boolean tablet(ServerPlayer p) {
         return People.viewing(p);
     }
@@ -189,6 +198,7 @@ public final class Contracts {
     }
 
     static boolean accept(ServerPlayer p,CompoundTag journal, Job job, long now) {
+        if (!NewPlayerExperience.canStart(journal)) return false;
         var active = journal.getCompound("active");
         var run = new CompoundTag();
         ContractAttempt.ensure(run);
@@ -322,6 +332,7 @@ public final class Contracts {
         var run = active.getCompound(job.id());
         var plan = new InventoryPlan(p.getInventory());
         if (request.action() == Action.TAKE) {
+            if (!NewPlayerExperience.canStart(journal)) { npeHint(p,NewPlayerExperience.LOCKED); return; }
             if (active.contains(job.id()) || !offered(journal,job,s)) { sync(p,""); return; }
             if (ContractMechanics.personalSlots(journal) >= 3) { error(p,"Уже взято три контракта"); return; }
             if (ContractBook.FIELD.contains(job.id()) && FieldWork.busy(active)) {
@@ -847,11 +858,12 @@ public final class Contracts {
         TrustTasks.cards(journal,cards);
         FieldWork.broadcast(cards,journal,now);
         RefugeeQuest.cards(p,journal,cards,now);
+        boolean unlocked=NewPlayerExperience.canStart(journal);
         for (Job job : book.jobs()) {
             if (job.story()) continue;
             boolean running = active.contains(job.id()) && !expired(job,active.getCompound(job.id()),now);
             boolean done = !running && completed(journal,job,session.period);
-            if (running || done || offered(journal,job,session))
+            if (running || done || unlocked && offered(journal,job,session))
                 cards.add(ContractCards.card(p,journal,job,done,running,now));
         }
         Performance.Snapshot.CONTRACTS.built();

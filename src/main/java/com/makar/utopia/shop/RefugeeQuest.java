@@ -70,7 +70,7 @@ final class RefugeeQuest {
     static boolean busy(CompoundTag journal) { return active(run(journal)); }
     static boolean trackable(CompoundTag journal,String id) { return ID.equals(id) && active(run(journal)); }
     private static boolean idle(ServerPlayer p,CompoundTag j,long now) {
-        return j.getCompound("active").isEmpty() && !Delivery.stage(j).timed()
+        return NewPlayerExperience.canStart(j) && j.getCompound("active").isEmpty() && !Delivery.stage(j).timed()
                 && !TrustStory.state(j).running() && !Incidents.refugeeBusy(p.serverLevel())
                 && FieldWork.event(now)==0 && !p.isCreative() && !p.isSpectator()
                 && ContractBook.level(j.getInt("rep_MEDICAL"))>=1;
@@ -174,6 +174,7 @@ final class RefugeeQuest {
     }
 
     private static boolean createOffer(ServerPlayer p,long now) {
+        if (!NewPlayerExperience.canStart(p)) return false;
         var next=TransactionService.journal(p);
         var offer=new CompoundTag();
         UUID id=ContractAttempt.ensure(offer);
@@ -402,6 +403,7 @@ final class RefugeeQuest {
         boolean city=CityBoundaries.isLesetsk(p.serverLevel());
         if (!Contracts.eligible(p)) problems.add("Contracts.eligible=false (Лесецк, вход, живой игрок)");
         if (p.isCreative() || p.isSpectator()) problems.add("Режим Creative/Spectator");
+        if (!NewPlayerExperience.canStart(j)) problems.add(NewPlayerExperience.LOCKED);
         int rep=j.getInt("rep_MEDICAL");
         if (ContractBook.level(rep)<1) problems.add("Репутация Дока: "+rep+"/100");
         var orders=j.getCompound("active");

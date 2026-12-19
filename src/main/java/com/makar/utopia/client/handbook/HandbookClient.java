@@ -89,7 +89,7 @@ public final class HandbookClient {
         }
     }
 
-    static void notebook(GuiGraphics g, int x, int y) {
+    public static void notebook(GuiGraphics g, int x, int y) {
         g.fill(x, y, x + 10, y + 12, 0xffe3dec4);
         g.fill(x + 1, y + 1, x + 10, y + 10, 0xff687c57);
         g.fill(x + 2, y, x + 3, y + 11, 0xff354231);

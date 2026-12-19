@@ -251,7 +251,8 @@ public final class ShopMenu extends AbstractContainerMenu {
             var story=TrustStory.state(PlayerWallet.journal(owner));
             if (!oldStory.equals(story)) {
                 refreshConversation();
-                Contracts.sync(owner,TrustTasks.notice(story));
+                if (story.phase()!=TrustStory.Phase.OFFER || NewPlayerExperience.canStart(PlayerWallet.journal(owner)))
+                    Contracts.sync(owner,TrustTasks.notice(story));
             }
             FieldWork.sound(player,Math.abs(before-PlayerWallet.balance(owner))>=5000?com.makar.utopia.Utopia.LARGE:
                     request.buy()?com.makar.utopia.Utopia.TRADE:com.makar.utopia.Utopia.ALT);

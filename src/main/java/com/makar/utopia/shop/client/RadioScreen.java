@@ -20,6 +20,7 @@ final class RadioScreen extends Screen {
 
     static void open(Conversation.Page page) {
         Minecraft.getInstance().setScreen(new RadioScreen(page));
+        if (page.revision()==ShopNetwork.STORY_RADIO_REVISION) com.makar.utopia.client.StoryClient.radioShown(page.session());
     }
 
     @Override public boolean isPauseScreen() { return false; }

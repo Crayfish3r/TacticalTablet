@@ -280,6 +280,7 @@ final class Delivery {
             case MARKET -> reward(j,ENERGY,1);
             case FREE -> { }
         }
+        NewPlayerExperience.markCompletion(j);
         return grant(p,j,side.cash,side.title+" • "+side.terms());
     }
 

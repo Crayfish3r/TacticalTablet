@@ -63,14 +63,15 @@ public final class Conversation {
             if (special!=null) { topic=null; return special; }
         }
         var story=TrustStory.state(journal);
-        if (topic!=null && topic.equals(story) && story.at(station.name())) return TrustTasks.scene(story);
+        boolean trustAllowed=story.phase()!=TrustStory.Phase.OFFER || NewPlayerExperience.canStart(journal);
+        if (trustAllowed && topic!=null && topic.equals(story) && story.at(station.name())) return TrustTasks.scene(story);
         topic=null;
         var dialogue=Delivery.options(journal,station);
         if (StoryRework.active(journal) && dialogue.options().size()>=4) return dialogue;
-        if (!story.at(station.name()) && option==null) return dialogue;
+        if ((!trustAllowed || !story.at(station.name())) && option==null) return dialogue;
         var options=new ArrayList<>(dialogue.options());
         if (option!=null) options.add(option);
-        if (!story.at(station.name())) return new Delivery.Scene(dialogue.text(),options);
+        if (!trustAllowed || !story.at(station.name())) return new Delivery.Scene(dialogue.text(),options);
         var e=story.episode();
         options.add(new Delivery.Option(e.id(),switch(story.phase()) {
             case OFFER -> "Есть личное дело? • "+e.title();
@@ -146,8 +147,9 @@ public final class Conversation {
         }
         if (n<0) ambulance=false;
         if (n==-3) {
-            var story=TrustStory.state(PlayerWallet.journal(p));
-            if (!story.at(station.name())) return;
+            var journal=PlayerWallet.journal(p);
+            var story=TrustStory.state(journal);
+            if (!story.at(station.name()) || story.phase()==TrustStory.Phase.OFFER && !NewPlayerExperience.canStart(journal)) return;
             topic=story;
         } else if (n==-2) {
             topic=null;

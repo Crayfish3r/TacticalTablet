@@ -141,6 +141,13 @@ public final class Incidents {
         return center.get(0)==x && center.get(2)==z?center.get(1):null;
     }
 
+    /** Check event ownership, not the NPC name, skin or its current coordinates. */
+    public static boolean eventNpc(net.minecraft.world.entity.LivingEntity entity) {
+        var a=active;
+        return a!=null && a.level==entity.level() && (a.state.phase==Phase.FIGHT || a.state.phase==Phase.SUPPLY)
+                && NewPlayerNpcCompat.owned(entity,a.state.id);
+    }
+
     public static boolean inside(ServerLevel level,double x,double z) {
         var a=active;
         return a!=null && a.level==level && (a.state.phase==Phase.FIGHT || a.state.phase==Phase.LOOT || a.state.phase==Phase.SUPPLY)
@@ -206,6 +213,7 @@ public final class Incidents {
                     var drop=new ItemEntity(level,pos.getX()+0.25+level.random.nextDouble()*0.5,
                             pos.getY()+1.125+level.random.nextDouble()*0.5,
                             pos.getZ()+0.25+level.random.nextDouble()*0.5,item);
+                    IncidentDropAccess.mark(drop,state.id);
                     drop.setNeverPickUp();
                     staged.add(drop);
                     if (!level.addFreshEntity(drop) || drop.isRemoved()) return Claim.RETRY;
@@ -344,6 +352,7 @@ public final class Incidents {
                 || !pos.closerToCenterThan(player.position(),6) || !a.level.getBlockState(pos).is(Utopia.PINE.get())) return false;
         int slot=a.state.boxes.indexOf(pos.asLong());
         if (slot<0 || (Market.collected(a.state.id)&(1L<<slot))!=0) return false;
+        if (!NewPlayerExperience.canStart(player)) { NewPlayerExperience.hint(player,NewPlayerExperience.LOCKED); return false; }
         if (!Shipment.take(player,a.state.id,slot,pry)) return false;
         a.level.setBlockAndUpdate(pos,Utopia.PINE.get().defaultBlockState().setValue(com.makar.utopia.crate.PineCrate.OPEN,true));
         a.level.playSound(null,pos,Utopia.CRATE_OPEN_1.get(),net.minecraft.sounds.SoundSource.BLOCKS,1,1);
@@ -405,6 +414,7 @@ public final class Incidents {
         if (slot==null || !s.alive.remove(slot)) return;
         if (!a.save(s)) { s.alive.add(slot); return; }
         a.mobs.reward(e,s.id,s.site);
+        for (var drop:e.getDrops()) IncidentDropAccess.mark(drop,s.id);
         if (!s.site.shipment() && e.getSource().getEntity() instanceof ServerPlayer player && !player.isCreative())
             Market.participation(player,a.owner());
     }
@@ -493,7 +503,9 @@ public final class Incidents {
             if (inside(level,player.getX(),player.getZ())) {
                 current.add(player.getUUID());
                 if (visitors.add(player.getUUID()))
-                    player.sendSystemMessage(Component.literal("§cВнимание! В зоне происшествия разрешено PvP"));
+                    player.sendSystemMessage(Component.literal(NewPlayerExperience.protectedPlayer(player)
+                            ?"§6Участие в происшествиях станет доступно после завершения обучения"
+                            :"§cВнимание! В зоне происшествия разрешено PvP"));
             }
         }
         visitors.retainAll(current);

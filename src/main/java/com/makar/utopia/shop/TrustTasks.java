@@ -43,7 +43,8 @@ final class TrustTasks {
         var state=state(journal);
         for (var e:ALL) {
             var done=data.getBoolean(e.id());
-            if (!done && (state.phase()==Phase.WAITING || !e.equals(state.episode()))) continue;
+            if (!done && (state.phase()==Phase.WAITING || !e.equals(state.episode())
+                    || state.phase()==Phase.OFFER && !NewPlayerExperience.canStart(journal))) continue;
             var status=done?Status.DONE:switch(state.phase()) {
                 case READY -> Status.READY;
                 case ACTIVE -> Status.ACTIVE;
@@ -92,6 +93,9 @@ final class TrustTasks {
                     +Contracts.penalty(journal,Shop.Station.valueOf(episode.from()),Contracts.CANCEL_REPUTATION));
         }
         boolean accepted=action.equals("accept");
+        if (accepted && !NewPlayerExperience.canStart(journal)) {
+            NewPlayerExperience.hint(p,NewPlayerExperience.LOCKED); return false;
+        }
         boolean ok=switch(action) {
             case "accept" -> accept(journal,id,station);
             case "private","finish" -> finish(journal,id,station,action.equals("private"));

@@ -70,7 +70,7 @@ public final class AmbulanceQuest {
         if (!Contracts.eligible(p)) return null;
         long now=System.currentTimeMillis();
         if (returning(journal,now)) return HAND_IN;
-        return enabled && available(journal,now)
+        return enabled && NewPlayerExperience.canStart(journal) && available(journal,now)
                 ?new Delivery.Option(AMBULANCE,"Срочная заправка • 20 мин"):null;
     }
 
@@ -112,6 +112,7 @@ public final class AmbulanceQuest {
             }
             return;
         }
+        if (!NewPlayerExperience.canStart(next)) { NewPlayerExperience.hint(p,NewPlayerExperience.LOCKED); return; }
         if (!enabled || !available(next,now)) return;
         if (DECLINE.equals(action) && decline(next,now)) {
             TransactionService.progress(p,next,plan,"Отказ • −30 реп. Дока • +15 реп. Бодяна");

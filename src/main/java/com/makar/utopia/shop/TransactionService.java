@@ -71,7 +71,8 @@ final class TransactionService {
             var before=TrustStory.state(journal);
             TrustStory.order(journal,job.trader(),now);
             var after=TrustStory.state(journal);
-            if (!before.equals(after)) notice=TrustTasks.notice(after)+"\n"+notice;
+            if (!before.equals(after) && (after.phase()!=TrustStory.Phase.OFFER || NewPlayerExperience.canStart(journal)))
+                notice=TrustTasks.notice(after)+"\n"+notice;
         }
         var delivery=outcome.restocks?Shop.Station.valueOf(job.trader()):null;
         return progress(player,journal,plan,cents,notice,List.of(),null,delivery);

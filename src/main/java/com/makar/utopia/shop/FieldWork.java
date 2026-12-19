@@ -131,6 +131,7 @@ final class FieldWork {
         if (air==0 || journal.getCompound("active").getCompound(EVENT).getLong("event")==air) return;
         var scan=journal.getCompound(scanKey(journal,true));
         boolean pending=scan.getLong("air")==air;
+        if (!pending && !NewPlayerExperience.canStart(journal)) return;
         var point=pending?BlockPos.of(scan.getLong("at")):point(FieldRules.roof(air));
         String task=pending?(now>=scan.getLong("ready")?"Проверьте результат сигнала":"Приём сигнала"):
                 "Антенна • радиус 4 м";
@@ -140,7 +141,8 @@ final class FieldWork {
     }
     static boolean canTrack(CompoundTag journal,String id,long now) {
         long air=event(now);
-        return AD.equals(id) && air>0 && journal.getCompound("active").getCompound(EVENT).getLong("event")!=air;
+        return AD.equals(id) && air>0 && journal.getCompound("active").getCompound(EVENT).getLong("event")!=air
+                && (NewPlayerExperience.canStart(journal) || journal.getCompound(scanKey(journal,true)).getLong("air")==air);
     }
 
     static Integer markerHeight(ServerPlayer p,int x,int z) {
@@ -231,6 +233,11 @@ final class FieldWork {
                     ?FieldRules.STARTS.get(run.getInt("roofIndex")).covers(at.getX(),at.getY(),at.getZ())
                     :!id.equals(COLD) && pos.getY()>=74 && level.canSeeSky(at)
                     && "TISHINA".equals(CityBoundaries.contractArea(level,pos.getX(),pos.getZ())));
+            if (shared && !NewPlayerExperience.canStart(journal)) {
+                // Preserve an already accepted personal order on a roof also used by the broadcast.
+                if (!personal) { NewPlayerExperience.hint(p,NewPlayerExperience.LOCKED); return true; }
+                shared=false;
+            }
             String key=scanKey(journal,shared);
             if ((shared || personal) && journal.contains(key)) {
                 hint(p,"Проверьте антенну, которая уже принимает сигнал");
@@ -281,13 +288,14 @@ final class FieldWork {
     static void tick(ServerPlayer p,long now) {
         long started=Performance.Time.FIELD_WORK.start();
         try {
+            var journal=PlayerWallet.journal(p);
             long air=event(now);
+            if (!NewPlayerExperience.canStart(journal) && journal.getCompound(scanKey(journal,true)).getLong("air")!=air) air=0;
             var old=notices.put(p.getUUID(),air);
             if ((old==null && air!=0) || old!=null && old!=air) {
                 if (air!=0) sound(p,Utopia.EVENT);
                 Contracts.sync(p,air!=0?"Открытый эфир • «Тишина» • сигнал доступен всем":old==null?"":"Эфир закрыт");
             }
-            var journal=PlayerWallet.journal(p);
             if (journal.contains(SCAN) || journal.contains(BROADCAST_SCAN) || journal.contains(PERSONAL_SCAN)) {
                 updateScan(p,now,true);
                 updateScan(p,now,false);
@@ -360,6 +368,9 @@ final class FieldWork {
         if (antenna!=null && (!antenna.current(j,now) || antenna.ready()>now
                 || !Antennas.present(p.serverLevel(),antenna))) return false;
         if (id.equals(EVENT)) {
+            // A persisted and revalidated scan started before the update may finish; no new scan can start.
+            if (!NewPlayerExperience.canStart(j) && (scanKey==null || !j.contains(scanKey)
+                    || j.getCompound(scanKey).getLong("air")!=air)) return false;
             if (air==0 || air!=event(now) || active.contains(EVENT)) return false;
             var fresh=new CompoundTag();
             fresh.putLong("event",air);
