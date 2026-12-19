@@ -1,5 +1,7 @@
 package com.makar.utopia.persistence;
 
+import com.makar.utopia.Performance;
+
 import com.makar.utopia.Utopia;
 
 import java.io.IOException;
@@ -37,15 +39,23 @@ public final class DurableFiles {
     }
 
     public static void publish(Path tmp, Path destination) throws IOException {
+        Performance.Counter.FILE_PUBLISH_ATTEMPTS.inc();
         try (FileChannel output = FileChannel.open(tmp, StandardOpenOption.WRITE)) {
-            output.force(true);
+            long perfForce = Performance.Time.FILE_FORCE.start();
+            try { output.force(true); }
+            finally { Performance.Time.FILE_FORCE.end(perfForce); }
         }
-        Files.move(tmp, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        long perfMove = Performance.Time.FILE_ATOMIC_MOVE.start();
+        try { Files.move(tmp, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
+        finally { Performance.Time.FILE_ATOMIC_MOVE.end(perfMove); }
+        Performance.Counter.FILE_PUBLISH_SUCCESS.inc();
         // The rename is visible. Reporting rollback here could replay an already committed debit.
         // Some providers (notably Windows) do not expose directory fsync to Java.
         try (FileChannel dir = FileChannel.open(destination.getParent(), StandardOpenOption.READ)) {
-            dir.force(true);
+            long perfForce = Performance.Time.DIRECTORY_FORCE.start();
+            try { dir.force(true); } finally { Performance.Time.DIRECTORY_FORCE.end(perfForce); }
         } catch (IOException | RuntimeException ex) {
+            Performance.Counter.DIRECTORY_FORCE_FAILED.inc();
             if (!warned) {
                 warned = true;
                 Utopia.LOGGER.warn("Directory sync unavailable at {}. Renames may not survive power loss",

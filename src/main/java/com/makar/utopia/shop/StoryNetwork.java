@@ -1,5 +1,7 @@
 package com.makar.utopia.shop;
 
+import com.makar.utopia.Performance;
+
 import com.makar.utopia.Utopia;
 import com.makar.utopia.client.StoryClient;
 import com.makar.utopia.network.RequestLimits;
@@ -27,7 +29,7 @@ public final class StoryNetwork {
     private StoryNetwork() {}
     public static void register() {
         CHANNEL.messageBuilder(Snapshot.class,0,NetworkDirection.PLAY_TO_CLIENT)
-                .encoder((r,b)->{
+                .encoder(Performance.measurePayload(Performance.Snapshot.STORY, (r,b)->{
                     b.writeUtf(r.dimension(),128);
                     b.writeByte(r.phase().ordinal());
                     b.writeUUID(r.token());
@@ -35,7 +37,7 @@ public final class StoryNetwork {
                     b.writeBoolean(r.warned());
                     b.writeBoolean(r.onboarding());
                     b.writeUUID(r.completion());
-                })
+                }))
                 .decoder(b->{
                     var r=new Snapshot(b.readUtf(128),Phase.decode(b.readUnsignedByte()),b.readUUID(),b.readVarInt(),b.readBoolean(),b.readBoolean(),b.readUUID());
                     if (r.remaining()<0 || r.remaining()>StoryRules.DROP_TICKS*50) throw new IllegalArgumentException("Invalid story timer");
@@ -74,5 +76,5 @@ public final class StoryNetwork {
     public static void request() { CHANNEL.sendToServer(new Sync()); }
     public static void confirmCompletion(UUID token) { CHANNEL.sendToServer(new CompletionAck(token)); }
     public static void use(Phase phase,UUID token) { CHANNEL.sendToServer(new Use(phase,token)); }
-    static void send(ServerPlayer p,Snapshot packet) { CHANNEL.send(PacketDistributor.PLAYER.with(()->p),packet); }
+    static void send(ServerPlayer p,Snapshot packet) { CHANNEL.send(PacketDistributor.PLAYER.with(()->p),packet); Performance.Snapshot.STORY.sent(); }
 }

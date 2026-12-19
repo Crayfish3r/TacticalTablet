@@ -39,7 +39,7 @@ public final class ShopNetwork {
                     if (player != null && player.containerMenu instanceof ShopMenu menu) menu.handle(packet, player);
                 }).add();
         CHANNEL.messageBuilder(ShopMenu.Snapshot.class, 1, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder(ShopSnapshotCodec::encodeSnapshot).decoder(ShopSnapshotCodec::decodeSnapshot)
+                .encoder(Performance.measurePayload(Performance.Snapshot.SHOP, ShopSnapshotCodec::encodeSnapshot)).decoder(ShopSnapshotCodec::decodeSnapshot)
                 .consumerMainThread((packet, context) -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                         () -> () -> ShopClient.accept(packet))).add();
         CHANNEL.messageBuilder(Conversation.Selection.class, 2, NetworkDirection.PLAY_TO_SERVER)

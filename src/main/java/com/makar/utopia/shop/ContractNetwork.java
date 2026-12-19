@@ -47,7 +47,7 @@ public final class ContractNetwork {
                     }
                 }).add();
         CHANNEL.messageBuilder(Board.class, 1, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder(ContractNetwork::write).decoder(ContractNetwork::read)
+                .encoder(Performance.measurePayload(Performance.Snapshot.CONTRACTS, ContractNetwork::write)).decoder(ContractNetwork::read)
                 .consumerMainThread((b,c) -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                         () -> () -> ContractPanel.receive(b))).add();
     }

@@ -21,7 +21,12 @@ public final class Market {
                   Map<String,UsedStock.Lot> used) {
         Ledger(Map<String,Stock> goods,Map<String,Long> orders,long event) { this(goods,orders,event,null,null,new HashMap<>()); }
         Ledger(Map<String,Stock> goods,Map<String,Long> orders,long event,PortLease port,PressureRun pressure) { this(goods,orders,event,port,pressure,new HashMap<>()); }
-        Ledger copy() { return new Ledger(new HashMap<>(goods),new HashMap<>(orders),event,port,pressure,new HashMap<>(used)); }
+        Ledger copy() {
+            long perfStarted = Performance.Time.MARKET_LEDGER_COPY.start();
+            try {
+                return new Ledger(new HashMap<>(goods),new HashMap<>(orders),event,port,pressure,new HashMap<>(used));
+            } finally { Performance.Time.MARKET_LEDGER_COPY.end(perfStarted); }
+        }
         Ledger award(long id) { return id<=event?null:new Ledger(goods,orders,id,port,pressure,used); }
         Ledger withPort(PortLease lease) { return new Ledger(goods,orders,event,lease,pressure,used); }
         Ledger withPressure(PressureRun run) { return new Ledger(goods,orders,event,port,run,used); }
@@ -49,39 +54,44 @@ public final class Market {
     }
     static ItemStack usedStack(UsedOffer offer) { return UsedItems.forPurchase(offer.id(),offer.lot()); }
     static List<UsedOffer> usedOffers(Shop.Station station,int reputation,boolean special) {
-        if (state==null) return List.of();
-        long now=System.currentTimeMillis();
-        var result=new ArrayList<UsedOffer>();
-        for (var entry:state.used.entrySet()) {
-            var lot=entry.getValue();
-            if (!lot.ready() || !lot.sku().startsWith(station.name()+"/")) continue;
-            var offers=offersByKey.get(lot.sku());
-            if (offers==null) continue;
-            var stack=UsedItems.restore(entry.getKey(),lot);
-            if (stack.isEmpty()) continue;
-            var item=ShopCatalog.match(station,stack);
-            var quote=ShopCatalog.quote(station,stack);
-            if (item==null || !key(station,item).equals(lot.sku()) || quote==null || quote.restriction()!=ShopMenu.Result.NONE) continue;
-            int shelf=quantity(state,station,item,now),total=owned(state,station,item,now);
-            long price=Long.MAX_VALUE;
-            ShopCatalog.Product selected=null;
-            for (var product:offers) if (permitted(station,product,special)) {
-                long ask=EconomyMath.ask(product.buyCents(),total,policy(station,product).normal(),ContractBook.discount(reputation),config.rates);
-                long cost=(ask*lot.units()+product.quantity()-1)/product.quantity();
-                // The original damage-adjusted buyback is a condition proxy, not a repair.
-                if (item.sellCents()>0 && quote.cents()<item.sellCents())
-                    cost=Math.max(1,cost*quote.cents()/item.sellCents());
-                if (cost<price) { price=cost; selected=product; }
+        long perfStarted = Performance.Time.MARKET_USED_OFFERS.start();
+        try {
+            if (state==null) return List.of();
+            long now=System.currentTimeMillis();
+            var result=new ArrayList<UsedOffer>();
+            Performance.Counter.MARKET_LOTS_VISITED.add(state.used.size());
+            Performance.Gauge.MARKET_USED_LOTS.set(state.used.size());
+            for (var entry:state.used.entrySet()) {
+                var lot=entry.getValue();
+                if (!lot.ready() || !lot.sku().startsWith(station.name()+"/")) continue;
+                var offers=offersByKey.get(lot.sku());
+                if (offers==null) continue;
+                var stack=UsedItems.restore(entry.getKey(),lot);
+                if (stack.isEmpty()) continue;
+                var item=ShopCatalog.match(station,stack);
+                var quote=ShopCatalog.quote(station,stack);
+                if (item==null || !key(station,item).equals(lot.sku()) || quote==null || quote.restriction()!=ShopMenu.Result.NONE) continue;
+                int shelf=quantity(state,station,item,now),total=owned(state,station,item,now);
+                long price=Long.MAX_VALUE;
+                ShopCatalog.Product selected=null;
+                for (var product:offers) if (permitted(station,product,special)) {
+                    long ask=EconomyMath.ask(product.buyCents(),total,policy(station,product).normal(),ContractBook.discount(reputation),config.rates);
+                    long cost=(ask*lot.units()+product.quantity()-1)/product.quantity();
+                    // The original damage-adjusted buyback is a condition proxy, not a repair.
+                    if (item.sellCents()>0 && quote.cents()<item.sellCents())
+                        cost=Math.max(1,cost*quote.cents()/item.sellCents());
+                    if (cost<price) { price=cost; selected=product; }
+                }
+                if (selected==null) continue;
+                // Same-store resale after withdrawal cannot pay more than the used purchase price.
+                long refund=0;
+                for (int i=0;i<lot.units();i++) refund=Math.addExact(refund,marginal(quote.cents(),total-lot.units()+i,policy(station,item).normal(),offers));
+                long floor=UsedStock.minimumPrice(refund,config.rates.spread());
+                result.add(new UsedOffer(entry.getKey(),lot,selected,Math.max(1,Math.max(price,floor)),shelf));
             }
-            if (selected==null) continue;
-            // Same-store resale after withdrawal cannot pay more than the used purchase price.
-            long refund=0;
-            for (int i=0;i<lot.units();i++) refund=Math.addExact(refund,marginal(quote.cents(),total-lot.units()+i,policy(station,item).normal(),offers));
-            long floor=UsedStock.minimumPrice(refund,config.rates.spread());
-            result.add(new UsedOffer(entry.getKey(),lot,selected,Math.max(1,Math.max(price,floor)),shelf));
-        }
-        result.sort(Comparator.comparingLong((UsedOffer o)->o.lot().acceptedAt()).thenComparing(UsedOffer::id));
-        return List.copyOf(result);
+            result.sort(Comparator.comparingLong((UsedOffer o)->o.lot().acceptedAt()).thenComparing(UsedOffer::id));
+            return List.copyOf(result);
+        } finally { Performance.Time.MARKET_USED_OFFERS.end(perfStarted); }
     }
     private static long marginal(long base,int stock,int normal,List<ShopCatalog.Product> offers) {
         long unit=EconomyMath.bid(base,stock,normal,config.rates);
@@ -325,6 +335,10 @@ public final class Market {
     }
     /** Only the server thread invokes this. No scanning or I/O when no deadline is due. */
     static void logisticsTick() {
+        if (Performance.enabled() && state!=null) {
+            Performance.Gauge.MARKET_USED_LOTS.set(state.used.size());
+            if (store!=null) store.samplePerformance();
+        }
         long now=System.currentTimeMillis();
         if (state==null || committing || now<nextLogisticsAt || now<retryLogisticsAt) return;
         committing=true;

@@ -39,11 +39,14 @@ final class MarketStore {
     }
 
     private static String digest(byte[] bytes) {
+        long perfStarted = Performance.Time.MARKET_HASH.start();
         try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        } catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException(ex);
-        }
+            try {
+                return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+            } catch (NoSuchAlgorithmException ex) {
+                throw new IllegalStateException(ex);
+            }
+        } finally { Performance.Time.MARKET_HASH.end(perfStarted); }
     }
 
     private static byte[] read(Path path) throws IOException {
@@ -173,6 +176,11 @@ final class MarketStore {
         tokens.put(player,token);
     }
 
+    void samplePerformance() {
+        Performance.Gauge.MARKET_LIMIT_BYTES.set(LIMIT);
+        Performance.Gauge.MARKET_WALLET_TOKENS.set(tokens.size());
+    }
+
     void write(Prepared record, UUID prior) throws IOException {
         long started=Performance.Time.MARKET_WRITE.start();
         try {
@@ -180,17 +188,28 @@ final class MarketStore {
                 DurableFiles.write(backup,unmirrored);
                 unmirrored = null;
             }
+            byte[] bytes;
+            long perfSerialize = Performance.Time.MARKET_SERIALIZE.start();
+            try {
             var root = JSON.toJsonTree(record).getAsJsonObject();
             var markers = new JsonObject();
             tokens.forEach((id,token) -> markers.addProperty(id.toString(),Objects.toString(token,"")));
             if (record.player()!=null) markers.addProperty(record.player().toString(),Objects.toString(prior,""));
             root.add("walletTokens",markers);
-            byte[] bytes = JSON.toJson(root).getBytes(StandardCharsets.UTF_8);
+            bytes = JSON.toJson(root).getBytes(StandardCharsets.UTF_8);
+            } finally { Performance.Time.MARKET_SERIALIZE.end(perfSerialize); }
+            Performance.Gauge.MARKET_PREPARED_BYTES.set(bytes.length);
+            Performance.Gauge.MARKET_LIMIT_BYTES.set(LIMIT);
+            Performance.Gauge.MARKET_WALLET_TOKENS.set(tokens.size());
             if (bytes.length > LIMIT) throw new IOException("Market exceeds storage limit");
+            long perfPublish = Performance.Time.MARKET_PUBLISH.start();
+            try {
             DurableFiles.write(file,bytes);
             DurableFiles.write(head,digest(bytes).getBytes(StandardCharsets.US_ASCII));
+            Performance.Gauge.MARKET_HEAD_PUBLISHED_BYTES.set(bytes.length);
             try {
                 DurableFiles.write(backup,bytes);
+                Performance.Gauge.MARKET_MIRRORED_BYTES.set(bytes.length);
             } catch (IOException | RuntimeException ex) {
                 unmirrored = bytes;
                 // Do not touch the player without two copies. A standalone change committed at head.
@@ -198,6 +217,7 @@ final class MarketStore {
                 Performance.saveError();
                 PlayerWallet.reportFailure("Market published, mirror repair required before next write",ex);
             }
+            } finally { Performance.Time.MARKET_PUBLISH.end(perfPublish); }
         } catch (IOException|RuntimeException ex) {
             Performance.saveError();
             throw ex;

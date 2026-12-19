@@ -38,11 +38,11 @@ public final class Waypoints {
                 .decoder(b->new Edit(b.readUtf(128),read(b),b.readBoolean()))
                 .consumerMainThread((r,c)->handle(c.get().getSender(),r)).add();
         wire.messageBuilder(View.class,4,NetworkDirection.PLAY_TO_CLIENT)
-                .encoder((v,b)->{
+                .encoder(Performance.measurePayload(Performance.Snapshot.WAYPOINTS, (v,b)->{
                     b.writeUtf(v.dimension,128);
                     b.writeVarInt(v.pins.size());
                     for (Pin pin:v.pins) write(pin,b);
-                }).decoder(b->{
+                })).decoder(b->{
                     String dim=b.readUtf(128);
                     int n=b.readVarInt();
                     if (n<0 || n>LIMIT) throw new IllegalArgumentException("Invalid waypoint count");

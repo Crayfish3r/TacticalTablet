@@ -1,5 +1,7 @@
 package com.makar.utopia.shop;
 
+import com.makar.utopia.Performance;
+
 import com.makar.utopia.Utopia;
 import com.makar.utopia.boundary.CityBoundaries;
 import com.makar.utopia.crate.CrowbarItem;
@@ -403,6 +405,7 @@ public final class StoryRework {
         UUID token=data(j).hasUUID("token")?data(j).getUUID("token"):ZERO;
         var packet=new StoryNetwork.Snapshot(p.level().dimension().location().toString(),phase,token,remaining,data(j).getBoolean("bandits"),
                 NewPlayerExperience.training(j),NewPlayerExperience.completion(j));
+        Performance.Snapshot.STORY.built();
         var old=r.sent;
         // Timer changes alone never produce traffic; on reconnect/request send remaining time.
         if (force || old==null || old.phase()!=packet.phase() || !old.token().equals(packet.token()) || old.warned()!=packet.warned()

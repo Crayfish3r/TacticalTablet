@@ -1,5 +1,7 @@
 package com.makar.utopia.boundary;
 
+import com.makar.utopia.Performance;
+
 import com.makar.utopia.Utopia;
 import com.makar.utopia.crate.CrateDrops;
 import com.makar.utopia.network.MapNetwork;
@@ -209,6 +211,8 @@ public final class CityBoundaries {
     @SubscribeEvent
     public static void tick(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer player)) return;
+        long perfTick = Performance.Time.BOUNDARY_TICK.start();
+        try {
         Presence presence = PLAYERS.get(player.getUUID());
         if (presence == null) return;
         if (player.getPersistentData().getBoolean(PENDING_HILL_SPAWN)) {
@@ -222,6 +226,7 @@ public final class CityBoundaries {
         }
         if (!observeWithBoundary(player, presence, clock())) return;
         synchronize(player, presence, false);
+        } finally { Performance.Time.BOUNDARY_TICK.end(perfTick); }
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
@@ -386,35 +391,39 @@ public final class CityBoundaries {
     }
 
     private static boolean enforce(ServerPlayer player, Presence presence) {
-        ServerLevel level = player.serverLevel();
-        if (player.isCreative() || !level.dimension().equals(cityDimension)) return true;
-        Vec3 position = player.position();
-        if (insideCity(position)) {
-            if (player.onGround() && !player.isPassenger() && !position.equals(presence.lastSafe)
-                    && isSafe(level, player, position, false)) {
-                presence.lastSafe = position;
+        long perfStarted = Performance.Time.BOUNDARY_ENFORCE.start();
+        try {
+            ServerLevel level = player.serverLevel();
+            if (player.isCreative() || !level.dimension().equals(cityDimension)) return true;
+            Vec3 position = player.position();
+            if (insideCity(position)) {
+                if (player.onGround() && !player.isPassenger() && !position.equals(presence.lastSafe)
+                        && isSafe(level, player, position, false)) {
+                    presence.lastSafe = position;
+                }
+                return true;
             }
+
+            Vec3 destination = presence.lastSafe;
+            if (destination == null || !isSafe(level, player, destination, true)) {
+                destination = fallback(level, player);
+            }
+            if (destination == null) {
+                Utopia.LOGGER.error("No safe Utopia return point for {} at {} in {}. Check {} or world spawn.",
+                        player.getGameProfile().getName(), position, cityDimension.location(), LesetskConfig.FILE_NAME);
+                player.connection.disconnect(Component.translatable("disconnect.utopia.no_safe_return"));
+                return false;
+            }
+
+            player.stopRiding();
+            player.setDeltaMovement(Vec3.ZERO);
+            player.fallDistance = 0;
+            player.connection.teleport(destination.x, destination.y, destination.z, player.getYRot(), player.getXRot());
+            Performance.Counter.BOUNDARY_RETURNS.inc();
+            player.connection.resetPosition();
+            presence.lastSafe = destination;
             return true;
-        }
-
-        Vec3 destination = presence.lastSafe;
-        if (destination == null || !isSafe(level, player, destination, true)) {
-            destination = fallback(level, player);
-        }
-        if (destination == null) {
-            Utopia.LOGGER.error("No safe Utopia return point for {} at {} in {}. Check {} or world spawn.",
-                    player.getGameProfile().getName(), position, cityDimension.location(), LesetskConfig.FILE_NAME);
-            player.connection.disconnect(Component.translatable("disconnect.utopia.no_safe_return"));
-            return false;
-        }
-
-        player.stopRiding();
-        player.setDeltaMovement(Vec3.ZERO);
-        player.fallDistance = 0;
-        player.connection.teleport(destination.x, destination.y, destination.z, player.getYRot(), player.getXRot());
-        player.connection.resetPosition();
-        presence.lastSafe = destination;
-        return true;
+        } finally { Performance.Time.BOUNDARY_ENFORCE.end(perfStarted); }
     }
 
     private static boolean firstJoin(ServerPlayer player) {
@@ -460,22 +469,25 @@ public final class CityBoundaries {
     }
 
     private static Vec3 preferredSpawn(ServerLevel level,ServerPlayer player) {
-        var candidates=new java.util.ArrayList<>(SAFE_SPAWNS);
-        java.util.Collections.shuffle(candidates);
-        Vec3 shared=null;
-        for (var point:candidates) {
-            // Accept coordinates describing feet or the full floor block immediately underneath.
-            for (var pos:java.util.List.of(point,point.above())) {
-                Vec3 dest=Vec3.atBottomCenterOf(pos);
-                if (!insideHill(level,dest.x,dest.z) || !isSafe(level,player,dest,true)) continue;
-                if (shared==null) shared=dest;
-                if (level.players().stream().anyMatch(p->p!=player && p.isAlive() && !p.isSpectator()
-                        && p.distanceToSqr(dest)<1.0)) continue;
-                if (PLAYERS.values().stream().noneMatch(p->dest.equals(p.reserved))) return dest;
+        long perfStarted = Performance.Time.SPAWN_SEARCH.start();
+        try {
+            var candidates=new java.util.ArrayList<>(SAFE_SPAWNS);
+            java.util.Collections.shuffle(candidates);
+            Vec3 shared=null;
+            for (var point:candidates) {
+                // Accept coordinates describing feet or the full floor block immediately underneath.
+                for (var pos:java.util.List.of(point,point.above())) {
+                    Vec3 dest=Vec3.atBottomCenterOf(pos);
+                    if (!insideHill(level,dest.x,dest.z) || !isSafe(level,player,dest,true)) continue;
+                    if (shared==null) shared=dest;
+                    if (level.players().stream().anyMatch(p->p!=player && p.isAlive() && !p.isSpectator()
+                            && p.distanceToSqr(dest)<1.0)) continue;
+                    if (PLAYERS.values().stream().noneMatch(p->dest.equals(p.reserved))) return dest;
+                }
             }
-        }
-        // If every safe slot is busy, prefer a known good floor over an unrelated random column.
-        return shared;
+            // If every safe slot is busy, prefer a known good floor over an unrelated random column.
+            return shared;
+        } finally { Performance.Time.SPAWN_SEARCH.end(perfStarted); }
     }
 
     private static Vec3 hillSpawn(ServerLevel level, ServerPlayer player) {
@@ -545,34 +557,49 @@ public final class CityBoundaries {
 
     private static int surfaceY(ServerLevel level, double x, double z) {
         BlockPos column = BlockPos.containing(x, 0, z);
-        return level.getChunkAt(column).getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
-                column.getX() & 15, column.getZ() & 15) + 1;
+        Performance.Counter.BOUNDARY_CHUNK_REQUESTS.inc();
+        long perfChunk = Performance.Time.BOUNDARY_CHUNK_ACCESS.start();
+        try {
+            return level.getChunkAt(column).getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                    column.getX() & 15, column.getZ() & 15) + 1;
+        } finally { Performance.Time.BOUNDARY_CHUNK_ACCESS.end(perfChunk); }
     }
 
     private static boolean isSafe(ServerLevel level, ServerPlayer player, Vec3 point, boolean loadChunks) {
-        AABB body = player.getDimensions(Pose.STANDING).makeBoundingBox(point);
-        if (body.minY <= level.getMinBuildHeight() || body.maxY > level.getMaxBuildHeight()) return false;
-        BlockPos min = BlockPos.containing(body.minX, body.minY, body.minZ);
-        BlockPos max = BlockPos.containing(body.maxX, body.maxY, body.maxZ);
-        if (loadChunks) {
-            for (int x = min.getX() >> 4; x <= max.getX() >> 4; x++) {
-                for (int z = min.getZ() >> 4; z <= max.getZ() >> 4; z++) level.getChunk(x, z);
+        long perfStarted = Performance.Time.SAFE_POSITION_CHECK.start();
+        try {
+            AABB body = player.getDimensions(Pose.STANDING).makeBoundingBox(point);
+            if (body.minY <= level.getMinBuildHeight() || body.maxY > level.getMaxBuildHeight()) return false;
+            BlockPos min = BlockPos.containing(body.minX, body.minY, body.minZ);
+            BlockPos max = BlockPos.containing(body.maxX, body.maxY, body.maxZ);
+            if (loadChunks) {
+                for (int x = min.getX() >> 4; x <= max.getX() >> 4; x++) {
+                    for (int z = min.getZ() >> 4; z <= max.getZ() >> 4; z++) {
+                        Performance.Counter.BOUNDARY_CHUNK_REQUESTS.inc();
+                        long perfChunk = Performance.Time.BOUNDARY_CHUNK_ACCESS.start();
+                        try { level.getChunk(x, z); }
+                        finally { Performance.Time.BOUNDARY_CHUNK_ACCESS.end(perfChunk); }
+                    }
+                }
+            } else if (!level.hasChunksAt(min, max)) {
+                return false;
             }
-        } else if (!level.hasChunksAt(min, max)) {
-            return false;
-        }
 
-        BlockPos below = BlockPos.containing(point.x, point.y - 0.08, point.z);
-        BlockState support = level.getBlockState(below);
-        if (support.is(Blocks.MAGMA_BLOCK) || support.is(Blocks.CACTUS) || support.is(Blocks.POWDER_SNOW)
-                || support.is(BlockTags.CAMPFIRES)) return false;
-        if (!level.noCollision(player, body) || level.containsAnyLiquid(body)
-                || level.getBlockState(BlockPos.containing(point)).is(BlockTags.FIRE)) return false;
+            BlockPos below = BlockPos.containing(point.x, point.y - 0.08, point.z);
+            BlockState support = level.getBlockState(below);
+            if (support.is(Blocks.MAGMA_BLOCK) || support.is(Blocks.CACTUS) || support.is(Blocks.POWDER_SNOW)
+                    || support.is(BlockTags.CAMPFIRES)) return false;
+            long perfCollision = Performance.Time.SAFE_POSITION_COLLISION.start();
+            try {
+            if (!level.noCollision(player, body) || level.containsAnyLiquid(body)
+                    || level.getBlockState(BlockPos.containing(point)).is(BlockTags.FIRE)) return false;
 
-        // A short probe under the centre checks actual support, including the heights of slabs and stairs.
-        AABB feet = new AABB(point.x - 0.1, point.y - 0.08, point.z - 0.1,
-                point.x + 0.1, point.y, point.z + 0.1);
-        return level.getBlockCollisions(player, feet).iterator().hasNext();
+            // A short probe under the centre checks actual support, including the heights of slabs and stairs.
+            AABB feet = new AABB(point.x - 0.1, point.y - 0.08, point.z - 0.1,
+                    point.x + 0.1, point.y, point.z + 0.1);
+            return level.getBlockCollisions(player, feet).iterator().hasNext();
+            } finally { Performance.Time.SAFE_POSITION_COLLISION.end(perfCollision); }
+        } finally { Performance.Time.SAFE_POSITION_CHECK.end(perfStarted); }
     }
 
     private static boolean insideCity(Vec3 position) {
@@ -607,21 +634,24 @@ public final class CityBoundaries {
     }
 
     private static CityZone zoneAt(ServerLevel level, double x, double z) {
-        if (!isLesetsk(level) || !config.perimeter().contains(x, z)) {
-            return CityZone.OUTSIDE;
-        }
-        if (config.hill().contains(x, z)) return CityZone.HILL;
-        if (config.port() != null && config.port().contains(x, z)) return CityZone.PORT;
-        for (var entry : config.districts().entrySet()) {
-            if (!entry.getValue().contains(x, z)) continue;
-            return switch (entry.getKey()) {
-                case TISHINA -> CityZone.TISHINA;
-                case CAMP -> CityZone.CAMP;
-                case PIER, FACTORY -> CityZone.RED;
-                case BLACK_MARKET -> CityZone.NEUTRAL;
-            };
-        }
-        return CityZone.NEUTRAL;
+        long perfStarted = Performance.Time.ZONE_LOOKUP.start();
+        try {
+            if (!isLesetsk(level) || !config.perimeter().contains(x, z)) {
+                return CityZone.OUTSIDE;
+            }
+            if (config.hill().contains(x, z)) return CityZone.HILL;
+            if (config.port() != null && config.port().contains(x, z)) return CityZone.PORT;
+            for (var entry : config.districts().entrySet()) {
+                if (!entry.getValue().contains(x, z)) continue;
+                return switch (entry.getKey()) {
+                    case TISHINA -> CityZone.TISHINA;
+                    case CAMP -> CityZone.CAMP;
+                    case PIER, FACTORY -> CityZone.RED;
+                    case BLACK_MARKET -> CityZone.NEUTRAL;
+                };
+            }
+            return CityZone.NEUTRAL;
+        } finally { Performance.Time.ZONE_LOOKUP.end(perfStarted); }
     }
 
     private static void synchronize(ServerPlayer player, Presence presence, boolean force) {

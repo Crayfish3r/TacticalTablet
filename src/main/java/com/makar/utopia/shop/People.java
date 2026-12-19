@@ -66,20 +66,20 @@ public final class People {
                 .decoder(b->new Request(b.readEnum(Action.class),b.readUUID(),b.readUtf(180)))
                 .consumerMainThread((r,c)->handle(c.get().getSender(),r)).add();
         CHANNEL.messageBuilder(Roster.class,1,NetworkDirection.PLAY_TO_CLIENT)
-                .encoder(People::encode).decoder(People::decode)
+                .encoder(Performance.measurePayloadBy((Roster r)->r.full?Performance.Snapshot.PEOPLE_FULL:Performance.Snapshot.PEOPLE_DELTA, People::encode)).decoder(People::decode)
                 .consumerMainThread((r,c)->DistExecutor.unsafeRunWhenOn(Dist.CLIENT,()->()->PeoplePanel.accept(r))).add();
         CHANNEL.messageBuilder(Message.class,2,NetworkDirection.PLAY_TO_CLIENT)
                 .encoder((m,b)->{b.writeUUID(m.from);b.writeUUID(m.to);b.writeUtf(m.name,32);b.writeUtf(m.text,180);})
                 .decoder(b->new Message(b.readUUID(),b.readUUID(),b.readUtf(32),b.readUtf(180)))
                 .consumerMainThread((m,c)->DistExecutor.unsafeRunWhenOn(Dist.CLIENT,()->()->PeoplePanel.receive(m))).add();
         CHANNEL.messageBuilder(Positions.class,5,NetworkDirection.PLAY_TO_CLIENT)
-                .encoder((packet,b)->{
+                .encoder(Performance.measurePayload(Performance.Snapshot.FRIEND_POSITIONS, (packet,b)->{
                     b.writeUUID(packet.stream).writeVarLong(packet.revision).writeVarInt(packet.changes.size());
                     for (var pos:packet.changes) {
                         b.writeUUID(pos.id).writeBoolean(pos.visible);
                         if (pos.visible) b.writeInt(pos.x).writeInt(pos.z);
                     }
-                }).decoder(b->{
+                })).decoder(b->{
                     UUID stream=b.readUUID();
                     long revision=b.readVarLong();
                     var changes=new ArrayList<Position>();

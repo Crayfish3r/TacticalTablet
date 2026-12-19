@@ -88,36 +88,36 @@ public final class MapNetwork {
                 .consumerMainThread((r,c)->DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                         ()->()->com.makar.utopia.client.SpawnCurtain.receive(r.ready,r.reason))).add();
         CHANNEL.messageBuilder(Incident.class,3,NetworkDirection.PLAY_TO_CLIENT)
-                .encoder((i,b) -> {
+                .encoder(Performance.measurePayload(Performance.Snapshot.INCIDENT, (i,b) -> {
                     b.writeBoolean(i.area!=null);
                     if (i.area!=null) {
                         writePolygon(b,i.area);
                         b.writeUtf(i.title,64).writeUtf(i.status,80).writeUtf(i.detail,96);
                         b.writeInt(i.x).writeInt(i.z);
                     }
-                })
+                }))
                 .decoder(b -> b.readBoolean()?new Incident(readPolygon(b),b.readUtf(64),b.readUtf(80),b.readUtf(96),b.readInt(),b.readInt())
                         :new Incident(null,"","","",0,0))
                 .consumerMainThread((packet,context) -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                         () -> () -> TabletMapState.setIncident(packet)))
                 .add();
         CHANNEL.messageBuilder(Snapshot.class, 0, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder(MapNetwork::encodeSnapshot)
+                .encoder(Performance.measurePayload(Performance.Snapshot.MAP, MapNetwork::encodeSnapshot))
                 .decoder(MapNetwork::decodeSnapshot)
                 .consumerMainThread((packet, context) -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                         () -> () -> TabletMapState.setGeometry(packet.geometry, packet.status)))
                 .add();
         CHANNEL.messageBuilder(Status.class, 1, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder(MapNetwork::writeStatus)
+                .encoder(Performance.measurePayload(Performance.Snapshot.MAP_STATUS, MapNetwork::writeStatus))
                 .decoder(MapNetwork::readStatus)
                 .consumerMainThread((packet, context) -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                         () -> () -> TabletMapState.setStatus(packet)))
                 .add();
         CHANNEL.messageBuilder(WaveTimers.class, 2, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder((packet, buffer) -> {
+                .encoder(Performance.measurePayload(Performance.Snapshot.WAVES, (packet, buffer) -> {
                     buffer.writeVarInt(packet.pierTicks());
                     buffer.writeVarInt(packet.factoryTicks());
-                })
+                }))
                 .decoder(buffer -> new WaveTimers(readWaveTicks(buffer), readWaveTicks(buffer)))
                 .consumerMainThread((packet, context) -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                         () -> () -> TabletMapState.setWaves(packet)))

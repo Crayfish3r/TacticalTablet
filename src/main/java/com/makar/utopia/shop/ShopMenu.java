@@ -61,27 +61,30 @@ public final class ShopMenu extends AbstractContainerMenu {
     private java.util.Map<Integer,UsedQuote> usedQuotes=java.util.Map.of();
 
     private boolean refreshUsed(long cents) {
-        var next=new java.util.TreeMap<Integer,UsedQuote>();
-        var incoming=Market.usedOffers(trader.shop(),reputation,special);
-        var byId=new java.util.HashMap<String,Integer>();
-        usedQuotes.forEach((id,q)->byId.put(q.offer().id(),id));
-        var fresh=new ArrayList<Market.UsedOffer>();
-        for (var item:incoming) {
-            Integer id=byId.get(item.id());
-            if (id==null) { fresh.add(item); continue; }
-            var status=usedStatus(item,cents);
-            var old=usedQuotes.get(id);
-            next.put(id,old.offer().equals(item) && old.status()==status?old:new UsedQuote(item,status,++revision));
-        }
-        int id=UsedStock.FIRST_ID;
-        for (var item:fresh) {
-            while (next.containsKey(id)) id++;
-            if (id>=UsedStock.MAX_ID) throw new IllegalStateException("Secondary catalogue overflow");
-            next.put(id++,new UsedQuote(item,usedStatus(item,cents),++revision));
-        }
-        boolean changed=!next.equals(usedQuotes);
-        usedQuotes=java.util.Collections.unmodifiableMap(next);
-        return changed;
+        long perfStarted = Performance.Time.SHOP_USED_REFRESH.start();
+        try {
+            var next=new java.util.TreeMap<Integer,UsedQuote>();
+            var incoming=Market.usedOffers(trader.shop(),reputation,special);
+            var byId=new java.util.HashMap<String,Integer>();
+            usedQuotes.forEach((id,q)->byId.put(q.offer().id(),id));
+            var fresh=new ArrayList<Market.UsedOffer>();
+            for (var item:incoming) {
+                Integer id=byId.get(item.id());
+                if (id==null) { fresh.add(item); continue; }
+                var status=usedStatus(item,cents);
+                var old=usedQuotes.get(id);
+                next.put(id,old.offer().equals(item) && old.status()==status?old:new UsedQuote(item,status,++revision));
+            }
+            int id=UsedStock.FIRST_ID;
+            for (var item:fresh) {
+                while (next.containsKey(id)) id++;
+                if (id>=UsedStock.MAX_ID) throw new IllegalStateException("Secondary catalogue overflow");
+                next.put(id++,new UsedQuote(item,usedStatus(item,cents),++revision));
+            }
+            boolean changed=!next.equals(usedQuotes);
+            usedQuotes=java.util.Collections.unmodifiableMap(next);
+            return changed;
+        } finally { Performance.Time.SHOP_USED_REFRESH.end(perfStarted); }
     }
     private Result usedStatus(Market.UsedOffer offer,long cents) {
         if (cents<offer.cents()) return Result.NO_MONEY;
@@ -326,41 +329,55 @@ public final class ShopMenu extends AbstractContainerMenu {
     }
 
     private boolean refresh() {
-        boolean unlocked=!special && Delivery.side(owner).equals(trader.shop().name());
-        if (unlocked) special=true;
-        lastSyncTick = owner.level().getGameTime();
-        long cents = PlayerWallet.balance(owner);
-        int previous = reputation;
-        reputation = Contracts.reputation(owner, trader.shop());
-        var latest=catalog.stream().map(product->Market.offer(trader.shop(),product,reputation)).toList();
-        List<Result> buy = new ArrayList<>();
-        for (int i=0;i<catalog.size();i++) buy.add(buyStatus(catalog.get(i),cents,latest.get(i)));
-        boolean changed = unlocked || previous != reputation || lastBalance != cents || !lastBuy.equals(buy) || !prices.equals(latest);
-        prices=latest;
-        lastBalance = cents;
-        lastBuy = buy;
-        changed|=refreshUsed(cents);
-        for (int slot = 0; slot < offers.length; slot++) {
-            var stack = owner.getInventory().getItem(slot);
-            var sale = Market.sale(trader.shop(), stack);
-            Offer old = offers[slot];
-            if (sale == null) {
-                if (old != null) {
-                    offers[slot] = null;
+        long perfStarted = Performance.Time.SHOP_REFRESH.start();
+        try {
+            boolean unlocked=!special && Delivery.side(owner).equals(trader.shop().name());
+            if (unlocked) special=true;
+            lastSyncTick = owner.level().getGameTime();
+            long cents = PlayerWallet.balance(owner);
+            int previous = reputation;
+            reputation = Contracts.reputation(owner, trader.shop());
+            var latest=catalog.stream().map(product->Market.offer(trader.shop(),product,reputation)).toList();
+            List<Result> buy = new ArrayList<>();
+            Performance.Counter.SHOP_CATALOG_POSITIONS.add(catalog.size());
+            long perfBuy = Performance.Time.SHOP_BUY_STATUS.start();
+            try {
+                for (int i=0;i<catalog.size();i++) buy.add(buyStatus(catalog.get(i),cents,latest.get(i)));
+            } finally { Performance.Time.SHOP_BUY_STATUS.end(perfBuy); }
+            boolean changed = unlocked || previous != reputation || lastBalance != cents || !lastBuy.equals(buy) || !prices.equals(latest);
+            prices=latest;
+            lastBalance = cents;
+            lastBuy = buy;
+            changed|=refreshUsed(cents);
+            int perfSlots = 0;
+            long perfSales = Performance.Time.SHOP_SALES.start();
+            try {
+            for (int slot = 0; slot < offers.length; slot++) {
+                perfSlots++;
+                var stack = owner.getInventory().getItem(slot);
+                var sale = Market.sale(trader.shop(), stack);
+                Offer old = offers[slot];
+                if (sale == null) {
+                    if (old != null) {
+                        offers[slot] = null;
+                        changed = true;
+                    }
+                } else if (old == null || !sale.equals(old.sale) || !ItemStack.matches(stack, old.original)) {
+                    var quote=sale.quote();
+                    var icon=ShopCatalog.icon(trader.shop(), stack);
+                    if (trader.shop()==Shop.Station.HILL && Delivery.portSale(owner,stack))
+                        icon.setHoverName(net.minecraft.network.chat.Component.literal("§6Порт • "+icon.getHoverName().getString()));
+                    var row = new Row(slot, ++revision, icon,
+                            stack.getCount(), quote.cents(), quote.gun(), quote.restriction(),sale.totals(),sale.stock(),sale.normal(),sale.capacity());
+                    offers[slot] = new Offer(stack.copy(), sale, row);
                     changed = true;
                 }
-            } else if (old == null || !sale.equals(old.sale) || !ItemStack.matches(stack, old.original)) {
-                var quote=sale.quote();
-                var icon=ShopCatalog.icon(trader.shop(), stack);
-                if (trader.shop()==Shop.Station.HILL && Delivery.portSale(owner,stack))
-                    icon.setHoverName(net.minecraft.network.chat.Component.literal("§6Порт • "+icon.getHoverName().getString()));
-                var row = new Row(slot, ++revision, icon,
-                        stack.getCount(), quote.cents(), quote.gun(), quote.restriction(),sale.totals(),sale.stock(),sale.normal(),sale.capacity());
-                offers[slot] = new Offer(stack.copy(), sale, row);
-                changed = true;
             }
-        }
-        return changed;
+            } finally { Performance.Counter.SHOP_SLOTS.add(perfSlots); Performance.Time.SHOP_SALES.end(perfSales); }
+            Performance.Counter.SHOP_CHANGED.add(changed ? 1 : 0);
+            Performance.Counter.SHOP_UNCHANGED.add(changed ? 0 : 1);
+            return changed;
+        } finally { Performance.Time.SHOP_REFRESH.end(perfStarted); }
     }
 
     private void send(long reply, Result result) {
@@ -369,6 +386,8 @@ public final class ShopMenu extends AbstractContainerMenu {
             result=lastResult;
         }
         if (reply==lastRequest) replyDue=false;
+        long perfSnapshot = Performance.Time.SHOP_SNAPSHOT.start();
+        try {
         List<Purchase> purchases = new ArrayList<>();
         for (int id = 0; id < catalog.size(); id++) {
             var price=prices.get(id);
@@ -393,6 +412,7 @@ public final class ShopMenu extends AbstractContainerMenu {
         }
         view = new Snapshot(containerId, session, reply, result, lastBalance, List.copyOf(purchases), List.copyOf(rows));
         Performance.Snapshot.SHOP.built();
+        } finally { Performance.Time.SHOP_SNAPSHOT.end(perfSnapshot); }
         ShopNetwork.send(owner, view);
     }
 }

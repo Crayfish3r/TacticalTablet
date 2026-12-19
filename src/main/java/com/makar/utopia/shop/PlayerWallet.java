@@ -207,12 +207,19 @@ final class PlayerWallet {
                 data=NbtUtils.addCurrentDataVersion(player.saveWithoutId(new CompoundTag()));
             } finally { Performance.Time.PLAYER_SERIALIZE.end(started); }
             started=Performance.Time.NBT_COMPRESS_WRITE.start();
+            long perfBytes = -1;
             try (var output=new java.io.BufferedOutputStream(Files.newOutputStream(temporary),32768)) {
-                NbtIo.writeCompressed(data,output);
+                if (Performance.enabled()) {
+                    var counted = new com.makar.utopia.PerfCountingOutput(output);
+                    NbtIo.writeCompressed(data,counted);
+                    perfBytes = counted.count();
+                    Performance.Gauge.PLAYERDATA_PREPARED_BYTES.set(perfBytes);
+                } else NbtIo.writeCompressed(data,output);
             } finally { Performance.Time.NBT_COMPRESS_WRITE.end(started); }
             started=Performance.Time.PLAYER_PUBLISH.start();
             try {
                 DurableFiles.publish(temporary,destination);
+                if (perfBytes >= 0) Performance.Gauge.PLAYERDATA_PUBLISHED_BYTES.set(perfBytes);
             } finally { Performance.Time.PLAYER_PUBLISH.end(started); }
             return true;
         } catch (IOException | RuntimeException exception) {

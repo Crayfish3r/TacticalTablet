@@ -1,5 +1,7 @@
 package com.makar.utopia.shop;
 
+import com.makar.utopia.Performance;
+
 import com.makar.utopia.persistence.DurableFiles;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -67,14 +69,29 @@ final class SafeStore {
         if(version==1 || root.contains("token")) checkpoint();
     }
     Map<Key,Safe> current() { return current; }
+    void samplePerformance() { Performance.Gauge.SAFE_LIMIT_BYTES.set(MAX_BYTES); }
     void prepare(UUID actor,CompoundTag journal,Map<Key,Safe> next) throws IOException {
-        var root=record(next); var token=UUID.randomUUID();
-        root.put("previous",encode(current)); root.putUUID("actor",actor); root.putUUID("token",token);
-        UUID prior=receipt(journal); if(prior!=null) root.putUUID("prior",prior);
-        write(root); journal.putUUID(RECEIPT,token);
+        long perfStarted = Performance.Time.SAFE_PREPARE.start();
+        try {
+            var root=record(next); var token=UUID.randomUUID();
+            root.put("previous",encode(current)); root.putUUID("actor",actor); root.putUUID("token",token);
+            UUID prior=receipt(journal); if(prior!=null) root.putUUID("prior",prior);
+            write(root); journal.putUUID(RECEIPT,token);
+        } finally { Performance.Time.SAFE_PREPARE.end(perfStarted); }
     }
     void committed(Map<Key,Safe> next) { current=Map.copyOf(next); }
-    void checkpoint() throws IOException { write(record(current)); }
+    void checkpoint() throws IOException {
+        long perfCheckpoint = Performance.Time.SAFE_CHECKPOINT.start();
+        boolean perfSuccess = false;
+        try {
+            write(record(current));
+            perfSuccess = true;
+        } finally {
+            Performance.Time.SAFE_CHECKPOINT.end(perfCheckpoint);
+            if (perfSuccess) Performance.Counter.SAFE_CHECKPOINT_SUCCESS.inc();
+            else Performance.Counter.SAFE_CHECKPOINT_FAILED.inc();
+        }
+    }
     // Administrative test-only change, with no player inventory mutation.
     void replace(Map<Key,Safe> next) throws IOException {
         write(record(next)); current=Map.copyOf(next);
@@ -87,23 +104,39 @@ final class SafeStore {
         var tag=new CompoundTag(); tag.putInt("version",VERSION); tag.put("next",encode(next)); return tag;
     }
     private void write(CompoundTag root) throws IOException {
-        var bytes=new ByteArrayOutputStream(); NbtIo.writeCompressed(root,bytes);
+        var bytes=new ByteArrayOutputStream();
+        long perfCompress = Performance.Time.SAFE_COMPRESS.start();
+        try { NbtIo.writeCompressed(root,bytes); }
+        finally { Performance.Time.SAFE_COMPRESS.end(perfCompress); }
+        Performance.Gauge.SAFE_PREPARED_BYTES.set(bytes.size());
+        Performance.Gauge.SAFE_LIMIT_BYTES.set(MAX_BYTES);
         if(bytes.size()>MAX_BYTES) throw new IOException("Safe store size limit");
-        DurableFiles.write(file,bytes.toByteArray());
+        long perfPublish = Performance.Time.SAFE_PUBLISH.start();
+        try {
+            DurableFiles.write(file,bytes.toByteArray());
+            Performance.Gauge.SAFE_PUBLISHED_BYTES.set(bytes.size());
+        } finally { Performance.Time.SAFE_PUBLISH.end(perfPublish); }
     }
     private static ListTag encode(Map<Key,Safe> safes) {
-        var list=new ListTag();
-        for (var s:safes.values()) {
-            var tag=new CompoundTag(); tag.putUUID("owner",s.key.owner); tag.putInt("slot",s.key.slot);
-            tag.putUUID("id",s.id); tag.putLong("revision",s.revision); tag.putBoolean("breached",s.breached);
-            if(s.site!=null) {
-                tag.putString("dimension",s.site.dimension); tag.putLong("pos",s.site.pos.asLong());
-                tag.putString("facing",s.site.facing.getName());
+        long perfStarted = Performance.Time.SAFE_ENCODE.start();
+        try {
+            var list=new ListTag();
+            long perfSlots = 0;
+            for (var s:safes.values()) {
+                if (Performance.enabled()) perfSlots += s.items.size();
+                var tag=new CompoundTag(); tag.putUUID("owner",s.key.owner); tag.putInt("slot",s.key.slot);
+                tag.putUUID("id",s.id); tag.putLong("revision",s.revision); tag.putBoolean("breached",s.breached);
+                if(s.site!=null) {
+                    tag.putString("dimension",s.site.dimension); tag.putLong("pos",s.site.pos.asLong());
+                    tag.putString("facing",s.site.facing.getName());
+                }
+                var items=new ListTag(); for(var item:s.items) items.add(item.save(new CompoundTag()));
+                tag.put("items",items); list.add(tag);
             }
-            var items=new ListTag(); for(var item:s.items) items.add(item.save(new CompoundTag()));
-            tag.put("items",items); list.add(tag);
-        }
-        return list;
+            Performance.Counter.SAFE_RECORDS_ENCODED.add(safes.size());
+            Performance.Counter.SAFE_SLOTS_ENCODED.add(perfSlots);
+            return list;
+        } finally { Performance.Time.SAFE_ENCODE.end(perfStarted); }
     }
     private static Map<Key,Safe> decode(ListTag list,int savedSize) throws IOException {
         var map=new HashMap<Key,Safe>(); var ids=new HashSet<UUID>(); var sites=new HashSet<String>();

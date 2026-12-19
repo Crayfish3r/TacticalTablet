@@ -1,5 +1,7 @@
 package com.makar.utopia.shop;
 
+import com.makar.utopia.Performance;
+
 import com.makar.utopia.Utopia;
 import com.makar.utopia.boundary.CityBoundaries;
 import com.makar.utopia.inventory.InventoryPlan;
@@ -42,7 +44,6 @@ import net.minecraftforge.fml.common.Mod;
 
 import java.io.IOException;
 import java.util.*;
-import java.util.concurrent.ConcurrentLinkedQueue;
 
 import static com.makar.utopia.shop.SafeStore.*;
 
@@ -59,7 +60,12 @@ public final class Safes {
     private static final Map<UUID,Breach> breaches=new HashMap<>();
     private static final Map<UUID,Long> failures=new HashMap<>();
     private record ChunkKey(ResourceKey<Level> dimension,long chunk) {}
-    private static final Queue<ChunkKey> pendingChunks=new ConcurrentLinkedQueue<>();
+    private static final com.makar.utopia.PerfTrackedQueue<ChunkKey> pendingChunks=new com.makar.utopia.PerfTrackedQueue<>();
+    private static int perfInstalled;
+    public static long pendingChunkDepth() { return pendingChunks.depth(); }
+    private static void enqueueChunk(ChunkKey key) {
+        Performance.safeQueueEnqueued(pendingChunks.add(key));
+    }
     private static final Map<ChunkKey,Set<Key>> index=new HashMap<>();
     private record Breach(UUID actor,Key key,UUID id,long revision,int slot,ItemStack tool, float health,float absorption,long until) {}
     private Safes() {}
@@ -69,15 +75,20 @@ public final class Safes {
         catch(IOException|RuntimeException ex) { store=null; Utopia.LOGGER.error("Safes disabled: cannot restore authoritative storage",ex); }
     }
     @SubscribeEvent public static void stop(ServerStoppedEvent event) {
-        store=null; committing=false; sessions.clear(); breaches.clear(); pendingChunks.clear(); index.clear(); failures.clear();
+        store=null; committing=false; sessions.clear(); breaches.clear(); pendingChunks.clear(); perfInstalled=0; index.clear(); failures.clear();
     }
     private static void rebuild() {
-        index.clear();
-        if(store==null) return;
-        for(var s:store.current().values()) if(s.site()!=null) {
-            var dim=ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION,new net.minecraft.resources.ResourceLocation(s.site().dimension()));
-            index.computeIfAbsent(new ChunkKey(dim,new ChunkPos(s.site().pos()).toLong()),k->new HashSet<>()).add(s.key());
-        }
+        long perfStarted = Performance.Time.SAFE_INDEX_REBUILD.start();
+        try {
+            index.clear();
+            perfInstalled=0;
+            if(store==null) return;
+            for(var s:store.current().values()) if(s.site()!=null) {
+                perfInstalled++;
+                var dim=ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION,new net.minecraft.resources.ResourceLocation(s.site().dimension()));
+                index.computeIfAbsent(new ChunkKey(dim,new ChunkPos(s.site().pos()).toLong()),k->new HashSet<>()).add(s.key());
+            }
+        } finally { Performance.Time.SAFE_INDEX_REBUILD.end(perfStarted); }
     }
     static boolean product(ShopCatalog.Product p) { return ITEM_ID.equals(p.itemId().toString()); }
     static long price(Shop.Station station) { return station==Shop.Station.HILL?20000L:station==Shop.Station.MARKET?30000L:0L; }
@@ -107,6 +118,19 @@ public final class Safes {
         return s!=null && s.site()==null && s.id().equals(tag.getUUID(ITEM_TOKEN))?s:null;
     }
     private static boolean commit(ServerPlayer actor,Safe s,InventoryPlan plan,long balance) {
+        long perfStarted = Performance.Time.SAFE_TRANSACTION.start();
+        Performance.Counter.SAFE_ATTEMPTS.inc();
+        boolean perfSuccess = false;
+        try {
+            perfSuccess = commitMeasured(actor,s,plan,balance);
+            return perfSuccess;
+        } finally {
+            if (perfSuccess) Performance.Counter.SAFE_SUCCESS.inc();
+            else Performance.Counter.SAFE_REJECTED.inc();
+            Performance.Time.SAFE_TRANSACTION.end(perfStarted);
+        }
+    }
+    private static boolean commitMeasured(ServerPlayer actor,Safe s,InventoryPlan plan,long balance) {
         if(store==null || committing || !actor.isAlive() || actor.isSpectator() || actor.isCreative()) return false;
         committing=true;
         try {
@@ -383,8 +407,25 @@ public final class Safes {
     }
     @SubscribeEvent public static void tick(TickEvent.ServerTickEvent event) {
         if(event.phase!=TickEvent.Phase.END || store==null) return;
+        long perfTick = Performance.Time.SAFE_TICK.start();
+        try {
         var server=event.getServer();
-        for(int i=0;i<32;i++) { var ck=pendingChunks.poll(); if(ck==null) break; reconcile(server,ck); }
+        int perfPolled=0;
+        for(int i=0;i<32;i++) {
+            var ck=pendingChunks.poll(); if(ck==null) break;
+            perfPolled++;
+            Performance.Counter.SAFE_QUEUE_POLLED.inc();
+            reconcile(server,ck);
+        }
+        if(perfPolled==32) Performance.Counter.SAFE_QUEUE_BUDGET_HIT.inc();
+        if(Performance.enabled()) {
+            Performance.Gauge.SAFE_QUEUE_DEPTH.set(pendingChunkDepth());
+            store.samplePerformance();
+            Performance.Gauge.SAFE_COUNT.set(store.current().size());
+            Performance.Gauge.SAFE_INSTALLED.set(perfInstalled);
+            Performance.Gauge.SAFE_MENUS.set(sessions.size());
+            Performance.Gauge.SAFE_BREACHES.set(breaches.size());
+        }
         // No per-safe tick. Only active breach sessions are checked.
         for(var b:List.copyOf(breaches.values())) {
             var p=server.getPlayerList().getPlayer(b.actor()); var s=live(b.key());
@@ -409,24 +450,29 @@ public final class Safes {
         for(var menu:List.copyOf(sessions.values())) if(menu.owner().containerMenu!=menu || !menu.stillValid(menu.owner())) {
             if(menu.owner().containerMenu==menu) menu.owner().closeContainer(); else menu.release();
         }
+        } finally { Performance.Time.SAFE_TICK.end(perfTick); }
     }
     @SubscribeEvent public static void load(ChunkEvent.Load event) {
         if(event.getLevel() instanceof ServerLevel level && event.getChunk() instanceof LevelChunk chunk)
-            pendingChunks.add(new ChunkKey(level.dimension(),chunk.getPos().toLong()));
+            enqueueChunk(new ChunkKey(level.dimension(),chunk.getPos().toLong()));
     }
     public static void removed(ServerLevel level,BlockPos pos) {
-        if(store!=null) pendingChunks.add(new ChunkKey(level.dimension(),new ChunkPos(pos).toLong()));
+        if(store!=null) enqueueChunk(new ChunkKey(level.dimension(),new ChunkPos(pos).toLong()));
     }
     private static void reconcile(MinecraftServer server,ChunkKey ck) {
-        var level=server.getLevel(ck.dimension()); if(level==null) return;
-        var pos=new ChunkPos(ck.chunk()); var chunk=level.getChunkSource().getChunkNow(pos.x,pos.z); if(chunk==null) return;
-        for(var entry:List.copyOf(chunk.getBlockEntities().entrySet())) if(entry.getValue() instanceof SafeBlock.Marker marker) {
-            var part=entry.getKey(); var state=level.getBlockState(part);
-            if(!state.is(Utopia.SAFE.get())) continue;
-            var s=at(level,state.getValue(SafeBlock.UPPER)?part.below():part);
-            if(s==null || marker.id!=null && !marker.id.equals(s.id())) level.removeBlock(part,false);
-        }
-        var keys=index.get(ck); if(keys!=null) for(var key:List.copyOf(keys)) { var s=live(key); if(s!=null) project(level,s); }
+        long perfStarted = Performance.Time.SAFE_RECONCILE.start();
+        try {
+            var level=server.getLevel(ck.dimension()); if(level==null) { Performance.Counter.SAFE_QUEUE_UNAVAILABLE.inc(); return; }
+            var pos=new ChunkPos(ck.chunk()); var chunk=level.getChunkSource().getChunkNow(pos.x,pos.z); if(chunk==null) { Performance.Counter.SAFE_QUEUE_UNAVAILABLE.inc(); return; }
+            for(var entry:List.copyOf(chunk.getBlockEntities().entrySet())) if(entry.getValue() instanceof SafeBlock.Marker marker) {
+                var part=entry.getKey(); var state=level.getBlockState(part);
+                if(!state.is(Utopia.SAFE.get())) continue;
+                var s=at(level,state.getValue(SafeBlock.UPPER)?part.below():part);
+                if(s==null || marker.id!=null && !marker.id.equals(s.id())) level.removeBlock(part,false);
+            }
+            var keys=index.get(ck); if(keys!=null) for(var key:List.copyOf(keys)) { var s=live(key); if(s!=null) project(level,s); }
+            Performance.Counter.SAFE_QUEUE_RECONCILED.inc();
+        } finally { Performance.Time.SAFE_RECONCILE.end(perfStarted); }
     }
     private static void project(ServerLevel level,Safe s) {
         if(s.site()==null || !s.site().dimension().equals(level.dimension().location().toString()) || !loaded(level,s.site().pos())) return;

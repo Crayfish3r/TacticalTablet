@@ -1,5 +1,7 @@
 package com.makar.utopia.crate;
 
+import com.makar.utopia.Performance;
+
 import com.makar.utopia.Utopia;
 import com.makar.utopia.boundary.Polygon;
 import com.makar.utopia.crate.CrateDropConfig.Zone;
@@ -241,20 +243,31 @@ final class CrateChunkSurvey {
                 pineScan.live=live;
                 if (!scanLoaded(pineScan)) return;
             } else {
-                if (pineScan.read==null) pineScan.read=level.getChunkSource().chunkMap.read(pos);
+                if (pineScan.read==null) { pineScan.read=level.getChunkSource().chunkMap.read(pos); Performance.Counter.CRATE_READ_STARTED.inc(); }
                 if (!pineScan.read.isDone() || !scanStored(pineScan)) return;
             }
             if (port) pines.putAll(pineScan.found);
             else pharmacy.addAll(pineScan.found.keySet());
             queue.remove(pos.toLong());
+            Performance.Counter.PINE_CHUNKS_CONFIRMED.inc();
         } catch (RuntimeException ex) {
             Utopia.LOGGER.error("Cannot verify pine crates in {}, retrying",pos,ex);
             queue.put(pos.toLong(),now+RETRY_TICKS);
+            Performance.Counter.CRATE_RETRIES.inc();
         }
         pineScan=null;
     }
 
     void tick() {
+        if (Performance.enabled()) {
+            Performance.Gauge.CRATE_LOADED_CHECKS.set(loadedChecks.size());
+            Performance.Gauge.CRATE_RETRY_QUEUE.set(retries.size());
+            Performance.Gauge.CRATE_INITIAL_CURSORS.set(cursors.size());
+            Performance.Gauge.CRATE_SCAN_ACTIVE.set(scan==null?0:1);
+            Performance.Gauge.PINE_PORT_QUEUE.set(portChecks.size());
+            Performance.Gauge.PINE_PHARMACY_QUEUE.set(pharmacyChecks.size());
+            Performance.Gauge.PINE_SCAN_ACTIVE.set(pineScan==null?0:1);
+        }
         long now = level.getGameTime();
         if (!portChecks.isEmpty() || !pharmacyChecks.isEmpty()) tickPines(now);
         if (scan == null) {
@@ -274,11 +287,13 @@ final class CrateChunkSurvey {
             } else {
                 if (scan.read == null) {
                     scan.read = level.getChunkSource().chunkMap.read(scan.pos);
+                    Performance.Counter.CRATE_READ_STARTED.inc();
                     return;
                 }
                 if (!scan.read.isDone() || !scanStored(scan)) return;
             }
             index.confirm(key, scan.closed);
+            Performance.Counter.CRATE_CHUNKS_CONFIRMED.inc();
             for (var blocked:pending.values()) blocked.remove(key);
             loadedChecks.remove(key);
             retries.remove(key);
@@ -289,6 +304,7 @@ final class CrateChunkSurvey {
             loadedChecks.remove(key);
             markPending(scan.pos);
             retries.put(key, now + RETRY_TICKS);
+            Performance.Counter.CRATE_RETRIES.inc();
             scan = null;
         }
     }
@@ -334,17 +350,19 @@ final class CrateChunkSurvey {
         int end = Math.min(job.nextSection + SECTIONS_PER_TICK, sections.length);
         while (job.nextSection < end) {
             int index = job.nextSection++;
+            Performance.Counter.CRATE_SECTIONS.inc();
             var section = sections[index];
             if (job instanceof PineScan) {
                 if (section.maybeHas(state->state.is(Utopia.PINE.get())))
                     scanSection(job,job.live.getSectionYFromSectionIndex(index),
                             cell->section.getBlockState(cell&15,cell>>8,(cell>>4)&15).is(Utopia.PINE.get()),cell->false);
+                else Performance.Counter.CRATE_PALETTE_SKIPPED.inc();
             } else if (section.maybeHas(IndustrialCrateBlock::isClosed)) {
                 int sectionY = job.live.getSectionYFromSectionIndex(index);
                 scanSection(job, sectionY, cell -> IndustrialCrateBlock.isClosed(
                         section.getBlockState(cell & 15, cell >> 8, (cell >> 4) & 15)),
                         cell -> section.getBlockState(cell & 15, cell >> 8, (cell >> 4) & 15).is(Utopia.LIMITED.get()));
-            }
+            } else Performance.Counter.CRATE_PALETTE_SKIPPED.inc();
         }
         return job.nextSection == sections.length;
     }
@@ -352,6 +370,7 @@ final class CrateChunkSurvey {
     private boolean scanStored(Scan job) {
         if (job.sections == null) {
             Optional<CompoundTag> stored = job.read.join();
+            Performance.Counter.CRATE_READ_JOINED.inc();
             if (stored.isEmpty()) return true; // The region storage confirmed this chunk does not exist.
             CompoundTag chunk = stored.get();
             int version = chunk.contains("DataVersion", Tag.TAG_INT) ? chunk.getInt("DataVersion") : -1;
@@ -380,7 +399,10 @@ final class CrateChunkSurvey {
             }
         }
         int end = Math.min(job.nextSection + SECTIONS_PER_TICK, job.sections.size());
-        while (job.nextSection < end) readSection(job, job.sections.getCompound(job.nextSection++));
+        while (job.nextSection < end) {
+            Performance.Counter.CRATE_SECTIONS.inc();
+            readSection(job, job.sections.getCompound(job.nextSection++));
+        }
         return job.nextSection == job.sections.size();
     }
 
@@ -419,7 +441,7 @@ final class CrateChunkSurvey {
             closed[i] = !lid.equals("open") && !lid.equals("opening");
             hasClosed |= closed[i];
         }
-        if (!hasClosed) return;
+        if (!hasClosed) { Performance.Counter.CRATE_PALETTE_SKIPPED.inc(); return; }
         if (palette.size() == 1) {
             scan.accept(cell -> true, cell -> limited[0]);
         } else {
@@ -433,7 +455,9 @@ final class CrateChunkSurvey {
         int x = job.pos.getMinBlockX();
         int z = job.pos.getMinBlockZ();
         int y = sectionY << 4;
-        for (int cell = 0; cell < 4096; cell++) {
+        int cell = 0;
+        try {
+        for (; cell < 4096; cell++) {
             if (!closed.test(cell)) continue;
             var pos = new BlockPos(x + (cell & 15), y + (cell >> 8), z + ((cell >> 4) & 15));
             if (job instanceof PineScan port) {
@@ -450,5 +474,6 @@ final class CrateChunkSurvey {
             Zone zone = zoneAt.apply(pos);
             if (zone != null) job.closed.put(pos.asLong(), new Closed(zone, limited.test(cell)));
         }
+        } finally { Performance.Counter.CRATE_CELLS.add(cell); }
     }
 }
