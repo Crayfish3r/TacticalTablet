@@ -24,8 +24,8 @@ abstract class NamedLoginMixin {
     private void utopia$loginSrg(SocketAddress address,GameProfile profile,CallbackInfoReturnable<Component> cir){if(!PersistenceRuntime.permits(profile))cir.setReturnValue(Component.literal("Utopia: профиль не зарегистрирован"));}
     @Group(name="utopiaNamedPlace",min=1,max=1)
     @Inject(method="placeNewPlayer(Lnet/minecraft/network/Connection;Lnet/minecraft/server/level/ServerPlayer;)V",at=@At("HEAD"),cancellable=true,require=0)
-    private void utopia$placeDev(Connection connection,ServerPlayer p,CallbackInfo ci){if(!PersistenceRuntime.permits(p.getGameProfile())){connection.disconnect(Component.literal("Utopia: профиль не зарегистрирован"));ci.cancel();}}
+    private void utopia$placeDev(Connection connection,ServerPlayer p,CallbackInfo ci){if(!PersistenceRuntime.beforePlace(p)){connection.disconnect(Component.literal("Utopia: профиль или сохранение недоступны"));ci.cancel();}}
     @Group(name="utopiaNamedPlace",min=1,max=1)
     @Inject(method="m_11261_(Lnet/minecraft/network/Connection;Lnet/minecraft/server/level/ServerPlayer;)V",at=@At("HEAD"),cancellable=true,require=0)
-    private void utopia$placeSrg(Connection connection,ServerPlayer p,CallbackInfo ci){if(!PersistenceRuntime.permits(p.getGameProfile())){connection.disconnect(Component.literal("Utopia: профиль не зарегистрирован"));ci.cancel();}}
+    private void utopia$placeSrg(Connection connection,ServerPlayer p,CallbackInfo ci){if(!PersistenceRuntime.beforePlace(p)){connection.disconnect(Component.literal("Utopia: профиль или сохранение недоступны"));ci.cancel();}}
 }

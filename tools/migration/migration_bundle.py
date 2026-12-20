@@ -17,8 +17,9 @@ CLASS = 'com.makar.utopia.persistence.player.MigrationCandidate'
 SCHEMA = 1
 BASE = '1846d968d785a67d43f7ad4ae7dd20803a9f52d2'
 PINNED = {
-    "ActivationManifest.java": "48bf2272ce79f50c0541af820fc3a6a9b8097414",
+    "ActivationManifest.java": "7c8d7467a8c35c0d79c1e4ed177c842577bdc7e9",
     "CheckpointImages.java": "5838be8788e7984912e1df51807096c881a297eb",
+    "EnrollmentTicket.java": "502c214014c71c0e6c449e732ff75857138b7e10",
     "InventoryReceipt.java": "decda4f73a819cfd2e5ad0910f4d3ce2a09a3e14",
     "LegacyWalletGuard.java": "a198290e6ebe711fa1fc01e8ac38bbb0612a16b7",
     "MigrationDryRun.java": "a2567535c7cb0b1a198e864f75bebe5e5f8440ea",

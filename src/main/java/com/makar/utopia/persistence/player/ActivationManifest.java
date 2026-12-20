@@ -2,7 +2,6 @@ package com.makar.utopia.persistence.player;
 
 import java.io.IOException;
 import java.nio.file.*;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 /** Explicit, server-side activation manifest. The launcher/gateway must authenticate the user;
@@ -41,9 +40,22 @@ public record ActivationManifest(TransactionCoordinator.Durability durability, V
         var b=TypedNbt.children(p.boundary());if(b.size()!=1||!b.containsKey("utopiaPendingHillSpawn")||TypedNbt.number(b.get("utopiaPendingHillSpawn"),1)!=1)return false;
         Path backups=world.resolve("utopia/backups");
         try(var entries=Files.newDirectoryStream(backups)){for(Path f:entries)if(f.getFileName().toString().equalsIgnoreCase(p.username().spelling()))return false;}
-        Path ticket=world.resolve("utopia/enrollments").resolve(p.username().spelling()+".new");
-        if(Files.notExists(ticket,LinkOption.NOFOLLOW_LINKS))return false;
-        require(Files.isDirectory(ticket.getParent(),LinkOption.NOFOLLOW_LINKS)&&ticket.getParent().toRealPath().equals(ticket.getParent().toAbsolutePath().normalize()),"Unsafe enrollment directory");
-        require(new String(PlayerDataStore.read(ticket,64),StandardCharsets.US_ASCII).equals(id.toString()+"\n"),"Enrollment locator mismatch");return true;
+        return EnrollmentTicket.available(world,p.username().spelling(),id);
     }
+    /** Before vanilla load, or offline verification. Do not repair or fall back to .dat_old. */
+    public static void requireBaseline(Path world,PlayerProfile profile,UUID id)throws IOException{
+        Path dir=world.resolve("playerdata");
+        require(Files.isDirectory(dir,LinkOption.NOFOLLOW_LINKS)&&dir.toRealPath().equals(dir.toAbsolutePath().normalize()),"Unsafe playerdata directory");
+        Path file=dir.resolve(id+".dat");
+        if(Files.notExists(file,LinkOption.NOFOLLOW_LINKS)){
+            require(Files.notExists(file.resolveSibling(file.getFileName()+"_old"),LinkOption.NOFOLLOW_LINKS)&&freshEnrollment(world,profile,id),"Missing inventory baseline: "+profile.username().spelling());return;
+        }
+        byte[] raw=PlayerDataStore.read(file,TypedNbt.MAX_BYTES);UUID receipt=InventoryReceipt.read(raw,id);
+        require((profile.revision()==0)==(receipt==null),"Inventory receipt/revision mismatch: "+profile.username().spelling());
+        var root=InventoryReceipt.compressed(raw);var forge=TypedNbt.get(root,"ForgeData");if(forge==null)return;
+        for(String key:PlayerProfile.BOUNDARY_KEYS)require(TypedNbt.get(forge,key)==null,"Legacy boundary remains: "+key);
+        var persisted=TypedNbt.get(forge,"PlayerPersisted");
+        if(persisted!=null)for(String key:List.of("UtopiaWalletCents","UtopiaContracts","UtopiaMarketTxn"))require(TypedNbt.get(persisted,key)==null,"Legacy wallet remains: "+key);
+    }
+
 }

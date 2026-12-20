@@ -12,14 +12,8 @@ public final class ActivationTool {
         var m=ActivationManifest.read(world);try(var c=new TransactionCoordinator(world,m.durability(),false)){
             require(c.usableOnOwnerThread(),"Pending WAL: recover with matching server on a copy first");
             var admitted=m.validate(c);for(var e:admitted.entrySet()){
-                var p=c.load(new Nickname(e.getValue()));Path v=world.resolve("playerdata").resolve(e.getKey()+".dat");
-                if(Files.notExists(v,LinkOption.NOFOLLOW_LINKS)){
-                    require(Files.notExists(v.resolveSibling(v.getFileName()+"_old"),LinkOption.NOFOLLOW_LINKS)&&ActivationManifest.freshEnrollment(world,p,e.getKey()),"Missing inventory baseline: "+e.getValue());continue;
-                }
-                byte[] image=c.vanillaImage(e.getKey());InventoryReceipt.read(image,e.getKey());
-                var root=InventoryReceipt.compressed(image);var forge=TypedNbt.get(root,"ForgeData");if(forge==null)continue;
-                for(String k:PlayerProfile.BOUNDARY_KEYS)require(TypedNbt.get(forge,k)==null,"Legacy boundary remains: "+e.getValue());
-                var persisted=TypedNbt.get(forge,"PlayerPersisted");if(persisted!=null)for(String k:List.of("UtopiaWalletCents","UtopiaContracts","UtopiaMarketTxn"))require(TypedNbt.get(persisted,k)==null,"Legacy wallet remains: "+e.getValue());
+                var p=c.load(new Nickname(e.getValue()));
+                ActivationManifest.requireBaseline(world,p,e.getKey());
             }
             require(c.pendingAdminAudit().isEmpty(),"Unresolved admin audit; recover first");
             System.out.println("Named activation structural validation: "+admitted.size()+" profiles; NOT Forge acceptance");

@@ -28,6 +28,7 @@ import java.util.*;
 public final class PersistenceRuntime {
     private static volatile MinecraftServer server;
     private static volatile boolean named, poisoned;
+    private static TransactionCoordinator.Durability durability;
     private static volatile Map<UUID,String> admission=Map.of();
     // Only on server thread. Retain detached entities weakly until vanilla's logout save;
     // an unauthenticated or failed login may never overwrite a stored playerdata file.
@@ -41,7 +42,7 @@ public final class PersistenceRuntime {
         TransactionCoordinator c=null;
         try{
             if(!s.isDedicatedServer())throw new IOException("Named storage requires dedicated server in 06.3");
-            var manifest=ActivationManifest.read(world);c=new TransactionCoordinator(world,manifest.durability(),false);
+            var manifest=ActivationManifest.read(world);durability=manifest.durability();c=new TransactionCoordinator(world,durability,false);
             var recovered=c.recover();var allowed=manifest.validate(c);
             var backend=new PlayerWalletBackend(c,manifest.identities());var wallet=new Stage03Wallet(backend);
             // Admin intents are resolved before any profile can advance or any global store starts.
@@ -50,7 +51,7 @@ public final class PersistenceRuntime {
             Utopia.LOGGER.info("Utopia NAME_JSON active: {} admitted profiles, recovery={}, audit={}, durability={}",allowed.size(),recovered,audit,manifest.durability());
         }catch(IOException|RuntimeException ex){poisoned=true;if(c!=null)try{c.close();}catch(IOException close){ex.addSuppressed(close);}throw ex;}
     }
-    static void stopped(){admission=Map.of();verified.clear();server=null;named=false;poisoned=false;}
+    static void stopped(){admission=Map.of();verified.clear();server=null;durability=null;named=false;poisoned=false;}
     public static boolean active(){return named;}
     public static boolean poisoned(){return poisoned;}
     public static boolean usable(){return !named||!poisoned&&PlayerWallet.namedUsable();}
@@ -72,11 +73,27 @@ public final class PersistenceRuntime {
     }
     static boolean onlineLocator(UUID id){var s=server;return s!=null&&s.getPlayerList().getPlayer(id)!=null;}
     static void replaced(ServerPlayer original,ServerPlayer replacement){if(named&&verified.remove(original))verified.add(replacement);}
+    /** Main-thread second admission check, before PlayerList loads the player's inventory.
+     * The network-thread canPlayerLogin guard remains pure and uses the immutable mapping. */
+    public static boolean beforePlace(ServerPlayer p){
+        if(!named)return true;
+        if(poisoned||p.server!=server||!permits(p.getGameProfile())||p instanceof FakePlayer||!p.server.isSameThread())return false;
+        if(!PlayerWallet.namedUsable())return false;
+        try{
+            if(onlineLocator(p.getUUID()))throw new IOException("Previous player session still online");
+            var profile=PlayerWallet.offlineProfile(p.getUUID());
+            ActivationManifest.requireBaseline(p.server.getWorldPath(LevelResource.ROOT).toRealPath(),profile,p.getUUID());return true;
+        }catch(IOException|RuntimeException ex){PlayerWallet.requireKnownOutcome(ex);PlayerWallet.reportFailure("Named login preflight rejected: "+p.getGameProfile().getName(),ex);return false;}
+    }
     static void ensureBaseline(ServerPlayer p,PlayerProfile profile,UUID prior)throws IOException{
         Path world=p.server.getWorldPath(LevelResource.ROOT).toRealPath();Path file=p.server.getWorldPath(LevelResource.PLAYER_DATA_DIR).resolve(p.getStringUUID()+".dat");
-        if(!Files.notExists(file,LinkOption.NOFOLLOW_LINKS))return;
-        if(prior!=null||!ActivationManifest.freshEnrollment(world,profile,p.getUUID())||!Files.notExists(file.resolveSibling(file.getFileName()+"_old"),LinkOption.NOFOLLOW_LINKS))throw new IOException("Missing vanilla inventory; profile retained; no reset");
-        if(!PlayerWallet.saveNewBaseline(p))throw new IOException("Cannot create first vanilla baseline");
+        ActivationManifest.requireBaseline(world,profile,p.getUUID());
+        boolean missing=Files.notExists(file,LinkOption.NOFOLLOW_LINKS);
+        if(missing&&prior!=null)throw new IOException("Unexpected live receipt on first login");
+        // Consume even a leftover 06.3 ticket on an existing baseline. Never grant a second empty inventory.
+        boolean consumed=EnrollmentTicket.consume(world,profile.username().spelling(),p.getUUID(),durability==TransactionCoordinator.Durability.REQUIRE_DIRECTORY_FORCE);
+        if(!missing)return;
+        if(!consumed||!PlayerWallet.saveNewBaseline(p))throw new IOException("Cannot create first vanilla baseline; enrollment consumed; restore pre-enrollment copy");
     }
     /** Called at the HEAD of actual PlayerDataStorage.save (including autosave and logout).
      * Never write an old vanilla generation over a pending WAL commit point. */

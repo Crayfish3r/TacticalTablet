@@ -84,7 +84,8 @@ final class Stage03Wallet {
     VerifiedIdentities identities()throws IOException{return backend.identities();}
     byte[] namedImage(TransactionCoordinator.Store store)throws IOException{return backend.namedImage(store);}
     void namedCheckpoint(TransactionCoordinator.Store store,byte[] image)throws IOException{backend.namedCheckpoint(store,image);}
-    CompoundTag offlineJournal(UUID locator)throws IOException{return decode(backend.load(backend.identities().byId(locator).nickname()));}
+    PlayerProfile offlineProfile(UUID locator)throws IOException{return backend.load(backend.identities().byId(locator).nickname());}
+    CompoundTag offlineJournal(UUID locator)throws IOException{return decode(offlineProfile(locator));}
     boolean usable(){return backend.usable();}
     CompoundTag boundary(ServerPlayer p)throws IOException{var s=session(p);backend.snapshot(s);return boundaries.get(s);}
     void flushBoundary(ServerPlayer p)throws IOException{

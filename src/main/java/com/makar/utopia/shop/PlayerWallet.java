@@ -52,6 +52,9 @@ final class PlayerWallet {
         if(!namedUsable())throw new IOException("Named wallet unavailable");
         try{json.namedCheckpoint(store,image);}catch(IOException|RuntimeException ex){requireKnownOutcome(ex);throw ex;}
     }
+    static PlayerProfile offlineProfile(UUID locator)throws IOException{
+        if(!namedUsable())throw new IOException("Named wallet unavailable");return json.offlineProfile(locator);
+    }
     static CompoundTag offlineJournal(UUID locator)throws IOException{
         if(json==null)throw new IOException("Named wallet not installed");return json.offlineJournal(locator);
     }
