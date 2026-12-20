@@ -112,6 +112,66 @@ public final class TransactionCoordinator implements AutoCloseable {
     private void idle() throws IOException { check(); require(readWal()==null,"Pending transaction: recovery required before access"); }
     public PlayerProfile load(Nickname name) throws IOException { idle(); return profiles.load(name); }
 
+    /** Read a verified stable market image while the WAL is empty. */
+    public byte[] marketImage() throws IOException {
+        idle(); byte[] image=read(data.resolve(FileKind.MARKET.file),FileKind.MARKET.limit);
+        require(Arrays.equals(image,read(data.resolve(FileKind.MARKET_MIRROR.file),FileKind.MARKET_MIRROR.limit))
+                &&Arrays.equals(digestBytes(image),read(data.resolve(FileKind.MARKET_HEAD.file),64)),"Market mirror/head mismatch");
+        return image;
+    }
+    public byte[] vanillaImage(UUID id) throws IOException { idle(); return read(vanillaFile(id),TypedNbt.MAX_BYTES); }
+    /** Idempotent exact backup, not a second authority. */
+    public void backupProfile(PlayerProfile expected) throws IOException {
+        idle(); byte[] current=read(target(expected.username(),FileKind.PROFILE),StrictJson.LIMIT);
+        require(PlayerProfile.decode(current).equals(PlayerProfile.decode(expected.encode())),"Stale backup snapshot");
+        var entry=new Entry(FileKind.PROFILE,hash(current),current);
+        var p=new Pending(null,expected.username(),null,null,null,null,expected.revision(),List.of(entry));
+        backup(p,entry,current,true);
+    }
+
+    /** Detached maintenance only: same lock and WAL gate, no second writer. */
+    public List<PlayerProfile> allProfiles() throws IOException {
+        idle(); var result=new ArrayList<PlayerProfile>(); var keys=new HashSet<String>();
+        try(var files=Files.newDirectoryStream(players)) {
+            for(Path file:files) {
+                String n=file.getFileName().toString();
+                require(n.endsWith(".json"),"Unexpected profile directory entry: "+n);
+                Nickname name;
+                try {name=new Nickname(n.substring(0,n.length()-5));} catch(IllegalArgumentException ex){throw new IOException("Invalid profile filename",ex);}
+                require(keys.add(name.key()),"Profile case collision");
+                var p=PlayerProfile.decode(read(file,StrictJson.LIMIT));require(p.username().equals(name),"Profile filename mismatch");result.add(p);
+            }
+        }
+        return List.copyOf(result);
+    }
+    public byte[] safeImage() throws IOException {idle();return read(data.resolve(FileKind.SAFES.file),FileKind.SAFES.limit);}
+    public byte[] antennaImage() throws IOException {idle();return read(data.resolve(FileKind.ANTENNAS.file),FileKind.ANTENNAS.limit);}
+    // Append-only administrative intent/outcome records. Never edit or remove an existing record.
+    private Path auditDir(boolean create) throws IOException {
+        idle();Path p=root.resolve("audit");
+        if(create&&Files.notExists(p,LinkOption.NOFOLLOW_LINKS)){Files.createDirectory(p);forceDirectory(root);}
+        if(Files.exists(p,LinkOption.NOFOLLOW_LINKS))dir(p);return p;
+    }
+    void auditWrite(UUID txn,boolean outcome,byte[] record) throws IOException {
+        Path dir=auditDir(true);require(record.length>0&&record.length<=8192,"Audit record size");
+        Path file=dir.resolve(txn+(outcome?".result.json":".intent.json"));write(file,record,false);
+    }
+    Map<UUID,byte[]> pendingAdminAudit() throws IOException {
+        Path p=auditDir(false);var intents=new HashMap<UUID,byte[]>();var results=new HashSet<UUID>();
+        if(Files.notExists(p,LinkOption.NOFOLLOW_LINKS))return intents;
+        try(var stream=Files.newDirectoryStream(p)) {
+            int count=0;
+            for(Path f:stream){require(++count<=200000,"Audit retention limit: maintenance required");String n=f.getFileName().toString();
+                if(n.startsWith(".utopia-txn-")&&n.endsWith(".tmp"))continue;
+                boolean result=n.endsWith(".result.json");require(result||n.endsWith(".intent.json"),"Unexpected audit file: "+n);
+                require(n.length()>=36,"Malformed audit filename");UUID id=PlayerProfile.canonicalUuid(n.substring(0,36));require(n.equals(id+(result?".result.json":".intent.json")),"Malformed audit filename");
+                byte[] bytes=read(f,8192);var fields=StrictJson.object(StrictJson.parse(bytes));require(id.toString().equals(StrictJson.string(fields.get("txn"))),"Audit transaction mismatch");
+                if(result){String status=StrictJson.string(fields.get("result"));require(status.equals("COMMITTED")||status.equals("ABORTED"),"Malformed audit outcome");results.add(id);}else intents.put(id,bytes);
+            }
+        }
+        require(intents.keySet().containsAll(results),"Audit result without intent");intents.keySet().removeAll(results);return intents;
+    }
+
     /** Only validated business candidates, created on the owning server thread, may reach here.
      * No ordinary failure result after an uncertain write: any exception after preparation starts
      * requires fail-stop; never let a live vanilla save overwrite the commit point. */
@@ -135,13 +195,13 @@ public final class TransactionCoordinator implements AutoCloseable {
         var entries=new ArrayList<Entry>(); entries.add(new Entry(FileKind.PROFILE,hash(previousProfile),nextProfile));
         if(checkpoints.containsKey(Store.MARKET)) {
             byte[] image=copy(checkpoints,Store.MARKET,FileKind.MARKET.limit);
-            CheckpointImages.market(image,vanillaId,tx);
+            CheckpointImages.market(image,vanillaId,expected.username(),tx);
             byte[] oldMarket=read(target(next.username(),FileKind.MARKET),FileKind.MARKET.limit);
             byte[] oldMirror=read(target(next.username(),FileKind.MARKET_MIRROR),FileKind.MARKET_MIRROR.limit);
             byte[] oldHead=read(target(next.username(),FileKind.MARKET_HEAD),64);
             require(Arrays.equals(oldMarket,oldMirror)&&Arrays.equals(oldHead,digestBytes(oldMarket)),"Market baseline not checkpointed/mirrored");
-            CheckpointImages.market(oldMarket,vanillaId,expected.marketReceipt());
-            CheckpointImages.sameOtherMarketReceipts(oldMarket,image,vanillaId);
+            CheckpointImages.market(oldMarket,vanillaId,expected.username(),expected.marketReceipt());
+            CheckpointImages.sameOtherMarketReceipts(oldMarket,image,vanillaId,expected.username());
             entries.add(new Entry(FileKind.MARKET,hash(oldMarket),image));
             entries.add(new Entry(FileKind.MARKET_MIRROR,hash(oldMirror),image));
             entries.add(new Entry(FileKind.MARKET_HEAD,hash(oldHead),digestBytes(image)));
@@ -149,11 +209,13 @@ public final class TransactionCoordinator implements AutoCloseable {
         if(checkpoints.containsKey(Store.SAFES)) {
             byte[] image=copy(checkpoints,Store.SAFES,FileKind.SAFES.limit); CheckpointImages.safes(image);
             byte[] old=read(target(next.username(),FileKind.SAFES),FileKind.SAFES.limit); CheckpointImages.safes(old);
+            require(NamedOwnership.safeVersion(old)==NamedOwnership.safeVersion(image),"Safe schema transition requires migration");
             entries.add(new Entry(FileKind.SAFES,hash(old),image));
         }
         if(checkpoints.containsKey(Store.ANTENNAS)) {
             byte[] image=copy(checkpoints,Store.ANTENNAS,FileKind.ANTENNAS.limit); CheckpointImages.antennas(image);
             byte[] old=read(target(next.username(),FileKind.ANTENNAS),FileKind.ANTENNAS.limit); CheckpointImages.antennas(old);
+            require(NamedOwnership.antennaVersion(old)==NamedOwnership.antennaVersion(image),"Antenna schema transition requires migration");
             entries.add(new Entry(FileKind.ANTENNAS,hash(old),image));
         }
         var pending=new Pending(tx,next.username(),vanillaId,prior,hash(beforeVanilla),hash(vanillaAfter),expected.revision(),List.copyOf(entries));
@@ -289,7 +351,7 @@ public final class TransactionCoordinator implements AutoCloseable {
             if(market) {
                 byte[] image=map.get(FileKind.MARKET).after;
                 require(tx.equals(next.marketReceipt())&&Arrays.equals(image,map.get(FileKind.MARKET_MIRROR).after)&&Arrays.equals(digestBytes(image),map.get(FileKind.MARKET_HEAD).after),"WAL market mismatch");
-                CheckpointImages.market(image,id,tx);
+                CheckpointImages.market(image,id,name,tx);
             }
             if(map.containsKey(FileKind.SAFES)) { require(tx.equals(receipt(next,"safeTxn054")),"WAL safe receipt mismatch"); CheckpointImages.safes(map.get(FileKind.SAFES).after); }
             if(map.containsKey(FileKind.ANTENNAS)) { require(tx.equals(receipt(next,"antennaTxn")),"WAL antenna receipt mismatch"); CheckpointImages.antennas(map.get(FileKind.ANTENNAS).after); }
