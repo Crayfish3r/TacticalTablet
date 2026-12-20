@@ -53,15 +53,27 @@ public final class Market {
         return offers!=null && UsedItems.requiresLot(stack,offers);
     }
     static ItemStack usedStack(UsedOffer offer) { return UsedItems.forPurchase(offer.id(),offer.lot()); }
+    // One disposable read index per refresh, never a cache of prices or ItemStacks.
+    record RefreshStock(Ledger source,ShopReadIndex index) {}
+    static RefreshStock refreshStock() {
+        var source=state;
+        if (source==null || source.used.isEmpty()) return null;
+        return new RefreshStock(source,new ShopReadIndex(source.used));
+    }
     static List<UsedOffer> usedOffers(Shop.Station station,int reputation,boolean special) {
+        return usedOffers(station,reputation,special,null);
+    }
+    static List<UsedOffer> usedOffers(Shop.Station station,int reputation,boolean special,RefreshStock refresh) {
         long perfStarted = Performance.Time.MARKET_USED_OFFERS.start();
         try {
             if (state==null) return List.of();
             long now=System.currentTimeMillis();
             var result=new ArrayList<UsedOffer>();
-            Performance.Counter.MARKET_LOTS_VISITED.add(state.used.size());
+            Collection<Map.Entry<String,UsedStock.Lot>> entries=refresh!=null && refresh.source()==state
+                    ?refresh.index().ready(station.name()):state.used.entrySet();
+            Performance.Counter.MARKET_LOTS_VISITED.add(entries.size());
             Performance.Gauge.MARKET_USED_LOTS.set(state.used.size());
-            for (var entry:state.used.entrySet()) {
+            for (var entry:entries) {
                 var lot=entry.getValue();
                 if (!lot.ready() || !lot.sku().startsWith(station.name()+"/")) continue;
                 var offers=offersByKey.get(lot.sku());
@@ -85,7 +97,8 @@ public final class Market {
                 if (selected==null) continue;
                 // Same-store resale after withdrawal cannot pay more than the used purchase price.
                 long refund=0;
-                for (int i=0;i<lot.units();i++) refund=Math.addExact(refund,marginal(quote.cents(),total-lot.units()+i,policy(station,item).normal(),offers));
+                int largest=largestPack(offers),normal=policy(station,item).normal();
+                for (int i=0;i<lot.units();i++) refund=Math.addExact(refund,marginal(quote.cents(),total-lot.units()+i,normal,offers,largest));
                 long floor=UsedStock.minimumPrice(refund,config.rates.spread());
                 result.add(new UsedOffer(entry.getKey(),lot,selected,Math.max(1,Math.max(price,floor)),shelf));
             }
@@ -93,9 +106,14 @@ public final class Market {
             return List.copyOf(result);
         } finally { Performance.Time.MARKET_USED_OFFERS.end(perfStarted); }
     }
+    private static int largestPack(List<ShopCatalog.Product> offers) {
+        return offers.stream().mapToInt(ShopCatalog.Product::quantity).max().orElseThrow();
+    }
     private static long marginal(long base,int stock,int normal,List<ShopCatalog.Product> offers) {
+        return marginal(base,stock,normal,offers,largestPack(offers));
+    }
+    private static long marginal(long base,int stock,int normal,List<ShopCatalog.Product> offers,int largest) {
         long unit=EconomyMath.bid(base,stock,normal,config.rates);
-        int largest=offers.stream().mapToInt(ShopCatalog.Product::quantity).max().orElseThrow();
         for (var offer:offers) {
             long ask=EconomyMath.ask(offer.buyCents(),stock+largest,normal,ContractBook.discount(1000),config.rates);
             unit=Math.min(unit,EconomyMath.cap(ask,offer.quantity(),config.rates));
@@ -529,6 +547,9 @@ public final class Market {
 
     }
     static Offer offer(Shop.Station t,ShopCatalog.Product item,int rep) {
+        return offer(t,item,rep,null);
+    }
+    static Offer offer(Shop.Station t,ShopCatalog.Product item,int rep,RefreshStock refresh) {
         if (Safes.product(item)) return new Offer(Safes.price(t),1,1,0,false,0,0,0,0,0,0,false);
         long now=System.currentTimeMillis();
         String k=key(t,item);
@@ -542,7 +563,8 @@ public final class Market {
         var last=LogisticsLedger.movement(state.orders,k);
         // Intake stock affects quotes and capacity now, but is not yet available to buy.
         long price=EconomyMath.ask(item.buyCents(),count+pending,normal,ContractBook.discount(rep),config.rates);
-        int generic=UsedStock.generic(count,state.used,k);
+        int generic=refresh!=null && refresh.source()==state
+                ?refresh.index().generic(count,k):UsedStock.generic(count,state.used,k);
         return new Offer(price,generic/item.quantity(),generic,normal,resaleKeys.contains(k),pending,
                 LogisticsLedger.minutes(LogisticsLedger.due(state.orders,k),now),planned,
                 planned==0?0:LogisticsLedger.minutes(supplyDue,now),last.reason().ordinal(),last.units(),planned>0 && blocked>now && blocked>=routeDue);
@@ -573,8 +595,9 @@ public final class Market {
         if (restriction==ShopMenu.Result.NONE && count==0) restriction=ShopMenu.Result.STOCK_FULL;
         var totals=new ArrayList<Long>();
         long total=0, first=0;
+        int largest=restriction==ShopMenu.Result.NONE && count>0 && stocked?largestPack(offers):0;
         if (restriction==ShopMenu.Result.NONE) for (int i=0;i<count;i++) {
-            long unit=stocked?marginal(q.cents(),n+i,normal,offers):q.cents();
+            long unit=stocked?marginal(q.cents(),n+i,normal,offers,largest):q.cents();
             if (unit<=0) break;
             if (i==0) first=unit;
             total=Math.addExact(total,unit);

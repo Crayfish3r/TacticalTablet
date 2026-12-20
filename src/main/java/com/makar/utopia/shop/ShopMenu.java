@@ -60,11 +60,11 @@ public final class ShopMenu extends AbstractContainerMenu {
     private record UsedQuote(Market.UsedOffer offer,Result status,long token) {}
     private java.util.Map<Integer,UsedQuote> usedQuotes=java.util.Map.of();
 
-    private boolean refreshUsed(long cents) {
+    private boolean refreshUsed(long cents,Market.RefreshStock refresh) {
         long perfStarted = Performance.Time.SHOP_USED_REFRESH.start();
         try {
             var next=new java.util.TreeMap<Integer,UsedQuote>();
-            var incoming=Market.usedOffers(trader.shop(),reputation,special);
+            var incoming=Market.usedOffers(trader.shop(),reputation,special,refresh);
             var byId=new java.util.HashMap<String,Integer>();
             usedQuotes.forEach((id,q)->byId.put(q.offer().id(),id));
             var fresh=new ArrayList<Market.UsedOffer>();
@@ -337,7 +337,8 @@ public final class ShopMenu extends AbstractContainerMenu {
             long cents = PlayerWallet.balance(owner);
             int previous = reputation;
             reputation = Contracts.reputation(owner, trader.shop());
-            var latest=catalog.stream().map(product->Market.offer(trader.shop(),product,reputation)).toList();
+            var refresh=Market.refreshStock();
+            var latest=catalog.stream().map(product->Market.offer(trader.shop(),product,reputation,refresh)).toList();
             List<Result> buy = new ArrayList<>();
             Performance.Counter.SHOP_CATALOG_POSITIONS.add(catalog.size());
             long perfBuy = Performance.Time.SHOP_BUY_STATUS.start();
@@ -348,7 +349,7 @@ public final class ShopMenu extends AbstractContainerMenu {
             prices=latest;
             lastBalance = cents;
             lastBuy = buy;
-            changed|=refreshUsed(cents);
+            changed|=refreshUsed(cents,refresh);
             int perfSlots = 0;
             long perfSales = Performance.Time.SHOP_SALES.start();
             try {

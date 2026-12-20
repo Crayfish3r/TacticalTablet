@@ -194,6 +194,19 @@ final class ShopCatalog {
     private static final List<Product> DOC_SALES = withTag(MEDICAL,"looter_tag",400);
     private static final List<Product> MARKET_SALES = withTag(SELLABLE,"raider_tag",500);
     private static final Product AMBUSH_TAG=gear("utopia:looter_tag",0,1500);
+    private static final Map<ResourceLocation,List<Product>> HILL_BY_ITEM=ShopReadIndex.ordered(HILL_SALES,Product::itemId);
+    private static final Map<ResourceLocation,List<Product>> DOC_BY_ITEM=ShopReadIndex.ordered(DOC_SALES,Product::itemId);
+    private static final Map<ResourceLocation,List<Product>> MARKET_BY_ITEM=ShopReadIndex.ordered(MARKET_SALES,Product::itemId);
+
+    private static List<Product> accepted(Shop.Station station,ResourceLocation id) {
+        if (id==null) return List.of();
+        return switch (station) {
+            case HILL -> HILL_BY_ITEM.getOrDefault(id,List.of());
+            case MEDICAL -> DOC_BY_ITEM.getOrDefault(id,List.of());
+            case MARKET -> MARKET_BY_ITEM.getOrDefault(id,List.of());
+            case EDIK -> List.of();
+        };
+    }
 
     static boolean ambushTag(Shop.Station station,ItemStack stack) {
         return station!=Shop.Station.EDIK && stack.hasTag() && stack.getTag().hasUUID(AmbulanceQuest.BANDIT_TAG)
@@ -249,7 +262,7 @@ final class ShopCatalog {
         if (stack.isEmpty() || StoryRework.bound(stack) || com.makar.utopia.survival.Supplies.halfBar(stack)) return null;
         if (ambushTag(station,stack)) return new Quote(AMBUSH_TAG.sellCents(),false,ShopMenu.Result.NONE);
         ResourceLocation item = ForgeRegistries.ITEMS.getKey(stack.getItem());
-        for (Product product : accepted(station)) {
+        for (Product product : accepted(station,item)) {
             if (!product.matches(stack, item)) continue;
             long cents = product.sellCents;
             boolean gun = product.category == ShopMenu.Category.WEAPONS;
@@ -273,7 +286,7 @@ final class ShopCatalog {
     static Product match(Shop.Station station,ItemStack stack) {
         if (ambushTag(station,stack)) return AMBUSH_TAG;
         var id=ForgeRegistries.ITEMS.getKey(stack.getItem());
-        for (var product:accepted(station)) if (product.matches(stack,id)) return product;
+        for (var product:accepted(station,id)) if (product.matches(stack,id)) return product;
         return null;
     }
 
@@ -314,7 +327,7 @@ final class ShopCatalog {
         if (ambushTag(station,stack)) return new ItemStack(stack.getItem())
                 .setHoverName(net.minecraft.network.chat.Component.literal("Жетон бандита"));
         ResourceLocation item = ForgeRegistries.ITEMS.getKey(stack.getItem());
-        for (Product product : accepted(station)) {
+        for (Product product : accepted(station,item)) {
             if (!product.matches(stack, item)) continue;
             var icon = new ItemStack(stack.getItem());
             if (stack.getMaxDamage() > 0) icon.setDamageValue(stack.getDamageValue());
