@@ -74,7 +74,7 @@ public final class Contracts {
     // against a detached migration candidate or a partially activated world.
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void guardWalletWorld(ServerAboutToStartEvent e) {
-        try { LegacyWalletGuard.requireLegacyWorld(e.getServer().getWorldPath(LevelResource.ROOT)); }
+        try { PersistenceRuntime.start(e.getServer()); }
         catch (java.io.IOException ex) { throw new IllegalStateException("Utopia persistence startup refused",ex); }
     }
 
@@ -96,7 +96,7 @@ public final class Contracts {
 
     @SubscribeEvent
     public static void logistics(TickEvent.ServerTickEvent e) {
-        if (e.phase==TickEvent.Phase.END) { Market.logisticsTick(); Market.infoTick(); }
+        if (e.phase==TickEvent.Phase.END && !PersistenceRuntime.poisoned()) { Market.logisticsTick(); Market.infoTick(); }
     }
 
     @SubscribeEvent
@@ -109,10 +109,10 @@ public final class Contracts {
             RefugeeQuest.stop();
             sessions.clear();
             book = null;
-        } finally { PlayerWallet.stop(); }
+        } finally { try { PlayerWallet.stop(); } finally { PersistenceRuntime.stopped(); } }
     }
 
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void logout(PlayerEvent.PlayerLoggedOutEvent e) {
         if (e.getEntity() instanceof ServerPlayer p) {
             try {
@@ -148,6 +148,7 @@ public final class Contracts {
             } finally {
                 if (!admitted && PlayerWallet.jsonActive()) {
                     sessions.remove(p.getUUID());
+                    if(!PersistenceRuntime.poisoned())p.connection.disconnect(Component.literal("Utopia: профиль недоступен"));
                     PlayerWallet.logout(p);
                 }
             }

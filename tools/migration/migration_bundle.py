@@ -17,19 +17,23 @@ CLASS = 'com.makar.utopia.persistence.player.MigrationCandidate'
 SCHEMA = 1
 BASE = '1846d968d785a67d43f7ad4ae7dd20803a9f52d2'
 PINNED = {
-    'CheckpointImages.java': '5838be8788e7984912e1df51807096c881a297eb',
-    'InventoryReceipt.java': 'decda4f73a819cfd2e5ad0910f4d3ce2a09a3e14',
-    'MigrationDryRun.java': 'a2567535c7cb0b1a198e864f75bebe5e5f8440ea',
-    'NamedOwnership.java': 'e161e13f5486bfd55e7d36a7f5f5f688efee9897',
-    'Nickname.java': 'fa2acfddbd9468292f4d48abcccaae9d54945389',
-    'PlayerDataStore.java': '25400eb8f1d667070728f0312fe90b574a761b31',
-    'PlayerProfile.java': 'a5033a17a1ba52ef17559df38dfd219592167983',
-    'PlayerWalletBackend.java': 'fa449420d5e9afea34024b619140544f1718d782',
-    'ProfileAdministration.java': '1d39c0f71d46278570f8b52d175b3c43c9b50308',
-    'StrictJson.java': 'c5e63930fb80e9e5b72fe7ff06178abe8bdeb6b3',
-    'TransactionCoordinator.java': '956449ce1617e279d5ac3854ff384fbdaa8996bd',
-    'TypedNbt.java': '9731ef49d8d471976e6b03f78f862de43752a6e3',
-    'VerifiedIdentities.java': 'beaa07ac3529e3cfb86b772da8ceb5c13fa6d167',
+    "ActivationManifest.java": "48bf2272ce79f50c0541af820fc3a6a9b8097414",
+    "CheckpointImages.java": "5838be8788e7984912e1df51807096c881a297eb",
+    "InventoryReceipt.java": "decda4f73a819cfd2e5ad0910f4d3ce2a09a3e14",
+    "LegacyWalletGuard.java": "a198290e6ebe711fa1fc01e8ac38bbb0612a16b7",
+    "MigrationDryRun.java": "a2567535c7cb0b1a198e864f75bebe5e5f8440ea",
+    "NamedOwnership.java": "e161e13f5486bfd55e7d36a7f5f5f688efee9897",
+    "NamedStoreProjection.java": "1de5aaec5bac7b3b2200e34ca5136c50ad4f090f",
+    "Nickname.java": "fa2acfddbd9468292f4d48abcccaae9d54945389",
+    "ParticipantScope.java": "1929c962b8f08dfaad784e06377ec9b5e09db340",
+    "PlayerDataStore.java": "1ea4529d40b711db64391c8d308dc2573ac9c635",
+    "PlayerProfile.java": "a5033a17a1ba52ef17559df38dfd219592167983",
+    "PlayerWalletBackend.java": "ef68960f3a6214822423c2ea0ac800e1a6d8a1d1",
+    "ProfileAdministration.java": "f4eeed0fc5df1affb7194118d93524f265985aa6",
+    "StrictJson.java": "c5e63930fb80e9e5b72fe7ff06178abe8bdeb6b3",
+    "TransactionCoordinator.java": "982bb89d1ab11e75045fd72410747c749959d35b",
+    "TypedNbt.java": "9731ef49d8d471976e6b03f78f862de43752a6e3",
+    "VerifiedIdentities.java": "beaa07ac3529e3cfb86b772da8ceb5c13fa6d167"
 }
 MAX_FILES = 1_000_000
 
@@ -175,7 +179,7 @@ def java_run(*args):
     javac = shutil.which('javac')
     require(java and javac, 'JDK 17+ with java and javac on PATH is required')
     src = sorted((REPO / 'src/main/java/com/makar/utopia/persistence/player').glob('*.java'))
-    require({p.name for p in src} == set(PINNED), 'Persistence source set differs from audited stage 03')
+    require({p.name for p in src} == set(PINNED), 'Persistence source set differs from audited 06.3')
     for p in src:
         plain(p)
         content = p.read_bytes().replace(b'\r\n', b'\n')

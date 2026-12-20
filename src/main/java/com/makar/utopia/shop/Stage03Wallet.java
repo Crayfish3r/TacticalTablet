@@ -19,6 +19,12 @@ final class Stage03Wallet {
     private record Decoded(long revision,CompoundTag journal) {}
     private final Map<ServerPlayer,PlayerWalletBackend.Session> sessions=new IdentityHashMap<>();
     private final Map<PlayerWalletBackend.Session,Decoded> decoded=new IdentityHashMap<>();
+    private final Map<PlayerWalletBackend.Session,CompoundTag> boundaries=new IdentityHashMap<>(), savedBoundaries=new IdentityHashMap<>();
+    private static CompoundTag decodeTag(TypedNbt.Tag tag)throws IOException{
+        var out=new ByteArrayOutputStream();try(var gzip=new GZIPOutputStream(out)){gzip.write(TypedNbt.write(tag));}
+        return NbtIo.readCompressed(new ByteArrayInputStream(out.toByteArray()));
+    }
+    private static TypedNbt.Tag encodeTag(CompoundTag tag)throws IOException{var out=new ByteArrayOutputStream();NbtIo.writeCompressed(tag,out);return InventoryReceipt.compressed(out.toByteArray());}
     Stage03Wallet(PlayerWalletBackend backend){this.backend=Objects.requireNonNull(backend);}
     private static void thread(ServerPlayer p)throws IOException{if(!p.server.isSameThread())throw new IOException("Wrong server thread");}
     private static CompoundTag persisted(ServerPlayer p)throws IOException{
@@ -43,13 +49,14 @@ final class Stage03Wallet {
         thread(p);if(sessions.containsKey(p))throw new IOException("Player already attached");
         UUID prior=receipt(persisted(p));var s=backend.attach(p.getUUID(),p.getGameProfile().getName());
         try{
-            backend.verifyVanilla(s,prior);var profile=backend.snapshot(s);var journal=decode(profile);
-            sessions.put(p,s);decoded.put(s,new Decoded(profile.revision(),journal));
-        }catch(IOException|RuntimeException ex){sessions.remove(p);decoded.remove(s);try{backend.detach(s);}catch(IOException cleanup){ex.addSuppressed(cleanup);}throw ex;}
+            var profile=backend.snapshot(s);PersistenceRuntime.ensureBaseline(p,profile,prior);
+            backend.verifyVanilla(s,prior);var journal=decode(profile);var boundary=decodeTag(profile.boundary());
+            sessions.put(p,s);decoded.put(s,new Decoded(profile.revision(),journal));boundaries.put(s,boundary);savedBoundaries.put(s,boundary.copy());
+        }catch(IOException|RuntimeException ex){sessions.remove(p);decoded.remove(s);boundaries.remove(s);savedBoundaries.remove(s);try{backend.detach(s);}catch(IOException cleanup){ex.addSuppressed(cleanup);}throw ex;}
     }
     boolean attached(ServerPlayer p){return sessions.containsKey(p);}
     void detach(ServerPlayer p)throws IOException{
-        thread(p);var s=sessions.remove(p);if(s==null)return;decoded.remove(s);backend.detach(s);
+        thread(p);var s=sessions.remove(p);if(s==null)return;decoded.remove(s);boundaries.remove(s);savedBoundaries.remove(s);backend.detach(s);
     }
     private PlayerWalletBackend.Session session(ServerPlayer p)throws IOException{
         thread(p);var s=sessions.get(p);if(s==null||!p.getUUID().equals(s.vanillaId())||!p.getGameProfile().getName().equals(s.nickname().spelling()))throw new IOException("Missing verified player session");return s;
@@ -79,14 +86,23 @@ final class Stage03Wallet {
     void namedCheckpoint(TransactionCoordinator.Store store,byte[] image)throws IOException{backend.namedCheckpoint(store,image);}
     CompoundTag offlineJournal(UUID locator)throws IOException{return decode(backend.load(backend.identities().byId(locator).nickname()));}
     boolean usable(){return backend.usable();}
-    ProfileAdministration administration(){return new ProfileAdministration(backend,InfoStats::cash);}
+    CompoundTag boundary(ServerPlayer p)throws IOException{var s=session(p);backend.snapshot(s);return boundaries.get(s);}
+    void flushBoundary(ServerPlayer p)throws IOException{
+        var s=session(p);backend.snapshot(s);if(!boundaries.get(s).equals(savedBoundaries.get(s)))commitBoundary(p,Map.of());
+    }
+    void commitBoundary(ServerPlayer p,Map<Integer,ItemStack> changes)throws IOException{
+        var expected=snapshot(p);if(commit(p,expected,expected.balanceCents(),journal(p),UUID.randomUUID(),changes,Map.of(),()->{})!=TransactionCoordinator.Outcome.COMMITTED)throw new IOException("Boundary commit not confirmed");
+    }
+    ProfileAdministration administration(){return new ProfileAdministration(backend,InfoStats::cash,Market::adminPublication,PersistenceRuntime::poison);}
     /** Only the unified transaction path may call this, with validated candidates. Callback
      * may publish precomputed RAM state only, and must not read the wallet while WAL is pending. */
     TransactionCoordinator.Outcome commit(ServerPlayer p,PlayerProfile expected,long cents,CompoundTag journal,UUID txn,
             Map<Integer,ItemStack> changes,Map<TransactionCoordinator.Store,byte[]> globals,
             TransactionCoordinator.LivePublication installStores)throws IOException{
         var session=session(p);Objects.requireNonNull(installStores);receipt(persisted(p));
-        var next=Stage02TransactionImages.nextProfile(expected,cents,journal,txn,globals.keySet());
+        var candidate=Stage02TransactionImages.nextProfile(expected,cents,journal,txn,globals.keySet());
+        var boundary=boundaries.get(session).copy();
+        var next=PlayerProfile.decode(new PlayerProfile(candidate.username(),candidate.revision(),candidate.balanceCents(),candidate.journal(),candidate.marketReceipt(),encodeTag(boundary)).encode());
         // Validate and decode before prepare. No fallible decode or I/O after commit.
         var nextJournal=decode(next);
         var frozen=new HashMap<Integer,ItemStack>();var originals=new HashMap<Integer,CompoundTag>();
@@ -97,14 +113,15 @@ final class Stage03Wallet {
         var image=Stage02InventoryImage.build(p,session.nickname(),txn,frozen);
         var result=backend.commit(session,txn,image.priorReceipt(),expected,next,image.image(),globals,()->{
             var data=persisted(p);
+            if(!boundary.equals(boundaries.get(session)))throw new IOException("Boundary changed during commit");
             if(!Objects.equals(receipt(data),image.priorReceipt()))throw new IOException("Live receipt changed");
             for(var e:originals.entrySet())if(!e.getValue().equals(p.getInventory().getItem(e.getKey()).save(new CompoundTag())))throw new IOException("Live inventory changed");
             var updated=data.copy();updated.putUUID(InventoryReceipt.KEY,txn);p.getPersistentData().put(Player.PERSISTED_NBT_TAG,updated);frozen.forEach(p.getInventory()::setItem);p.getInventory().setChanged();installStores.publish();
         });
         // The frozen profile has the same revision and typed journal as the validated candidate.
         // No post-commit I/O or checked exception is introduced by this cache update.
-        if(result==TransactionCoordinator.Outcome.COMMITTED)decoded.put(session,new Decoded(next.revision(),nextJournal));
+        if(result==TransactionCoordinator.Outcome.COMMITTED){decoded.put(session,new Decoded(next.revision(),nextJournal));savedBoundaries.put(session,boundary);}
         return result;
     }
-    void close()throws IOException{backend.close();sessions.clear();decoded.clear();}
+    void close()throws IOException{backend.close();sessions.clear();decoded.clear();boundaries.clear();savedBoundaries.clear();}
 }

@@ -20,21 +20,21 @@ final class Stage03ProfileCommands {
     private static int run(CommandContext<CommandSourceStack> c,Operation action){
         var source=c.getSource();if(!source.hasPermission(4)){source.sendFailure(Component.literal("OP4 required"));return 0;}
         try{String result=action.run(new ProfileAdministration.Operator(source.getTextName(),4));source.sendSuccess(()->Component.literal(result),false);return 1;}
-        catch(IOException|IllegalArgumentException ex){source.sendFailure(Component.literal("Utopia profile operation blocked: "+ex.getMessage()));return 0;}
+        catch(IOException|IllegalArgumentException|IllegalStateException ex){source.sendFailure(Component.literal("Utopia profile operation blocked: "+ex.getMessage()));return 0;}
     }
     private static Nickname nick(CommandContext<CommandSourceStack> c,String key){return new Nickname(StringArgumentType.getString(c,key));}
-    static void register(CommandDispatcher<CommandSourceStack> dispatcher,ProfileAdministration admin){
-        Objects.requireNonNull(admin);
-        var player=Commands.literal("player").requires(s->s.hasPermission(4));
-        player.then(Commands.literal("info").then(Commands.argument("nick",StringArgumentType.word()).executes(c->run(c,op->{var p=admin.info(op,nick(c,"nick"));return p.username()+" revision="+p.revision()+" balanceCents="+p.balanceCents()+" reputation="+p.reputation()+" online="+p.online();}))));
-        player.then(Commands.literal("validate").then(Commands.argument("nick",StringArgumentType.word()).executes(c->run(c,op->{admin.validate(op,nick(c,"nick"));return "Profile structure valid (not a world-wide integrity check)";}))));
-        player.then(Commands.literal("backup").then(Commands.argument("nick",StringArgumentType.word()).executes(c->run(c,op->{admin.backup(op,nick(c,"nick"));return "Verified profile backup";}))));
-        player.then(Commands.literal("balance").then(Commands.literal("set").then(Commands.argument("nick",StringArgumentType.word()).then(Commands.argument("dollars",StringArgumentType.word()).then(Commands.argument("reason",StringArgumentType.greedyString()).executes(c->run(c,op->"Committed txn="+admin.balance(op,nick(c,"nick"),ProfileAdministration.parseCents(StringArgumentType.getString(c,"dollars")),StringArgumentType.getString(c,"reason")))))))));
-        player.then(Commands.literal("reputation").then(Commands.literal("set").then(Commands.argument("nick",StringArgumentType.word()).then(Commands.argument("station",StringArgumentType.word()).then(Commands.argument("value",IntegerArgumentType.integer(0)).then(Commands.argument("reason",StringArgumentType.greedyString()).executes(c->run(c,op->"Committed txn="+admin.reputation(op,nick(c,"nick"),StringArgumentType.getString(c,"station"),IntegerArgumentType.getInteger(c,"value"),StringArgumentType.getString(c,"reason"))))))))));
-        player.then(Commands.literal("rename").then(Commands.argument("old",StringArgumentType.word()).then(Commands.argument("new",StringArgumentType.word()).executes(c->run(c,op->{var p=admin.rename(op,nick(c,"old"),nick(c,"new"));return "DRY-RUN ONLY: profiles changed="+p.profilesChanged()+" scanned="+p.profilesScanned()+"; no files written; full migration required";})))));
-        var data=Commands.literal("data").requires(s->s.hasPermission(4));
-        data.then(Commands.literal("audit").executes(c->run(c,op->"Unresolved administrative intents="+admin.audit(op).pending())));
-        data.then(Commands.literal("migration").then(Commands.literal("status").executes(c->run(c,op->"Stage 03 adapter; production activation not implemented"))));
+    static void register(CommandDispatcher<CommandSourceStack> dispatcher,java.util.function.Supplier<ProfileAdministration> provider){
+        Objects.requireNonNull(provider);
+        var player=Commands.literal("player").requires(s->s.hasPermission(4)&&PersistenceRuntime.active()&&!PersistenceRuntime.poisoned());
+        player.then(Commands.literal("info").then(Commands.argument("nick",StringArgumentType.word()).executes(c->run(c,op->{var p=provider.get().info(op,nick(c,"nick"));return p.username()+" revision="+p.revision()+" balanceCents="+p.balanceCents()+" reputation="+p.reputation()+" online="+p.online();}))));
+        player.then(Commands.literal("validate").then(Commands.argument("nick",StringArgumentType.word()).executes(c->run(c,op->{provider.get().validate(op,nick(c,"nick"));return "Profile structure valid (not a world-wide integrity check)";}))));
+        player.then(Commands.literal("backup").then(Commands.argument("nick",StringArgumentType.word()).executes(c->run(c,op->{provider.get().backup(op,nick(c,"nick"));return "Verified profile backup";}))));
+        player.then(Commands.literal("balance").then(Commands.literal("set").then(Commands.argument("nick",StringArgumentType.word()).then(Commands.argument("dollars",StringArgumentType.word()).then(Commands.argument("reason",StringArgumentType.greedyString()).executes(c->run(c,op->"Committed txn="+provider.get().balance(op,nick(c,"nick"),ProfileAdministration.parseCents(StringArgumentType.getString(c,"dollars")),StringArgumentType.getString(c,"reason")))))))));
+        player.then(Commands.literal("reputation").then(Commands.literal("set").then(Commands.argument("nick",StringArgumentType.word()).then(Commands.argument("station",StringArgumentType.word()).then(Commands.argument("value",IntegerArgumentType.integer(0)).then(Commands.argument("reason",StringArgumentType.greedyString()).executes(c->run(c,op->"Committed txn="+provider.get().reputation(op,nick(c,"nick"),StringArgumentType.getString(c,"station"),IntegerArgumentType.getInteger(c,"value"),StringArgumentType.getString(c,"reason"))))))))));
+        player.then(Commands.literal("rename").then(Commands.argument("old",StringArgumentType.word()).then(Commands.argument("new",StringArgumentType.word()).executes(c->run(c,op->{var p=provider.get().rename(op,nick(c,"old"),nick(c,"new"));return "DRY-RUN ONLY: profiles changed="+p.profilesChanged()+" scanned="+p.profilesScanned()+"; no files written; full migration required";})))));
+        var data=Commands.literal("data").requires(s->s.hasPermission(4)&&PersistenceRuntime.active()&&!PersistenceRuntime.poisoned());
+        data.then(Commands.literal("audit").executes(c->run(c,op->"Unresolved administrative intents="+provider.get().audit(op).pending())));
+        data.then(Commands.literal("migration").then(Commands.literal("status").executes(c->run(c,op->"NAME_JSON active; offline mutations only; full Forge acceptance required"))));
         dispatcher.register(Commands.literal("utopia").then(player).then(data));
     }
 }

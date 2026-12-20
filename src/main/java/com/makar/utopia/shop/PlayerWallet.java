@@ -6,6 +6,7 @@ import com.makar.utopia.Utopia;
 import com.makar.utopia.persistence.DurableFiles;
 import com.makar.utopia.persistence.player.InventoryReceipt;
 import com.makar.utopia.persistence.player.PlayerProfile;
+import com.makar.utopia.persistence.player.ProfileAdministration;
 import com.makar.utopia.persistence.player.VerifiedIdentities;
 import com.makar.utopia.persistence.player.TransactionCoordinator;
 import net.minecraft.nbt.CompoundTag;
@@ -48,24 +49,38 @@ final class PlayerWallet {
         if(json==null)throw new IOException("Named wallet not installed");return json.namedImage(store);
     }
     static void namedCheckpoint(TransactionCoordinator.Store store,byte[] image)throws IOException{
-        if(json==null)throw new IOException("Named wallet not installed");json.namedCheckpoint(store,image);
+        if(!namedUsable())throw new IOException("Named wallet unavailable");
+        try{json.namedCheckpoint(store,image);}catch(IOException|RuntimeException ex){requireKnownOutcome(ex);throw ex;}
     }
     static CompoundTag offlineJournal(UUID locator)throws IOException{
         if(json==null)throw new IOException("Named wallet not installed");return json.offlineJournal(locator);
     }
-    static boolean namedUsable(){return json!=null&&json.usable();}
+    static boolean namedUsable(){return json!=null&&!PersistenceRuntime.poisoned()&&json.usable();}
+    static ProfileAdministration administration(){if(!namedUsable())throw new IllegalStateException("Named persistence unavailable");return json.administration();}
+    static CompoundTag boundary(ServerPlayer player)throws IOException{if(!namedUsable())throw new IOException("Named persistence unavailable");return json.boundary(player);}
+    static void flushBoundary(ServerPlayer player)throws IOException{if(json!=null&&json.attached(player)){if(!namedUsable())throw new IOException("Named persistence unavailable");json.flushBoundary(player);}}
+    static void commitBoundary(ServerPlayer player,Map<Integer,ItemStack> changes)throws IOException{if(!namedUsable())throw new IOException("Named persistence unavailable");json.commitBoundary(player,changes);}
+    static boolean saveNewBaseline(ServerPlayer p){
+        if(!namedUsable())return false;
+        var path=p.server.getWorldPath(LevelResource.PLAYER_DATA_DIR).resolve(p.getStringUUID()+".dat");
+        return Files.notExists(path,java.nio.file.LinkOption.NOFOLLOW_LINKS)&&Files.notExists(path.resolveSibling(path.getFileName()+"_old"),java.nio.file.LinkOption.NOFOLLOW_LINKS)&&save(p);
+    }
     static void requireKnownOutcome(Exception failure){
-        if(json!=null&&!json.usable())throw new IllegalStateException("Named persistence blocked; recovery required before any save",failure);
+        if(json!=null&&!namedUsable())throw PersistenceRuntime.fatal(failure);
     }
     static boolean jsonSessionReady(ServerPlayer player) { return json==null || ready(player); }
 
     static boolean login(ServerPlayer player) {
         if (json==null) return initialize(player);
         try {
+            if(!namedUsable()||!PersistenceRuntime.permits(player.getGameProfile()))return false;
             if (!json.attached(player)) json.attach(player);
             json.snapshot(player);
+            if(!Market.consistent(player))throw new IOException("Named market receipt mismatch");
             return true;
         } catch (IOException | RuntimeException ex) {
+            try{json.detach(player);}catch(IOException cleanup){ex.addSuppressed(cleanup);}
+            requireKnownOutcome(ex);
             reportFailure("Cannot attach JSON wallet for "+player.getGameProfile().getName(),ex);
             return false;
         }
@@ -73,14 +88,14 @@ final class PlayerWallet {
 
     static void logout(ServerPlayer player) {
         if (json==null) return;
-        try { json.detach(player); }
-        catch (IOException ex) { reportFailure("Cannot detach JSON wallet",ex); }
+        try { if(!PersistenceRuntime.poisoned())flushBoundary(player);json.detach(player); }
+        catch (IOException | RuntimeException ex) { throw PersistenceRuntime.fatal(ex); }
     }
 
     static void replacePlayer(ServerPlayer oldPlayer,ServerPlayer newPlayer) {
         if (json==null) return;
-        try { json.transfer(oldPlayer,newPlayer); }
-        catch (IOException ex) { throw new IllegalStateException("JSON wallet clone failed; no legacy fallback",ex); }
+        try { json.transfer(oldPlayer,newPlayer);PersistenceRuntime.replaced(oldPlayer,newPlayer); }
+        catch (IOException | RuntimeException ex) { throw PersistenceRuntime.fatal(ex); }
     }
 
     static void stop() {
@@ -96,7 +111,7 @@ final class PlayerWallet {
     }
 
     static PlayerProfile jsonSnapshot(ServerPlayer player) throws IOException {
-        if (json==null) throw new IOException("JSON wallet not installed");
+        if (!namedUsable()) throw new IOException("JSON wallet unavailable");
         return json.snapshot(player);
     }
 
@@ -106,8 +121,9 @@ final class PlayerWallet {
             Map<Integer,ItemStack> changes,long cents,CompoundTag journal,UUID txn,
             Map<TransactionCoordinator.Store,byte[]> globals,
             TransactionCoordinator.LivePublication installStores) throws IOException {
-        if (json==null) throw new IOException("JSON wallet not installed");
-        return json.commit(player,expected,cents,journal==null?json.journal(player):journal,txn,changes,globals,installStores);
+        if (!namedUsable()) throw new IOException("JSON wallet unavailable");
+        try{return json.commit(player,expected,cents,journal==null?json.journal(player):journal,txn,changes,globals,installStores);}
+        catch(IOException|RuntimeException ex){throw PersistenceRuntime.fatal(ex);}
     }
 
     private PlayerWallet() { }
@@ -178,6 +194,7 @@ final class PlayerWallet {
 
     static UUID token(ServerPlayer player) {
         if (json!=null) {
+            if(!namedUsable())throw new IllegalStateException("Named persistence unavailable");
             try { return json.snapshot(player).marketReceipt(); }
             catch (IOException ex) { throw unavailable(ex); }
         }
@@ -187,6 +204,7 @@ final class PlayerWallet {
 
     static boolean ready(ServerPlayer player) {
         if (json!=null) {
+            if(!namedUsable())return false;
             try { json.snapshot(player);return true; }
             catch (IOException ex) { return false; }
         }
@@ -195,6 +213,7 @@ final class PlayerWallet {
 
     static long balance(ServerPlayer player) {
         if (json!=null) {
+            if(!namedUsable())throw new IllegalStateException("Named persistence unavailable");
             try { return json.balance(player); }
             catch (IOException ex) { throw unavailable(ex); }
         }
@@ -253,6 +272,7 @@ final class PlayerWallet {
 
     static CompoundTag journal(ServerPlayer player) {
         if (json!=null) {
+            if(!namedUsable())throw new IllegalStateException("Named persistence unavailable");
             try { return json.journal(player); }
             catch (IOException ex) { throw unavailable(ex); }
         }

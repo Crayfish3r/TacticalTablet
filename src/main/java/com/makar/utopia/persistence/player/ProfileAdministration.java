@@ -16,7 +16,11 @@ public final class ProfileAdministration {
     private static final Set<String> STATIONS=Set.of("HILL","MEDICAL","MARKET");
     private final PlayerWalletBackend wallet;
     private final NamedOwnership.CashObserver cashObserver;
-    public ProfileAdministration(PlayerWalletBackend wallet,NamedOwnership.CashObserver cashObserver){this.wallet=Objects.requireNonNull(wallet);this.cashObserver=Objects.requireNonNull(cashObserver);}
+    @FunctionalInterface public interface LivePrepare{TransactionCoordinator.LivePublication prepare(UUID locator,PlayerProfile before,UUID txn,Map<TransactionCoordinator.Store,byte[]> globals)throws IOException;}
+    private final LivePrepare livePrepare;
+    private final java.util.function.Consumer<Exception> uncertain;
+    public ProfileAdministration(PlayerWalletBackend wallet,NamedOwnership.CashObserver cashObserver){this(wallet,cashObserver,(id,before,txn,images)->()->{},failure->{});}
+    public ProfileAdministration(PlayerWalletBackend wallet,NamedOwnership.CashObserver cashObserver,LivePrepare livePrepare,java.util.function.Consumer<Exception> uncertain){this.wallet=Objects.requireNonNull(wallet);this.cashObserver=Objects.requireNonNull(cashObserver);this.livePrepare=Objects.requireNonNull(livePrepare);this.uncertain=Objects.requireNonNull(uncertain);}
     private static void authorize(Operator op)throws IOException{if(op==null||op.level()<4)throw new IOException("OP level 4 required");}
     public static long parseCents(String input)throws IOException{
         if(input==null||input.length()>22||!input.matches("[0-9]+(?:\\.[0-9]{1,2})?"))throw new IOException("Use nonnegative dollars, up to 2 decimals, dot separator");
@@ -47,11 +51,14 @@ public final class ProfileAdministration {
         byte[] vanilla=receiptImage(image,txn);long now=System.currentTimeMillis();
         var globals=balance?Map.of(TransactionCoordinator.Store.MARKET,NamedOwnership.balanceMarket(coordinator.marketImage(),old,value,txn,now,cashObserver)):Map.<TransactionCoordinator.Store,byte[]>of();
         var audit=new LinkedHashMap<String,Object>();audit.put("txn",txn.toString());audit.put("operator",op.name());audit.put("username",old.username().spelling());audit.put("time",now);audit.put("reason",why);audit.put("field",field);audit.put("old",previous);audit.put("new",value);audit.put("revisionBefore",old.revision());audit.put("revisionAfter",next.revision());audit.put("beforeHash",PlayerDataStore.hash(old.encode()));audit.put("afterHash",PlayerDataStore.hash(next.encode()));
-        coordinator.auditWrite(txn,false,StrictJson.encode(audit));
-        // If any exception follows, leave intent. Only explicit WAL recovery + audit recovery can clear it.
-        var result=wallet.commitBound(binding,txn,prior,old,next,vanilla,globals,()->{});
-        if(result!=TransactionCoordinator.Outcome.COMMITTED)throw new IOException("Administrative commit not confirmed");
-        finish(txn,"COMMITTED");return txn;
+        // The live server validates the candidate and freezes RAM publication BEFORE intent.
+        var publish=livePrepare.prepare(binding.vanillaId(),old,txn,globals);Objects.requireNonNull(publish);
+        try{
+            coordinator.auditWrite(txn,false,StrictJson.encode(audit));
+            var result=wallet.commitBound(binding,txn,prior,old,next,vanilla,globals,publish);
+            if(result!=TransactionCoordinator.Outcome.COMMITTED)throw new IOException("Administrative commit not confirmed");
+            finish(txn,"COMMITTED");return txn;
+        }catch(IOException|RuntimeException ex){uncertain.accept(ex);throw ex;}
     }
     static byte[] receiptImage(byte[] old,UUID txn)throws IOException{
         var root=new LinkedHashMap<>(TypedNbt.children(InventoryReceipt.compressed(old)));var forge=new LinkedHashMap<String,TypedNbt.Tag>();

@@ -1,0 +1,119 @@
+package com.makar.utopia.shop;
+
+import com.makar.utopia.Utopia;
+import com.makar.utopia.persistence.player.*;
+import com.makar.utopia.inventory.InventoryPlan;
+import com.makar.utopia.survival.Supplies;
+import com.mojang.authlib.GameProfile;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.storage.LevelResource;
+import net.minecraftforge.common.util.FakePlayer;
+import net.minecraftforge.event.RegisterCommandsEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+import java.io.IOException;
+import java.nio.file.*;
+import java.util.*;
+
+/** Dedicated-server activation and fail-closed session/save gate. No fallback to NBT after activation.
+ * The launcher must enforce authorization outside this mod; the mapping is not authentication. */
+@Mod.EventBusSubscriber(modid=Utopia.MOD_ID)
+public final class PersistenceRuntime {
+    private static volatile MinecraftServer server;
+    private static volatile boolean named, poisoned;
+    private static volatile Map<UUID,String> admission=Map.of();
+    // Only on server thread. Retain detached entities weakly until vanilla's logout save;
+    // an unauthenticated or failed login may never overwrite a stored playerdata file.
+    private static final Set<ServerPlayer> verified=Collections.newSetFromMap(new WeakHashMap<>());
+    private static final String SPAWN="utopiaPendingHillSpawn", KIT="utopiaPendingDeathKit";
+    private PersistenceRuntime(){}
+    static void start(MinecraftServer s)throws IOException{
+        Path world=s.getWorldPath(LevelResource.ROOT).toRealPath();
+        if(!ActivationManifest.present(world)){LegacyWalletGuard.requireLegacyWorld(world);return;}
+        server=s;named=true;poisoned=false;admission=Map.of();verified.clear();
+        TransactionCoordinator c=null;
+        try{
+            if(!s.isDedicatedServer())throw new IOException("Named storage requires dedicated server in 06.3");
+            var manifest=ActivationManifest.read(world);c=new TransactionCoordinator(world,manifest.durability(),false);
+            var recovered=c.recover();var allowed=manifest.validate(c);
+            var backend=new PlayerWalletBackend(c,manifest.identities());var wallet=new Stage03Wallet(backend);
+            // Admin intents are resolved before any profile can advance or any global store starts.
+            int audit=wallet.administration().recoverAudit(new ProfileAdministration.Operator("Startup",4));
+            PlayerWallet.installJson(wallet);c=null;admission=allowed;
+            Utopia.LOGGER.info("Utopia NAME_JSON active: {} admitted profiles, recovery={}, audit={}, durability={}",allowed.size(),recovered,audit,manifest.durability());
+        }catch(IOException|RuntimeException ex){poisoned=true;if(c!=null)try{c.close();}catch(IOException close){ex.addSuppressed(close);}throw ex;}
+    }
+    static void stopped(){admission=Map.of();verified.clear();server=null;named=false;poisoned=false;}
+    public static boolean active(){return named;}
+    public static boolean poisoned(){return poisoned;}
+    public static boolean usable(){return !named||!poisoned&&PlayerWallet.namedUsable();}
+    /** May be called on a login/network thread: immutable UUID/name map, no world or disk access. */
+    public static boolean permits(GameProfile profile){return !named||!poisoned&&profile!=null&&profile.getId()!=null&&Objects.equals(admission.get(profile.getId()),profile.getName());}
+    static void poison(Exception failure){
+        if(!named)return;
+        if(!poisoned){poisoned=true;Utopia.LOGGER.error("Utopia persistence failure: suppressing vanilla saves; stop and recover WAL/audit on a copy",failure);}
+        var s=server;if(s!=null)s.halt(false);
+    }
+    static IllegalStateException fatal(Exception failure){poison(failure);return new IllegalStateException("Utopia named persistence halted; recover before further play",failure);}
+    @SubscribeEvent(priority=EventPriority.HIGHEST)
+    public static void login(PlayerEvent.PlayerLoggedInEvent e){
+        if(!named||!(e.getEntity() instanceof ServerPlayer p))return;
+        if(p instanceof FakePlayer||!permits(p.getGameProfile())||!PlayerWallet.login(p)){
+            p.connection.disconnect(Component.literal("Utopia: профиль не допущен или сохранение недоступно"));return;
+        }
+        verified.add(p);
+    }
+    static boolean onlineLocator(UUID id){var s=server;return s!=null&&s.getPlayerList().getPlayer(id)!=null;}
+    static void replaced(ServerPlayer original,ServerPlayer replacement){if(named&&verified.remove(original))verified.add(replacement);}
+    static void ensureBaseline(ServerPlayer p,PlayerProfile profile,UUID prior)throws IOException{
+        Path world=p.server.getWorldPath(LevelResource.ROOT).toRealPath();Path file=p.server.getWorldPath(LevelResource.PLAYER_DATA_DIR).resolve(p.getStringUUID()+".dat");
+        if(!Files.notExists(file,LinkOption.NOFOLLOW_LINKS))return;
+        if(prior!=null||!ActivationManifest.freshEnrollment(world,profile,p.getUUID())||!Files.notExists(file.resolveSibling(file.getFileName()+"_old"),LinkOption.NOFOLLOW_LINKS))throw new IOException("Missing vanilla inventory; profile retained; no reset");
+        if(!PlayerWallet.saveNewBaseline(p))throw new IOException("Cannot create first vanilla baseline");
+    }
+    /** Called at the HEAD of actual PlayerDataStorage.save (including autosave and logout).
+     * Never write an old vanilla generation over a pending WAL commit point. */
+    public static boolean beforeVanillaSave(Player player){
+        if(!named||!(player instanceof ServerPlayer p))return true;
+        if(poisoned||p.server!=server)return false;
+        if(!p.server.isSameThread()||!PlayerWallet.namedUsable()){poison(new IOException("Vanilla save outside idle coordinator"));return false;}
+        if(!verified.contains(p)||!permits(p.getGameProfile()))return false;
+        var current=p.server.getPlayerList().getPlayer(p.getUUID());if(current!=null&&current!=p)return false;
+        try{PlayerWallet.flushBoundary(p);return !poisoned;}catch(IOException|RuntimeException ex){poison(ex);return false;}
+    }
+    public static boolean beforeWorldSave(MinecraftServer s){
+        if(!named||s!=server)return true;
+        if(poisoned)return false;
+        if(!s.isSameThread()||!PlayerWallet.namedUsable()){poison(new IOException("Full-world save outside idle coordinator"));return false;}
+        return true;
+    }
+    public static boolean sessionReady(ServerPlayer p){return !named||!poisoned&&PlayerWallet.ready(p);}
+    /** Only CityBoundaries mutates these three runtime fields; named mode never stores them in ForgeData. */
+    public static CompoundTag boundary(ServerPlayer p){
+        if(!named)return p.getPersistentData();
+        try{return PlayerWallet.boundary(p);}catch(IOException ex){throw fatal(ex);}
+    }
+    public static void flushBoundary(ServerPlayer p){if(!named)return;try{PlayerWallet.flushBoundary(p);}catch(IOException|RuntimeException ex){throw fatal(ex);}}
+    /** Keep the grant and clearing its pending flag in the same inventory/profile transaction.
+     * Full inventory: leave pending kit intact; retry in Hill when space is available. */
+    public static void finishHillSpawn(ServerPlayer p){
+        if(!named)throw new IllegalStateException("Named-only kit path");
+        var b=boundary(p);b.remove(SPAWN);var plan=new InventoryPlan(p.getInventory());
+        if(b.getBoolean(KIT)){
+            if(!plan.add(new ItemStack(Utopia.CROWBAR.get()))||!plan.add(new ItemStack(Supplies.CANNED_SALO.get()))||!plan.add(new ItemStack(Supplies.VODKA.get()))||!plan.add(new ItemStack(Supplies.HARDTACK.get(),4))||!plan.add(new ItemStack(Supplies.ENERGY_DRINK.get()))){
+                flushBoundary(p);p.displayClientMessage(Component.literal("Освободите место в инвентаре для набора возрождения"),true);return;
+            }
+            b.remove(KIT);
+            try{PlayerWallet.commitBoundary(p,plan.changes());}catch(IOException|RuntimeException ex){throw fatal(ex);}
+            p.inventoryMenu.broadcastChanges();
+        }else flushBoundary(p);
+    }
+    @SubscribeEvent public static void commands(RegisterCommandsEvent e){Stage03ProfileCommands.register(e.getDispatcher(),PlayerWallet::administration);}
+}

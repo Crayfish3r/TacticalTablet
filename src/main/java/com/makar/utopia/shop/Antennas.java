@@ -101,7 +101,7 @@ public final class Antennas {
     }
 
     static void stop() {
-        if (store!=null) checkpoint(store.current());
+        if (store!=null&&!PlayerWallet.jsonActive()) checkpoint(store.current());
         due.clear();
         store=null;
         changing=false;

@@ -855,6 +855,19 @@ public final class Market {
         return Result.COMMITTED;
     }
 
+    /** Offline admin mutation: same WAL as gameplay, install validated RAM state inside commit. */
+    static com.makar.utopia.persistence.player.TransactionCoordinator.LivePublication adminPublication(UUID actor,
+            com.makar.utopia.persistence.player.PlayerProfile before,UUID txn,
+            Map<com.makar.utopia.persistence.player.TransactionCoordinator.Store,byte[]> globals)throws IOException{
+        if(!PlayerWallet.namedUsable()||state==null||committing||store==null)throw new IOException("Market unavailable");
+        if(PersistenceRuntime.onlineLocator(actor))throw new IOException("Disconnect the target player before administrative mutation");
+        if(globals.isEmpty())return ()->{};
+        if(globals.size()!=1||!globals.containsKey(com.makar.utopia.persistence.player.TransactionCoordinator.Store.MARKET))throw new IOException("Unexpected administrative participants");
+        var next=store.adminCandidate(globals.get(com.makar.utopia.persistence.player.TransactionCoordinator.Store.MARKET),actor,before.marketReceipt(),txn);
+        if(!state.goods.equals(next.goods)||!state.used.equals(next.used)||state.event!=next.event||!Objects.equals(state.port,next.port)||!Objects.equals(state.pressure,next.pressure))throw new IOException("Admin cash must not change stock or world state");
+        validateLogistics(next);return ()->{store.confirmed(actor,txn);state=next;};
+    }
+
     static void stop() {
         // Both durable copies already identify the committed ledger. Keep its recovery evidence.
         state=null;

@@ -158,6 +158,7 @@ public final class Safes {
     }
     /** Only the actor's two installed safes; no chunk access, no global broadcast. */
     static void syncMap(ServerPlayer p) {
+        if(!PlayerWallet.jsonSessionReady(p))return;
         String dim=p.serverLevel().dimension().location().toString();
         var pins=new ArrayList<MapNetwork.SafePin>(2);
         for(int slot=1;slot<=2;slot++) {

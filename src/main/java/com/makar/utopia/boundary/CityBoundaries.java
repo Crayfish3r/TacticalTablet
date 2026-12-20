@@ -3,6 +3,7 @@ package com.makar.utopia.boundary;
 import com.makar.utopia.Performance;
 
 import com.makar.utopia.Utopia;
+import com.makar.utopia.shop.PersistenceRuntime;
 import com.makar.utopia.crate.CrateDrops;
 import com.makar.utopia.network.MapNetwork;
 import com.makar.utopia.survival.Supplies;
@@ -128,11 +129,11 @@ public final class CityBoundaries {
 
     @SubscribeEvent
     public static void stopping(ServerStoppingEvent event) {
-        if (config == null) return;
+        if (config == null || PersistenceRuntime.poisoned()) return;
         long now = clock();
         for (ServerPlayer player : event.getServer().getPlayerList().getPlayers()) {
             Presence presence = PLAYERS.get(player.getUUID());
-            if (presence != null) {
+            if (presence != null && PersistenceRuntime.sessionReady(player)) {
                 presence.timers.observe(now, zoneAt(player));
                 saveVisit(player, presence.timers);
             }
@@ -149,11 +150,11 @@ public final class CityBoundaries {
 
     @SubscribeEvent
     public static void login(PlayerEvent.PlayerLoggedInEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player) || config == null) return;
+        if (!(event.getEntity() instanceof ServerPlayer player) || config == null || !PersistenceRuntime.sessionReady(player)) return;
         long now = clock();
         Presence presence = new Presence(new ZoneTimers(now));
         PLAYERS.put(player.getUUID(), presence);
-        if ((player.getPersistentData().getBoolean(PENDING_HILL_SPAWN) || firstJoin(player))
+        if ((PersistenceRuntime.boundary(player).getBoolean(PENDING_HILL_SPAWN) || firstJoin(player))
                 && !spawnOnHill(player, presence)) return;
         beginVisit(player, presence, now);
     }
@@ -170,7 +171,7 @@ public final class CityBoundaries {
 
     @SubscribeEvent
     public static void respawn(PlayerEvent.PlayerRespawnEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player) || config == null) return;
+        if (!(event.getEntity() instanceof ServerPlayer player) || config == null || !PersistenceRuntime.sessionReady(player)) return;
         Presence presence = PLAYERS.get(player.getUUID());
         long now = clock();
         if (!event.isEndConquered()) {
@@ -181,8 +182,9 @@ public final class CityBoundaries {
             }
             // PlayerList fires this event before the connection switches to the new ServerPlayer.
             // Keep the request on the new player so even a disconnect before tick one is recoverable.
-            player.getPersistentData().putBoolean(PENDING_HILL_SPAWN, true);
-            player.getPersistentData().putBoolean(PENDING_DEATH_KIT, true);
+            PersistenceRuntime.boundary(player).putBoolean(PENDING_HILL_SPAWN, true);
+            PersistenceRuntime.boundary(player).putBoolean(PENDING_DEATH_KIT, true);
+            PersistenceRuntime.flushBoundary(player);
             return;
         }
         if (presence == null) return;
@@ -192,8 +194,8 @@ public final class CityBoundaries {
 
     @SubscribeEvent
     public static void dimensionChanged(PlayerEvent.PlayerChangedDimensionEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)) return;
-        if (player.getPersistentData().getBoolean(PENDING_HILL_SPAWN)) return;
+        if (!(event.getEntity() instanceof ServerPlayer player) || !PersistenceRuntime.sessionReady(player)) return;
+        if (PersistenceRuntime.boundary(player).getBoolean(PENDING_HILL_SPAWN)) return;
         Presence presence = PLAYERS.get(player.getUUID());
         if (presence != null && observeWithBoundary(player, presence, clock())) synchronize(player, presence, true);
     }
@@ -202,7 +204,7 @@ public final class CityBoundaries {
     public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         Presence presence = PLAYERS.remove(player.getUUID());
-        if (presence == null) return;
+        if (presence == null || !PersistenceRuntime.sessionReady(player)) return;
         ZoneTimers timers = presence.timers;
         timers.observe(clock(), zoneAt(player));
         saveVisit(player, timers);
@@ -210,12 +212,12 @@ public final class CityBoundaries {
 
     @SubscribeEvent
     public static void tick(TickEvent.PlayerTickEvent event) {
-        if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer player)) return;
+        if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer player) || !PersistenceRuntime.sessionReady(player)) return;
         long perfTick = Performance.Time.BOUNDARY_TICK.start();
         try {
         Presence presence = PLAYERS.get(player.getUUID());
         if (presence == null) return;
-        if (player.getPersistentData().getBoolean(PENDING_HILL_SPAWN)) {
+        if (PersistenceRuntime.boundary(player).getBoolean(PENDING_HILL_SPAWN)) {
             if (!player.isAlive() || player.connection.player != player) return;
             if (presence.spawnRetry > 0) {
                 presence.spawnRetry--;
@@ -225,6 +227,7 @@ public final class CityBoundaries {
             return;
         }
         if (!observeWithBoundary(player, presence, clock())) return;
+        if(PersistenceRuntime.active()&&player.tickCount%100==0&&player.isAlive()&&insideHill(player.serverLevel(),player.getX(),player.getZ())&&PersistenceRuntime.boundary(player).getBoolean(PENDING_DEATH_KIT))PersistenceRuntime.finishHillSpawn(player);
         synchronize(player, presence, false);
         } finally { Performance.Time.BOUNDARY_TICK.end(perfTick); }
     }
@@ -364,7 +367,7 @@ public final class CityBoundaries {
     }
 
     private static void resumeVisit(ServerPlayer player, ZoneTimers timers) {
-        CompoundTag data = player.getPersistentData();
+        CompoundTag data = PersistenceRuntime.boundary(player);
         CompoundTag visit = data.getCompound(PVP_VISIT);
         CityZone current = zoneAt(player);
         if (cityDimension.location().toString().equals(visit.getString("Dimension"))
@@ -375,7 +378,7 @@ public final class CityBoundaries {
     }
 
     private static void saveVisit(ServerPlayer player, ZoneTimers timers) {
-        CompoundTag data = player.getPersistentData();
+        CompoundTag data = PersistenceRuntime.boundary(player);
         if (timers.zone().gracePeriod() == 0) {
             data.remove(PVP_VISIT);
             return;
@@ -438,7 +441,7 @@ public final class CityBoundaries {
 
     private static boolean spawnOnHill(ServerPlayer player, Presence presence) {
         ServerLevel level = player.serverLevel().getServer().getLevel(cityDimension);
-        player.getPersistentData().putBoolean(PENDING_HILL_SPAWN, true);
+        PersistenceRuntime.boundary(player).putBoolean(PENDING_HILL_SPAWN, true);
         Vec3 destination=presence.reserved;
         presence.reserved=null;
         if (destination==null || !isSafe(level,player,destination,true)) destination=preferredSpawn(level,player);
@@ -459,11 +462,14 @@ public final class CityBoundaries {
             return false;
         }
         player.connection.resetPosition();
-        player.getPersistentData().remove(PENDING_HILL_SPAWN);
         presence.lastSafe = destination;
-        if (player.getPersistentData().getBoolean(PENDING_DEATH_KIT)) {
-            player.getPersistentData().remove(PENDING_DEATH_KIT);
-            Supplies.grantRespawnKit(player);
+        if(PersistenceRuntime.active())PersistenceRuntime.finishHillSpawn(player);
+        else{
+            PersistenceRuntime.boundary(player).remove(PENDING_HILL_SPAWN);
+            if (PersistenceRuntime.boundary(player).getBoolean(PENDING_DEATH_KIT)) {
+                PersistenceRuntime.boundary(player).remove(PENDING_DEATH_KIT);
+                Supplies.grantRespawnKit(player);
+            }
         }
         return true;
     }

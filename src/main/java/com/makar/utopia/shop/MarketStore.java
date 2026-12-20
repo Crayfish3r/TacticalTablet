@@ -193,6 +193,17 @@ final class MarketStore {
         return bytes;
     }
 
+    Ledger adminCandidate(byte[] image,UUID actor,UUID prior,UUID txn)throws IOException{
+        byte[] projected=NamedStoreProjection.marketToRuntime(image,PlayerWallet.identities());
+        JsonObject root;
+        try(var reader=new JsonReader(new StringReader(StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(projected)).toString()))){root=parse(reader,0).getAsJsonObject();require(reader.peek()==JsonToken.END_DOCUMENT);}
+        var markers=root.remove("walletTokens").getAsJsonObject();
+        var expected=new JsonObject();tokens.forEach((id,token)->expected.addProperty(id.toString(),Objects.toString(token,"")));expected.addProperty(actor.toString(),txn.toString());
+        require(consistent(actor,prior)&&expected.equals(markers));
+        var record=JSON.fromJson(root,Prepared.class);require(record.player()==null&&record.previous()==null&&record.token()==null);
+        validate(record.next(),root.getAsJsonObject("next"));require(JSON.toJsonTree(record).equals(root));return record.next();
+    }
+
     boolean consistent(UUID player,UUID token) {
         return Objects.equals(tokens.get(player),token);
     }

@@ -55,6 +55,6 @@ final class NamedPlayerTransactions {
             });
             if(outcome!=TransactionCoordinator.Outcome.COMMITTED)throw new IOException("Unexpected named commit outcome: "+outcome);
             return Result.COMMITTED;
-        }catch(IOException|RuntimeException ex){throw new IllegalStateException("Named transaction outcome not confirmed; stop and recover before any further save",ex);}
+        }catch(IOException|RuntimeException ex){throw PersistenceRuntime.fatal(ex);}
     }
 }
