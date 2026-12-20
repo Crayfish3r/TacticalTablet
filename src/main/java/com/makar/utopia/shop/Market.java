@@ -45,6 +45,16 @@ public final class Market {
     }
     record UsedOffer(String id,UsedStock.Lot lot,ShopCatalog.Product product,long cents,int shelf) {}
 
+    /** Keep the live generation private. Only the disposable copy can be changed by the planner. */
+    static final class SaleDraft {
+        private final Ledger base=state;
+        final Ledger candidate=base.copy();
+        Sale original(Shop.Station station,ItemStack stack,long now) {
+            return sale(base,station,stack,now);
+        }
+    }
+
+    static SaleDraft saleDraft() { return state==null || committing?null:new SaleDraft(); }
     static boolean acceptsExact() { return state!=null && UsedStock.room(state.used); }
     static boolean fitsExact(String nbt) { return acceptsExact() && UsedStock.bytes(state.used)+nbt.length()<=UsedStock.MAX_ENCODED; }
     static boolean needsExact(Shop.Station station,ItemStack stack) {
@@ -323,7 +333,7 @@ public final class Market {
     private static String name(ShopCatalog.Product item) {
         return item.variant().isEmpty()?item.itemId().getPath():item.variant().substring(item.variant().indexOf(':')+1);
     }
-    private static String key(Shop.Station t,ShopCatalog.Product item) {
+    static String key(Shop.Station t,ShopCatalog.Product item) {
         return t+"/"+item.itemId()+"/"+item.variant();
     }
     private static Policy basePolicy(Shop.Station t,ShopCatalog.Product item) {
@@ -653,6 +663,9 @@ public final class Market {
         return sale==null?null:sale.quote();
     }
     static Sale sale(Shop.Station t,ItemStack stack) {
+        return sale(state,t,stack,System.currentTimeMillis());
+    }
+    static Sale sale(Ledger ledger,Shop.Station t,ItemStack stack,long now) {
         var q=ShopCatalog.quote(t,stack);
         if (q==null) return null;
         var item=ShopCatalog.match(t,stack);
@@ -660,17 +673,17 @@ public final class Market {
         if (!ambush && tag(item) && com.makar.utopia.boundary.Incidents.fighting(t)) return null;
         var offers=item==null?null:offersByKey.get(key(t,item));
         boolean stocked=!ambush && !tag(item) && offers!=null;
-        int n=stocked?owned(state,t,item,System.currentTimeMillis()):0;
+        int n=stocked?owned(ledger,t,item,now):0;
         int normal=stocked?policy(t,item).normal():0;
         int cap=stocked?capacity(t,item):0;
         int count=Math.min(64,stack.getCount());
         boolean plate=item!=null && item.plate();
-        int tail=plate?PlateStock.remainder(state.orders,key(t,item)):0;
+        int tail=plate?PlateStock.remainder(ledger.orders,key(t,item)):0;
         if (stocked) count=Math.min(count,plate?PlateStock.room(n,cap,tail):EconomyMath.room(n,cap));
         var restriction=q.restriction();
         if (plate && !stocked) restriction=ShopMenu.Result.NO_VALUE;
         if ((stocked || item!=null && item.buybackOnly()) && restriction==ShopMenu.Result.NONE && UsedItems.bound(stack)) restriction=ShopMenu.Result.BOUND_ITEM;
-        if (stocked && restriction==ShopMenu.Result.NONE && !acceptsExact()) {
+        if (stocked && restriction==ShopMenu.Result.NONE && !UsedStock.room(ledger.used)) {
             try { if (UsedItems.requiresLot(stack,offers)) restriction=ShopMenu.Result.SECONDARY_FULL; }
             catch (RuntimeException ex) { restriction=ShopMenu.Result.SECONDARY_DATA; }
         }
@@ -766,12 +779,24 @@ public final class Market {
 
     static Result commit(ServerPlayer p, Map<Integer,ItemStack> changes,long balance,CompoundTag journal,
                          Change trade,List<Shop.Station> missed,Shop.Station delivery) {
+        return guarded(p,()->apply(p,changes,balance,journal,trade,missed,delivery));
+    }
+
+    static Result commitBatch(ServerPlayer p,BatchSale.Plan plan) {
+        return guarded(p,()->{
+            if (state!=plan.draft().base || !plan.current(p)) return Result.CONFLICT;
+            return finish(p,plan.inventory().changes(),plan.balance(),plan.journal(),null,List.of(),null,
+                    plan.draft().candidate,plan.now(),true,plan.totals());
+        });
+    }
+
+    private static Result guarded(ServerPlayer p,java.util.function.Supplier<Result> operation) {
         if (committing) return Result.BUSY;
         if (state==null || !PlayerWallet.ready(p) || !consistent(p)) return Result.WALLET_UNAVAILABLE;
         long started=Performance.Time.TRANSACTION.start();
         committing=true;
         try {
-            var result=apply(p,changes,balance,journal,trade,missed,delivery);
+            var result=operation.get();
             if (result.ok()) Performance.committed();
             return result;
         } finally {
@@ -787,6 +812,64 @@ public final class Market {
         return false;
     }
 
+    // Apply just the inventory-backed market movement. No publication or journal side effects here.
+    static Result applyTrade(ServerPlayer p,Ledger next,Change trade,Map<Integer,ItemStack> changes,long now) {
+        String k=key(trade.owner,trade.product);
+        if (offersByKey.containsKey(k)) {
+            int beforeTrade=quantity(next,trade.owner,trade.product,now);
+            boolean plate=trade.product.plate();
+            int total=owned(next,trade.owner,trade.product,now);
+            if (plate && (trade.lotId!=null || trade.product.newStack().isEmpty())) return Result.CONFLICT;
+            // Purchases validate shelf stock, sales validate total stock used in the marginal quote.
+            int generic=UsedStock.generic(beforeTrade,next.used,k);
+            int quoted=trade.units>0?total:trade.lotId!=null?beforeTrade:generic;
+            if (trade.expectedStock>=0 && quoted!=trade.expectedStock) return Result.CONFLICT;
+            if (trade.units>0) {
+                if (trade.source==null || trade.units>trade.source.getCount()) return Result.CONFLICT;
+                int incoming=trade.units;
+                if (plate) {
+                    var price=sale(next,trade.owner,trade.source,now);
+                    if (price==null || price.quote().restriction()!=ShopMenu.Result.NONE
+                            || trade.units>price.totals().size() || trade.payment!=price.totals().get(trade.units-1)
+                            || changes.size()!=1) return Result.CONFLICT;
+                    var change=changes.entrySet().iterator().next();
+                    var actual=p.getInventory().getItem(change.getKey());
+                    if (!ItemStack.matches(actual,trade.source)
+                            || !UsedItems.preservesRemainder(actual,change.getValue(),actual.getCount()-trade.units))
+                        return Result.CONFLICT;
+                    incoming=PlateStock.recycle(next.orders,k,trade.units);
+                } else if (EconomyMath.adjust(total,incoming,capacity(trade.owner,trade.product))<0) return Result.CONFLICT;
+                var match=ShopCatalog.match(trade.owner,trade.source);
+                if (match==null || !key(trade.owner,match).equals(k)) return Result.CONFLICT;
+                long delay=logistics.delay(trade.product.category());
+                if (UsedItems.bound(trade.source)) return Result.INVALID_DATA;
+                try {
+                    if (UsedItems.requiresLot(trade.source,offersByKey.get(k))) {
+                        var payload=UsedItems.capture(trade.source,trade.units);
+                        var lot=new UsedStock.Lot(k,trade.units,payload,now,delay==0);
+                        if (!UsedStock.add(next.used,UUID.randomUUID().toString(),lot)) return Result.CONFLICT;
+                    }
+                } catch (IOException|RuntimeException ex) { return Result.INVALID_DATA; }
+                if (incoming>0) {
+                    if (delay>0) LogisticsLedger.accept(next.orders,k,incoming,now,delay);
+                    else movement(next,trade.owner,trade.product,beforeTrade+incoming,LogisticsLedger.Reason.PLAYER_SUPPLY,now);
+                }
+            } else {
+                if (trade.lotId!=null) {
+                    if (UsedStock.take(next.used,trade.lotId,k,-trade.units)==null) return Result.CONFLICT;
+                } else if (generic < -trade.units) return Result.CONFLICT;
+                int n=EconomyMath.adjust(beforeTrade,trade.units,capacity(trade.owner,trade.product));
+                if (n<0) return Result.CONFLICT;
+                movement(next,trade.owner,trade.product,n,LogisticsLedger.Reason.PURCHASE,now);
+            }
+        } else if (trade.units<0 || trade.product.plate()) return Result.CONFLICT;
+        else if (trade.product.buybackOnly() && (trade.source==null || UsedItems.bound(trade.source)
+                || !trade.product.equals(ShopCatalog.match(trade.owner,trade.source))
+                || trade.units>trade.source.getCount() || trade.payment!=Math.multiplyExact((long)trade.units,trade.product.sellCents())))
+            return Result.CONFLICT;
+        return Result.COMMITTED;
+    }
+
     private static Result apply(ServerPlayer p, Map<Integer,ItemStack> changes,long balance,CompoundTag journal,
                                  Change trade,List<Shop.Station> missed,Shop.Station delivery) {
         var before=PlayerWallet.journal(p);
@@ -798,64 +881,21 @@ public final class Market {
         long now=System.currentTimeMillis();
         boolean modified=trade!=null || balance!=beforeBalance;
         if (trade!=null) {
-            String k=key(trade.owner,trade.product);
-            if (offersByKey.containsKey(k)) {
-                int beforeTrade=quantity(next,trade.owner,trade.product,now);
-                boolean plate=trade.product.plate();
-                int total=owned(next,trade.owner,trade.product,now);
-                if (plate && (trade.lotId!=null || trade.product.newStack().isEmpty())) return Result.CONFLICT;
-                // Purchases validate shelf stock, sales validate total stock used in the marginal quote.
-                int generic=UsedStock.generic(beforeTrade,next.used,k);
-                int quoted=trade.units>0?total:trade.lotId!=null?beforeTrade:generic;
-                if (trade.expectedStock>=0 && quoted!=trade.expectedStock) return Result.CONFLICT;
-                if (trade.units>0) {
-                    if (trade.source==null || trade.units>trade.source.getCount()) return Result.CONFLICT;
-                    int incoming=trade.units;
-                    if (plate) {
-                        var price=sale(trade.owner,trade.source);
-                        if (price==null || price.quote().restriction()!=ShopMenu.Result.NONE
-                                || trade.units>price.totals().size() || trade.payment!=price.totals().get(trade.units-1)
-                                || changes.size()!=1) return Result.CONFLICT;
-                        var change=changes.entrySet().iterator().next();
-                        var actual=p.getInventory().getItem(change.getKey());
-                        if (!ItemStack.matches(actual,trade.source)
-                                || !UsedItems.preservesRemainder(actual,change.getValue(),actual.getCount()-trade.units))
-                            return Result.CONFLICT;
-                        incoming=PlateStock.recycle(next.orders,k,trade.units);
-                    } else if (EconomyMath.adjust(total,incoming,capacity(trade.owner,trade.product))<0) return Result.CONFLICT;
-                    var match=ShopCatalog.match(trade.owner,trade.source);
-                    if (match==null || !key(trade.owner,match).equals(k)) return Result.CONFLICT;
-                    long delay=logistics.delay(trade.product.category());
-                    if (UsedItems.bound(trade.source)) return Result.INVALID_DATA;
-                    try {
-                        if (UsedItems.requiresLot(trade.source,offersByKey.get(k))) {
-                            var payload=UsedItems.capture(trade.source,trade.units);
-                            var lot=new UsedStock.Lot(k,trade.units,payload,now,delay==0);
-                            if (!UsedStock.add(next.used,UUID.randomUUID().toString(),lot)) return Result.CONFLICT;
-                        }
-                    } catch (IOException|RuntimeException ex) { return Result.INVALID_DATA; }
-                    if (incoming>0) {
-                        if (delay>0) LogisticsLedger.accept(next.orders,k,incoming,now,delay);
-                        else movement(next,trade.owner,trade.product,beforeTrade+incoming,LogisticsLedger.Reason.PLAYER_SUPPLY,now);
-                    }
-                } else {
-                    if (trade.lotId!=null) {
-                        if (UsedStock.take(next.used,trade.lotId,k,-trade.units)==null) return Result.CONFLICT;
-                    } else if (generic < -trade.units) return Result.CONFLICT;
-                    int n=EconomyMath.adjust(beforeTrade,trade.units,capacity(trade.owner,trade.product));
-                    if (n<0) return Result.CONFLICT;
-                    movement(next,trade.owner,trade.product,n,LogisticsLedger.Reason.PURCHASE,now);
-                }
-            } else if (trade.units<0 || trade.product.plate()) return Result.CONFLICT;
-            else if (trade.product.buybackOnly() && (trade.source==null || UsedItems.bound(trade.source)
-                    || !trade.product.equals(ShopCatalog.match(trade.owner,trade.source))
-                    || trade.units>trade.source.getCount() || trade.payment!=trade.units*trade.product.sellCents()))
-                return Result.CONFLICT;
+            var applied=applyTrade(p,next,trade,changes,now);
+            if (!applied.ok()) return applied;
             // Non-stock redemptions do not create an invisible balance. Keep the existing trade/story event.
             if (journal==null) journal=before.copy();
             if (!TrustStory.progress(journal,TrustStory.Goal.TRADE,trade.owner.name()))
                 TrustStory.work(journal,false,System.currentTimeMillis());
         }
+        return finish(p,changes,balance,journal,trade,missed,delivery,next,now,modified,Map.of());
+    }
+
+    private static Result finish(ServerPlayer p,Map<Integer,ItemStack> changes,long balance,CompoundTag journal,
+                                 Change trade,List<Shop.Station> missed,Shop.Station delivery,Ledger next,long now,
+                                 boolean modified,Map<String,BatchSale.Total> totals) {
+        var before=PlayerWallet.journal(p);
+        long beforeBalance=PlayerWallet.balance(p);
         if (journal!=null) {
             var oldRun=PortStore.run(before);
             var oldPressure=Pressure.run(before);
@@ -932,6 +972,10 @@ public final class Market {
         if (!modified) return PlayerWallet.jsonActive()?NamedPlayerTransactions.commit(p,changes,balance,journal,store,null,unused->{}):PlayerWallet.persist(p,changes,balance,journal,null);
         // Record only in the candidate ledger. Recovery selects it iff the wallet save commits.
         InfoStats.cash(next.orders,beforeBalance,balance,now);
+        for (var entry:totals.entrySet()) {
+            var total=entry.getValue();
+            InfoStats.trade(next.orders,total.station().name(),entry.getKey(),total.units(),total.cents(),now);
+        }
         if (trade!=null && trade.payment>=0)
             InfoStats.trade(next.orders,trade.owner.name(),key(trade.owner,trade.product),trade.units,trade.payment,now);
         if(PlayerWallet.jsonActive()){

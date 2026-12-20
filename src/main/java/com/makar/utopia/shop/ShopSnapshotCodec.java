@@ -41,6 +41,7 @@ final class ShopSnapshotCodec {
             buffer.writeVarLong(row.unitCents());
             buffer.writeBoolean(row.gun());
             buffer.writeEnum(row.restriction());
+            buffer.writeBoolean(row.batchBound());
             buffer.writeVarInt(row.stock()).writeVarInt(row.normal()).writeVarInt(row.capacity());
             buffer.writeVarInt(row.totals().size());
             for (long total:row.totals()) buffer.writeVarLong(total);
@@ -104,6 +105,7 @@ final class ShopSnapshotCodec {
             }
             boolean gun=buffer.readBoolean();
             var restriction=buffer.readEnum(ShopMenu.Result.class);
+            boolean batchBound=buffer.readBoolean();
             int stock=buffer.readVarInt(), normal=buffer.readVarInt(), capacity=buffer.readVarInt();
             int size=buffer.readVarInt();
             if (stock<0 || stock>1_000_000 || normal<0 || capacity<normal || capacity>4096
@@ -119,8 +121,9 @@ final class ShopSnapshotCodec {
                 if (total<=previous || j==0 && total!=unit) throw new IllegalArgumentException("Invalid sale total");
                 totals.add(total); previous=total;
             }
-            rows.add(new ShopMenu.Row(slot, revision, icon, quantity, unit, gun,restriction,totals,stock,normal,capacity));
+            rows.add(new ShopMenu.Row(slot, revision, icon, quantity, unit, gun,restriction,totals,stock,normal,capacity,batchBound));
         }
+        if (buffer.isReadable()) throw new IllegalArgumentException("Trailing shop snapshot data");
         return new ShopMenu.Snapshot(menuId, session, reply, result, cents, List.copyOf(catalog), List.copyOf(rows));
     }
 }

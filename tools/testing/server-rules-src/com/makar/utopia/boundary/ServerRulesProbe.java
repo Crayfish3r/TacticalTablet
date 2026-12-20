@@ -63,7 +63,9 @@ public final class ServerRulesProbe {
         ran = true;
         String marketPhase=System.getProperty("utopia.marketProbe");
         if (marketPhase!=null) {
-            if (marketPhase.equals("snapshots")) {
+            if (marketPhase.equals("batch")) {
+                com.makar.utopia.shop.BatchSaleProbe.verify(player(level,"BatchProbe"),player(level,"BatchSwap"));
+            } else if (marketPhase.equals("snapshots")) {
                 ShopCatalogProbe.verify();
                 com.makar.utopia.shop.EconomySnapshotProbe.main(new String[0]);
             } else if (marketPhase.equals("test") || marketPhase.equals("restart")) {

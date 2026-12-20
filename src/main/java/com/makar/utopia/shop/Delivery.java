@@ -304,19 +304,28 @@ final class Delivery {
             return TransactionService.commit(p,Map.of(slot,rest),balance,null,trade).ok();
         var j=PlayerWallet.journal(p).copy();
         if (balance>Long.MAX_VALUE-RUN_PAY*100L) return false;
+        applyPortSale(j);
+        var plan=new InventoryPlan(p.getInventory());
+        plan.set(slot,rest);
+        if (!TransactionService.commit(p,plan.changes(),balance+RUN_PAY*100L,j,trade).ok()) return false;
+        notifyPortSale(p);
+        return true;
+    }
+
+    static long applyPortSale(CompoundTag j) {
         rep(j,HILL,7);
         j.putBoolean("sold31",true);
         move(j,Stage.ROUTE);
         StoryRework.afterSale(j);
-        var plan=new InventoryPlan(p.getInventory());
-        plan.set(slot,rest);
-        if (!TransactionService.commit(p,plan.changes(),balance+RUN_PAY*100L,j,trade).ok()) return false;
+        return Math.multiplyExact((long)RUN_PAY,100L);
+    }
+
+    static void notifyPortSale(ServerPlayer p) {
         if (p.containerMenu instanceof ShopMenu menu) {
             menu.resumeTalk();
             menu.refreshConversation();
         }
         Contracts.sync(p,"Бодян • +$15 и +7 реп. Есть ещё дело.");
-        return true;
     }
 
     static boolean finding(ServerPlayer p,ItemStack loot) {

@@ -49,6 +49,10 @@ final class TransactionService {
         return plan.add(new ItemStack(item,count))?Reward.PLANNED:Reward.NO_SPACE;
     }
 
+    static Result commitBatch(ServerPlayer player,BatchSale.Plan plan) {
+        return Market.commitBatch(player,plan);
+    }
+
     // Menu, wallet-only or migration writes. These callers own their notification lifecycle.
     static Result commit(ServerPlayer player,Map<Integer,ItemStack> changes,long cents,
                          CompoundTag journal,Market.Change trade) {

@@ -62,6 +62,11 @@ public final class ShopClient {
         event.registerEntityRenderer(Shop.EDIK.get(), ctx -> new Renderer(ctx, "edik", false));
     }
 
+    public static void accept(com.makar.utopia.shop.SalePackets.Reply reply) {
+        var player=Minecraft.getInstance().player;
+        if (player!=null && player.containerMenu instanceof ShopMenu menu) menu.accept(reply);
+    }
+
     public static void accept(ShopMenu.Snapshot snapshot) {
         var player = Minecraft.getInstance().player;
         if (player != null && player.containerMenu instanceof ShopMenu menu) menu.accept(snapshot);

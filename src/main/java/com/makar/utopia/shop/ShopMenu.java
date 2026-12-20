@@ -33,7 +33,11 @@ public final class ShopMenu extends AbstractContainerMenu {
     }
 
     public record Row(int slot, long revision, ItemStack icon, int count, long unitCents, boolean gun, Result restriction,
-                      List<Long> totals,int stock,int normal,int capacity) {
+                      List<Long> totals,int stock,int normal,int capacity,boolean batchBound) {
+        public Row(int slot,long revision,ItemStack icon,int count,long unitCents,boolean gun,Result restriction,
+                   List<Long> totals,int stock,int normal,int capacity) {
+            this(slot,revision,icon,count,unitCents,gun,restriction,totals,stock,normal,capacity,false);
+        }
         public Row { totals=List.copyOf(totals); }
         public int maxSale() { return totals.size(); }
         public long total(int amount) { return amount>0 && amount<=totals.size()?totals.get(amount-1):0; }
@@ -56,7 +60,7 @@ public final class ShopMenu extends AbstractContainerMenu {
     }
     public record Snapshot(int menuId, UUID session, long reply, Result result, long cents,
                            List<Purchase> catalog, List<Row> rows) { }
-    private record Offer(ItemStack original, Market.Sale sale, Row row) { }
+    record Offer(ItemStack original, Market.Sale sale, Row row) { }
     private record UsedQuote(Market.UsedOffer offer,Result status,long token) {}
     private java.util.Map<Integer,UsedQuote> usedQuotes=java.util.Map.of();
 
@@ -223,9 +227,85 @@ public final class ShopMenu extends AbstractContainerMenu {
         if (refresh()) send(0, Result.NONE);
     }
 
+    private record PendingSale(long token,List<SalePackets.Line> lines,BatchSale.Quote quote,long expires) {}
+    private PendingSale pendingSale;
+    private SalePackets.Reply batchReply;
+
+    public SalePackets.Reply batchReply() { return batchReply; }
+    public void accept(SalePackets.Reply reply) {
+        if (owner==null && reply.menu()==containerId && session.equals(reply.session())) batchReply=reply;
+    }
+
+    private void answer(Result result,int slot) {
+        lastResult=result;
+        if (result!=Result.NONE) sync();
+        var pending=pendingSale;
+        batchReply=new SalePackets.Reply(containerId,session,lastRequest,pending==null?0:pending.token,
+                result,slot,pending==null?0:pending.quote.payment(),pending==null?0:pending.quote.bonus());
+        ShopNetwork.send(owner,batchReply);
+    }
+
+    void batch(SalePackets.Request request,ServerPlayer player) {
+        if (player!=owner || player.containerMenu!=this || request.menu()!=containerId
+                || !session.equals(request.session()) || request.sequence()<=lastRequest) return;
+        var previous=pendingSale;
+        pendingSale=null;
+        lastRequest=request.sequence();
+        lastResult=Result.INVALID;
+        if (!RequestLimits.allow(player,RequestLimits.Action.TRADE)) {
+            replyDue=true;
+            return;
+        }
+        replyDue=false;
+        if (!stillValid(player)) return;
+        if (!PlayerWallet.ready(player)) {
+            ShopNetwork.send(player,new SalePackets.Reply(containerId,session,lastRequest,0,Result.SAVE_FAILED,-1,0,0));
+            return;
+        }
+        if (trader.shop()==Shop.Station.HILL && Pressure.scene(Pressure.run(PlayerWallet.journal(player)))!=null) {
+            answer(Result.INVALID,-1);
+            return;
+        }
+        long tick=player.level().getGameTime();
+        if (request.token()!=0 && (previous==null || previous.token!=request.token()
+                || tick>previous.expires || !previous.lines.equals(request.lines()))) {
+            answer(Result.CHANGED,-1);
+            return;
+        }
+        var attempt=BatchSale.plan(player,trader.shop(),request,offers);
+        if (attempt.plan()==null) {
+            answer(attempt.result(),attempt.slot());
+            return;
+        }
+        var plan=attempt.plan();
+        if (request.token()==0) {
+            pendingSale=new PendingSale(++revision,request.lines(),plan.quote(),tick+600);
+            answer(Result.NONE,-1);
+            return;
+        }
+        if (!previous.quote.equals(plan.quote())) {
+            answer(Result.CHANGED,previous.quote.changed(plan.quote()));
+            return;
+        }
+        var oldStory=TrustStory.state(PlayerWallet.journal(player));
+        var committed=TransactionService.commitBatch(player,plan);
+        if (!committed.ok()) {
+            answer(committed==TransactionService.Result.CONFLICT?Result.CHANGED:Result.SAVE_FAILED,-1);
+            return;
+        }
+        lastResult=Result.SOLD;
+        boolean reward=plan.quote().bonus()>0;
+        if (reward) Delivery.notifyPortSale(player);
+        if (plan.tutorial()) TutorialService.sync(player);
+        refresh();
+        afterTrade(player,false,plan.quote().before(),oldStory,reward);
+        send(lastRequest,lastResult);
+    }
+
     void handle(ShopNetwork.Request request, ServerPlayer player) {
         if (player.containerMenu != this || player != owner || request.menuId() != containerId
                 || !session.equals(request.session()) || request.id() <= 0) return;
+        if (request.id()>lastRequest) pendingSale=null;
         if (!RequestLimits.allow(player,RequestLimits.Action.TRADE)) {
             // The UI allows only one outstanding request. Coalesce rejections and never
             // execute a rejected ID later, even if a duplicate arrives after refill.
@@ -250,17 +330,21 @@ public final class ShopMenu extends AbstractContainerMenu {
         if (lastResult == Result.BOUGHT || lastResult == Result.SOLD) {
             TutorialService.observed(player,lastResult==Result.BOUGHT
                     ?com.makar.utopia.tutorial.TutorialRules.Step.BUY:com.makar.utopia.tutorial.TutorialRules.Step.SELL);
-            player.inventoryMenu.broadcastChanges();
-            var story=TrustStory.state(PlayerWallet.journal(owner));
-            if (!oldStory.equals(story)) {
-                refreshConversation();
-                if (story.phase()!=TrustStory.Phase.OFFER || NewPlayerExperience.canStart(PlayerWallet.journal(owner)))
-                    Contracts.sync(owner,TrustTasks.notice(story));
-            }
-            FieldWork.sound(player,Math.abs(before-PlayerWallet.balance(owner))>=5000?com.makar.utopia.Utopia.LARGE:
-                    request.buy()?com.makar.utopia.Utopia.TRADE:com.makar.utopia.Utopia.ALT);
+            afterTrade(player,request.buy(),before,oldStory,false);
         }
         send(lastRequest, lastResult);
+    }
+
+    private void afterTrade(ServerPlayer player,boolean buy,long before,TrustStory.State oldStory,boolean notified) {
+        player.inventoryMenu.broadcastChanges();
+        var story=TrustStory.state(PlayerWallet.journal(owner));
+        if (!notified && !oldStory.equals(story)) {
+            refreshConversation();
+            if (story.phase()!=TrustStory.Phase.OFFER || NewPlayerExperience.canStart(PlayerWallet.journal(owner)))
+                Contracts.sync(owner,TrustTasks.notice(story));
+        }
+        FieldWork.sound(player,Math.abs(before-PlayerWallet.balance(owner))>=5000?com.makar.utopia.Utopia.LARGE:
+                buy?com.makar.utopia.Utopia.TRADE:com.makar.utopia.Utopia.ALT);
     }
 
     private Result buy(int productId, int amount,long expected) {
@@ -369,7 +453,7 @@ public final class ShopMenu extends AbstractContainerMenu {
                     if (trader.shop()==Shop.Station.HILL && Delivery.portSale(owner,stack))
                         icon.setHoverName(net.minecraft.network.chat.Component.translatable("shop.utopia.port_item",icon.getHoverName()).withStyle(net.minecraft.ChatFormatting.GOLD));
                     var row = new Row(slot, ++revision, icon,
-                            stack.getCount(), quote.cents(), quote.gun(), quote.restriction(),sale.totals(),sale.stock(),sale.normal(),sale.capacity());
+                            stack.getCount(), quote.cents(), quote.gun(), quote.restriction(),sale.totals(),sale.stock(),sale.normal(),sale.capacity(),UsedItems.bound(stack));
                     offers[slot] = new Offer(stack.copy(), sale, row);
                     changed = true;
                 }

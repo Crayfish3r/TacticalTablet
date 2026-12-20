@@ -19,8 +19,8 @@ import java.util.List;
 import java.util.UUID;
 
 public final class ShopNetwork {
-    // 13 adds the trainer snapshot and binds trainer selections to its revision.
-    private static final String VERSION = "13";
+    // 14 appends batch sale request/reply. IDs 0..5 and existing ordinals stay unchanged.
+    private static final String VERSION = "14";
     public static final int REFUGEE_RADIO_REVISION = 5401;
     public static final int STORY_RADIO_REVISION = 5503;
     public static final int REFUGEE_RADIO_SHOWN = -10;
@@ -71,6 +71,20 @@ public final class ShopNetwork {
                 .encoder(TrainingSnapshot::encode).decoder(TrainingSnapshot::decode)
                 .consumerMainThread((snapshot, context) -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                         () -> () -> ShopClient.accept(snapshot))).add();
+        CHANNEL.messageBuilder(SalePackets.Request.class,6,NetworkDirection.PLAY_TO_SERVER)
+                .encoder(SalePackets.Request::write).decoder(SalePackets.Request::read)
+                .consumerMainThread((r,c)->{
+                    var player=c.get().getSender();
+                    if (player!=null && player.containerMenu instanceof ShopMenu menu) menu.batch(r,player);
+                }).add();
+        CHANNEL.messageBuilder(SalePackets.Reply.class,7,NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(SalePackets.Reply::write).decoder(SalePackets.Reply::read)
+                .consumerMainThread((r,c)->DistExecutor.unsafeRunWhenOn(Dist.CLIENT,()->()->ShopClient.accept(r))).add();
+    }
+
+    public static void batch(SalePackets.Request request) { CHANNEL.sendToServer(request); }
+    static void send(ServerPlayer p,SalePackets.Reply reply) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(()->p),reply);
     }
 
     public static void choose(Conversation.Selection request) { CHANNEL.sendToServer(request); }

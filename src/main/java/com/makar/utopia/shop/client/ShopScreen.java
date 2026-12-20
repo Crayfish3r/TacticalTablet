@@ -4,6 +4,7 @@ import com.makar.utopia.shop.Shop;
 import com.makar.utopia.shop.Conversation;
 import com.makar.utopia.client.ContractPanel;
 import com.makar.utopia.shop.ShopMenu;
+import com.makar.utopia.shop.SalePackets;
 import com.makar.utopia.shop.ShopNetwork;
 import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
@@ -167,20 +168,29 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
                 scroll=0;
             }
         }
+        if (view!=null && multi) receiveQuote();
         ShopMenu.Snapshot incoming = menu.view();
         if (incoming == null) return;
         if (incoming == view) {
             if (language != net.minecraft.locale.Language.getInstance()) indexCatalog();
             return;
         }
+        if (multi && view!=null && view.cents()!=incoming.cents()) quote=null;
         view = incoming;
         notice = null;
         indexCatalog();
         if (pending != 0 && incoming.reply() == pending) {
             pending = 0;
             feedback = incoming.result();
-            if (feedback == ShopMenu.Result.SOLD) selected = -1;
+            if (feedback == ShopMenu.Result.SOLD) {
+                selected=-1;
+                if (multi) {
+                    clearBasket();
+                    feedback=ShopMenu.Result.SOLD;
+                }
+            }
         }
+        if (multi) reconcileBasket();
         if (selected >= 0 && selection() == null) {
             selected = -1;
             if (pending == 0) feedback = ShopMenu.Result.CHANGED;
@@ -265,6 +275,14 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         }
         super.render(graphics, mouseX, mouseY, delta);
         if (journal) return;
+        if (sell && multi && view!=null && inside(mouseX,mouseY,leftPos+36,listY(),imageWidth-48,visibleRows()*ROW_HEIGHT)) {
+            int index=scroll+(mouseY-listY())/ROW_HEIGHT;
+            if (index<view.rows().size()) {
+                var row=view.rows().get(index);
+                var reason=lock(row);
+                if (reason!=ShopMenu.Result.NONE) graphics.renderTooltip(font,Component.translatable(reason.key()),mouseX,mouseY);
+            }
+        }
         if (browsing() && browseTooltip(graphics,mouseX,mouseY)) return;
         ItemStack hovered = hoveredIcon(mouseX, mouseY);
         if (!hovered.isEmpty()) graphics.renderComponentTooltip(font,
@@ -339,7 +357,7 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
             com.makar.utopia.client.TutorialClient.shopOpened(trader);
             if (sell) renderSales(graphics, mouseX, mouseY);
             else renderPurchase(graphics, mouseX, mouseY, delta);
-            if (!hasFeedback() && (sell ? selection()==null : purchaseSelection()==null)) {
+            if (!(sell && multi) && !hasFeedback() && (sell ? selection()==null : purchaseSelection()==null)) {
                 String hint=com.makar.utopia.client.TutorialClient.shopHint(sell);
                 if (!hint.isEmpty()) text(graphics,Component.literal(hint),leftPos+12,bottomButtonY()-13,imageWidth-24,ACCENT);
             }
@@ -348,8 +366,13 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
             text(graphics,notice,start,bottomButtonY()-13,imageWidth-24,ERROR);
         } else if (hasFeedback()) {
             Component status = pending > 0 ? label("pending") : Component.translatable(feedback.key());
+            if (sell && multi && failedSlot>=0 && pending==0) status=label("batch.error",failedSlot+1,status);
             int color = feedback == ShopMenu.Result.BOUGHT || feedback == ShopMenu.Result.SOLD || pending > 0 ? ACCENT : ERROR;
-            text(graphics, status, leftPos + 12, bottomButtonY() - 13, imageWidth - 24, color);
+            if (sell && multi) {
+                var lines=font.split(status,imageWidth-24);
+                for (int i=0;i<Math.min(2,lines.size());i++)
+                    graphics.drawString(font,lines.get(i),start,bottomButtonY()-26+i*11,color,false);
+            } else text(graphics, status, leftPos + 12, bottomButtonY() - 13, imageWidth - 24, color);
         }
     }
 
@@ -512,9 +535,153 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
             default -> 0xff9fca91;
         };
     }
+    private boolean multi;
+    private final java.util.SortedMap<Integer,SalePackets.Line> basket=new java.util.TreeMap<>();
+    private final java.util.Set<Integer> stale=new java.util.TreeSet<>();
+    private SalePackets.Reply quote;
+    private int failedSlot=-1;
+
+    private void edited() {
+        quote=null;
+        failedSlot=-1;
+        feedback=ShopMenu.Result.NONE;
+    }
+
+    private void clearBasket() {
+        basket.clear();
+        stale.clear();
+        edited();
+    }
+
+    private void reconcileBasket() {
+        if (basket.isEmpty()) return;
+        stale.addAll(basket.keySet());
+        for (var row:view.rows()) {
+            var line=basket.get(row.slot());
+            if (line!=null && line.revision()==row.revision() && line.amount()<=row.maxSale() && !row.batchBound())
+                stale.remove(row.slot());
+        }
+        if (!stale.isEmpty()) {
+            quote=null;
+            feedback=ShopMenu.Result.CHANGED;
+            failedSlot=stale.iterator().next();
+        }
+    }
+
+    private void receiveQuote() {
+        var reply=menu.batchReply();
+        if (pending==0 || reply==null || pending!=reply.sequence()) return;
+        pending=0;
+        feedback=reply.result();
+        failedSlot=reply.slot();
+        quote=feedback==ShopMenu.Result.NONE && stale.isEmpty()?reply:null;
+        if (quote!=null) nextSubmitTime=Util.getMillis()+450;
+        else if (!stale.isEmpty() && feedback==ShopMenu.Result.NONE) feedback=ShopMenu.Result.CHANGED;
+        if (failedSlot>=0) {
+            for (int i=0;i<view.rows().size();i++) if (view.rows().get(i).slot()==failedSlot) {
+                scroll=i;
+                clampScroll();
+                break;
+            }
+        }
+    }
+
+    private ShopMenu.Result lock(ShopMenu.Row row) {
+        if (stale.contains(row.slot())) return ShopMenu.Result.CHANGED;
+        if (row.batchBound()) return ShopMenu.Result.BOUND_ITEM;
+        return row.restriction();
+    }
+
+    private void renderBasket(GuiGraphics g,int x,int w,int mx,int my) {
+        int y=topPos+CATEGORY_Y;
+        button(g,label("batch.all"),x+101,y,w-175,false,pending==0,mx,my);
+        button(g,label("batch.clear"),x+w-72,y,72,false,pending==0 && !basket.isEmpty(),mx,my);
+        text(g,label("batch.order"),x,listY()-11,w,MUTED);
+        var rows=view.rows();
+        if (rows.isEmpty()) text(g,label("empty"),x+4,listY()+6,w-8,MUTED);
+        for (int i=0;i<visibleRows() && scroll+i<rows.size();i++) {
+            var row=rows.get(scroll+i);
+            int top=listY()+i*ROW_HEIGHT;
+            var line=basket.get(row.slot());
+            var reason=lock(row);
+            boolean blocked=reason!=ShopMenu.Result.NONE || failedSlot==row.slot();
+            boolean checked=line!=null && !stale.contains(row.slot());
+            g.fill(x,top,x+w,top+17,checked?SELECTED:SURFACE);
+            g.renderItem(row.icon(),x+4,top+1);
+            text(g,Component.literal((checked?"[x] ":"[ ] ")+(row.slot()+1)),x+24,top+5,37,blocked?ERROR:ACCENT);
+            text(g,names.computeIfAbsent(row.icon(),ProductDescription::name),x+62,top+5,w-148,blocked?MUTED:TEXT);
+            if (reason!=ShopMenu.Result.NONE) {
+                right(g,label(stale.contains(row.slot())?"batch.changed":"batch.locked"),x+w-4,top+5,79,ERROR);
+            } else if (checked) {
+                text(g,Component.literal("−"),x+w-74,top+5,12,line.amount()>1?ACCENT:MUTED);
+                right(g,Component.literal(line.amount()+"/"+row.count()),x+w-22,top+5,42,TEXT);
+                text(g,Component.literal("+"),x+w-13,top+5,12,line.amount()<row.maxSale()?ACCENT:MUTED);
+            } else {
+                right(g,Component.literal("×"+row.maxSale()),x+w-5,top+5,74,MUTED);
+            }
+            if (blocked) g.renderOutline(x,top,w,17,ERROR);
+        }
+        scrollbar(g,x+w,rows.size());
+        int bottom=bottomButtonY();
+        int units=basket.values().stream().mapToInt(SalePackets.Line::amount).sum();
+        text(g,label("batch.count",basket.size(),units),x,bottom-39,w,TEXT);
+        if (quote!=null) {
+            text(g,label("batch.total",Shop.dollars(Math.addExact(quote.payment(),quote.bonus()))),x,bottom-26,w,ACCENT);
+            if (quote.bonus()>0) text(g,label("batch.bonus",Shop.dollars(quote.bonus())),x,bottom-13,w,ACCENT);
+        } else if (!hasFeedback()) {
+            text(g,label(stale.isEmpty()?"batch.preview":"batch.stale"),x,bottom-26,w,MUTED);
+        }
+        if (quote!=null) button(g,label("batch.cancel"),x,bottom,92,false,pending==0,mx,my);
+        button(g,label(quote==null?"batch.sell":"batch.confirm"),x+w-172,bottom,172,quote!=null,
+                !basket.isEmpty() && stale.isEmpty() && canSubmit(),mx,my);
+    }
+
+    private void toggleRow(ShopMenu.Row row,int delta) {
+        int slot=row.slot();
+        var line=basket.get(slot);
+        edited();
+        if (line!=null && (delta==0 || stale.contains(slot))) {
+            basket.remove(slot);
+            stale.remove(slot);
+        } else if (lock(row)!=ShopMenu.Result.NONE) {
+            feedback=lock(row);
+            failedSlot=slot;
+        } else {
+            int amount=line==null?row.maxSale():Mth.clamp(line.amount()+delta,1,row.maxSale());
+            basket.put(slot,new SalePackets.Line(slot,row.revision(),amount));
+        }
+    }
+
+    private void clickBasket(double mx,double my,int x,int w) {
+        int y=topPos+CATEGORY_Y;
+        if (inside(mx,my,x+101,y,w-175,20)) {
+            edited();
+            for (var row:view.rows()) if (lock(row)==ShopMenu.Result.NONE)
+                basket.putIfAbsent(row.slot(),new SalePackets.Line(row.slot(),row.revision(),row.maxSale()));
+        } else if (inside(mx,my,x+w-72,y,72,20)) {
+            clearBasket();
+        } else if (inside(mx,my,x,listY(),w,visibleRows()*ROW_HEIGHT)) {
+            int index=scroll+(int)(my-listY())/ROW_HEIGHT;
+            if (index<view.rows().size()) toggleRow(view.rows().get(index),mx>=x+w-20?1:mx>=x+w-82 && mx<x+w-60?-1:0);
+        } else if (quote!=null && inside(mx,my,x,bottomButtonY(),92,20)) {
+            edited();
+        } else if (inside(mx,my,x+w-172,bottomButtonY(),172,20) && !basket.isEmpty() && stale.isEmpty() && canSubmit()) {
+            long token=quote==null?0:quote.token();
+            edited();
+            nextSubmitTime=Util.getMillis()+450;
+            pending=++sequence;
+            ShopNetwork.batch(new SalePackets.Request(menu.containerId,menu.session(),pending,token,List.copyOf(basket.values())));
+        }
+    }
+
     private void renderSales(GuiGraphics graphics, int mouseX, int mouseY) {
         int x = leftPos + 12;
         int w = imageWidth - 24;
+        button(graphics,label(multi?"batch.single":"batch.mode"),x,topPos+CATEGORY_Y,multi?99:146,multi,pending==0,mouseX,mouseY);
+        if (multi) {
+            renderBasket(graphics,x,w,mouseX,mouseY);
+            return;
+        }
         List<ShopMenu.Row> rows = view.rows();
         if (rows.isEmpty()) text(graphics, label("empty"), x + 4, listY() + 8, w - 8, MUTED);
         else right(graphics, label("per_item"), x + w - 5, listY() - 11, 64, MUTED);
@@ -674,6 +841,11 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         if (inside(mouseX,mouseY,x,topPos+MODE_Y,tabWidth*4,20)) {
             if (pending!=0) return true;
             int mode = (int)(mouseX-x)/tabWidth;
+            if (mode!=1 && multi) {
+                clearBasket();
+                multi=false;
+                scroll=0;
+            }
             talking = mode==3;
             if (talking && menu.page()!=null)
                 ShopNetwork.choose(new Conversation.Selection(menu.containerId,menu.session(),menu.page().revision(),-2));
@@ -724,6 +896,17 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
                     && purchase.status() == ShopMenu.Result.NONE) {
                 send(true, purchase.id(), 1, purchase.quote());
             }
+            return true;
+        }
+        if (inside(mouseX,mouseY,x,topPos+CATEGORY_Y,multi?99:146,20)) {
+            multi=!multi;
+            clearBasket();
+            selected=-1;
+            scroll=0;
+            return true;
+        }
+        if (multi) {
+            if (before==listing) clickBasket(mouseX,mouseY,x,w);
             return true;
         }
         if (inside(mouseX, mouseY, x, listY(), w, visibleRows() * ROW_HEIGHT)) {
@@ -800,11 +983,11 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
     }
 
     private boolean hasFeedback() { return (!sell && notice!=null) || pending > 0 || feedback != ShopMenu.Result.NONE; }
-    private int listY() { return topPos + (sell ? 60 : 91); }
+    private int listY() { return topPos + (sell ? (multi?82:70) : 91); }
     private int infoY() { return bottomButtonY() - 70; }
     private int bottomButtonY() { return topPos + imageHeight - 27; }
     private int visibleRows() {
-        int end = sell ? bottomButtonY() - 15 : infoY() - 1;
+        int end = sell ? bottomButtonY() - (multi?42:15) : infoY() - 1;
         return Mth.clamp((end - listY()) / ROW_HEIGHT, 1, MAX_VISIBLE_ROWS);
     }
 
