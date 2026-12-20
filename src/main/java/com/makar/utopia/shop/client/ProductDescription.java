@@ -19,7 +19,8 @@ import java.util.TreeSet;
 public final class ProductDescription {
     private ProductDescription() { }
     private static final Pattern TECHNICAL=Pattern.compile(
-            "(?i)(?:\\b[a-z_][a-z0-9_-]*:[a-z0-9_./-]+|\\b[a-z_][\\w-]*\\.[a-z_][\\w.-]*\\.[\\w.-]+|"
+            "(?i)(?:[a-f0-9]{8}(?:-?[a-f0-9]{4}){3}-?[a-f0-9]{12}|"
+            +"\\b[a-z_][a-z0-9_-]*:[a-z0-9_./-]+|\\b[a-z_][\\w-]*\\.[a-z_][\\w.-]*\\.[\\w.-]+|"
             +"\\b(?:item|tooltip|shop|block|effect|tacz)\\.[\\w.-]+|\\b\\w+_\\w+|\\b(?:NBT|ForgeCaps|GunId|AmmoId|AttachmentId)\\b|^/\\w+)");
     static boolean readable(String text) {
         return !text.isBlank() && !TECHNICAL.matcher(text).find();
@@ -71,7 +72,7 @@ public final class ProductDescription {
         var id=parts.length==3?ResourceLocation.tryParse(parts[1]):null;
         return (id==null?fallback("goods"):label(id,parts[2],key)).getString();
     }
-    private static Component label(ResourceLocation id,String variant,String key) {
+    static Component label(ResourceLocation id,String variant,String key) {
         if (id.getNamespace().equals("tacz")) {
             try { return TaCZ.name(id.getPath(),ResourceLocation.tryParse(variant)); }
             catch (RuntimeException | LinkageError unavailable) { return fallback(id.getPath()); }

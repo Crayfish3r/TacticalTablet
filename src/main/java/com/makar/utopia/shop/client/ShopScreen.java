@@ -30,6 +30,7 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
     private static final int ERROR = 0xfff0a58b;
     private static final int MODE_Y = 24;
     private static final int CATEGORY_Y = 47;
+    private static final int TOOL_WIDTH = 191;
     private static final int ROW_HEIGHT = 19;
     private static final int MAX_VISIBLE_ROWS = 6;
     private static final int INFO_LINES = 4;
@@ -47,7 +48,17 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
     private boolean sell;
     private int scroll;
     private ShopMenu.Category category = ShopMenu.Category.GEAR;
-    private int purchaseId = -1;
+    private ShopListing.Entry chosen;
+    private ShopListing listing;
+    private final Map<Integer,ShopMenu.Purchase> offers = new HashMap<>();
+    private final java.util.Set<String> expanded = new java.util.HashSet<>();
+    private List<ShopListing.Entry> entries = List.of();
+    private net.minecraft.locale.Language language;
+    private net.minecraft.client.gui.components.EditBox search;
+    private ShopFavorites favorites;
+    private boolean filtersOpen, stockOnly, affordableOnly, usedOnly;
+    private ShopListing.Sort sort = ShopListing.Sort.DEFAULT;
+    private Component notice;
     private int selected = -1;
     private long revision;
     private int amount = 1;
@@ -92,7 +103,30 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
             navigate(dialogue.key(key));
             return true;
         }
+        if (browsing() && key != org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE) {
+            if (hasControlDown() && key == org.lwjgl.glfw.GLFW.GLFW_KEY_F) {
+                search.setFocused(true);
+                search.moveCursorToEnd();
+                search.setHighlightPos(0);
+                return true;
+            }
+            if (search.isFocused()) {
+                if (key == 257 || key == 335 || key == 258) search.setFocused(false);
+                else search.keyPressed(key,scan,mods);
+                return true;
+            }
+        }
         return super.keyPressed(key,scan,mods);
+    }
+
+    private boolean browsing() {
+        return !talking && !journal && !sell && document==null && view!=null && pending==0;
+    }
+
+    @Override
+    public boolean charTyped(char character, int mods) {
+        if (browsing() && search.isFocused()) return search.charTyped(character,mods);
+        return super.charTyped(character,mods);
     }
 
     @Override
@@ -102,7 +136,19 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         descriptions.clear(); names.clear(); tooltips.clear();
         infoPage = 0;
         super.init();
-        if (view != null) clampScroll();
+        String query = search == null ? "" : search.getValue();
+        search = new net.minecraft.client.gui.components.EditBox(font,leftPos+12,topPos+69,imageWidth-24-TOOL_WIDTH,18,label("browse.search"));
+        search.setMaxLength(64);
+        search.setValue(query);
+        search.setHint(label("browse.search").copy().withStyle(net.minecraft.ChatFormatting.GRAY));
+        search.setResponder(value -> refilter());
+        if (favorites == null) {
+            var server = minecraft.getCurrentServer();
+            String scope = server == null ? ShopClient.LocalWorld.scope : "remote:"+server.ip.trim().toLowerCase(java.util.Locale.ROOT);
+            if (scope != null) favorites = new ShopFavorites(minecraft.gameDirectory.toPath().resolve("config/utopia/favorites"),
+                    minecraft.player.getUUID().toString(),scope);
+        }
+        if (view != null) indexCatalog();
     }
 
     private static Component label(String key, Object... args) {
@@ -114,6 +160,7 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         if (page!=null && page.revision()!=seenPage) {
             seenPage=page.revision();
             if (page.view()!=Conversation.View.STAY) {
+                search.setFocused(false);
                 talking=page.view()==Conversation.View.TALK;
                 journal=false;
                 sell=page.view()==Conversation.View.SELL;
@@ -121,15 +168,14 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
             }
         }
         ShopMenu.Snapshot incoming = menu.view();
-        if (incoming == null || incoming == view) return;
-        var previousPurchase=view==null || purchaseId<0?null:purchaseSelection();
-        view = incoming;
-        names.clear(); tooltips.clear();
-        descriptions.keySet().removeIf(id->id>=256);
-        if (previousPurchase!=null && previousPurchase.used()) {
-            var current=purchaseSelection();
-            if (current==null || current.quote()!=previousPurchase.quote()) { purchaseId=-1; infoPage=0; }
+        if (incoming == null) return;
+        if (incoming == view) {
+            if (language != net.minecraft.locale.Language.getInstance()) indexCatalog();
+            return;
         }
+        view = incoming;
+        notice = null;
+        indexCatalog();
         if (pending != 0 && incoming.reply() == pending) {
             pending = 0;
             feedback = incoming.result();
@@ -139,9 +185,58 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
             selected = -1;
             if (pending == 0) feedback = ShopMenu.Result.CHANGED;
         }
-        if (purchaseId>=0 && purchaseSelection()==null) {
-            purchaseId=-1;
-            infoPage=0;
+        clampScroll();
+    }
+
+    private void indexCatalog() {
+        language = net.minecraft.locale.Language.getInstance();
+        names.clear();
+        tooltips.clear();
+        descriptions.clear();
+        offers.clear();
+        var indexed = new java.util.ArrayList<ShopListing.Entry>();
+        String station = switch (trader) { case 1 -> "MEDICAL"; case 2 -> "MARKET"; default -> "HILL"; };
+        for (var item : view.catalog()) {
+            offers.put(item.id(),item);
+            var icon = item.icon();
+            var id = net.minecraftforge.registries.ForgeRegistries.ITEMS.getKey(icon.getItem());
+            String field = switch (item.category()) {
+                case WEAPONS -> "GunId";
+                case ATTACHMENTS -> "AttachmentId";
+                case AMMO -> "AmmoId";
+                default -> "";
+            };
+            String variant = field.isEmpty() || !icon.hasTag() ? "" : icon.getTag().getString(field);
+            String key = ShopListing.key(station,id.toString(),variant,item.used(),item.count());
+            String display = names.computeIfAbsent(icon,ProductDescription::name).getString();
+            String base = item.used() ? ProductDescription.label(id,variant,icon.getDescriptionId()).getString() : display;
+            indexed.add(new ShopListing.Entry(item.id(),item.quote(),key,item.category().ordinal(),base,display,
+                    item.used(),ShopListing.inStock(item.lots(),item.units(),item.count()),item.cents()));
+        }
+        entries = List.copyOf(indexed);
+        rebuild(true);
+    }
+
+    private void refilter() {
+        scroll = 0;
+        feedback = ShopMenu.Result.NONE;
+        notice = null;
+        rebuild(false);
+    }
+
+    private void rebuild(boolean snapshot) {
+        if (view == null) return;
+        var filter = new ShopListing.Filter(medical ? -1 : category.ordinal(),ShopListing.normalize(search.getValue()),
+                stockOnly,affordableOnly,usedOnly,sort);
+        boolean follow = snapshot && !sell && chosen!=null && listing!=null
+                && listing.inWindow(chosen.id(),scroll,visibleRows());
+        listing = new ShopListing(entries,filter,view.cents(),favorites==null ? java.util.Set.of() : favorites.keys(),expanded);
+        if (chosen != null && !listing.retains(chosen.id(),chosen.quote(),chosen.key())) {
+            chosen = null;
+            infoPage = 0;
+            if (snapshot && !sell && pending==0) feedback = ShopMenu.Result.CHANGED;
+        } else if (follow && !listing.inWindow(chosen.id(),scroll,visibleRows())) {
+            scroll = listing.position(chosen.id());
         }
         clampScroll();
     }
@@ -170,9 +265,33 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         }
         super.render(graphics, mouseX, mouseY, delta);
         if (journal) return;
+        if (browsing() && browseTooltip(graphics,mouseX,mouseY)) return;
         ItemStack hovered = hoveredIcon(mouseX, mouseY);
         if (!hovered.isEmpty()) graphics.renderComponentTooltip(font,
                 tooltips.computeIfAbsent(hovered,this::shopTooltip),mouseX,mouseY);
+    }
+
+    private boolean browseTooltip(GuiGraphics g, int mx, int my) {
+        int x = leftPos+12;
+        int tools = x+imageWidth-24-TOOL_WIDTH;
+        if (inside(mx,my,tools+87,topPos+68,59,20)) {
+            g.renderTooltip(font,label("browse.sort_hint"),mx,my);
+            return true;
+        }
+        if (!inside(mx,my,x,listY(),imageWidth-24,visibleRows()*ROW_HEIGHT)) return false;
+        int index = scroll+(my-listY())/ROW_HEIGHT;
+        if (index>=listing.rows.size()) return false;
+        var row = listing.rows.get(index);
+        if (!row.child() && mx>=x+23 && mx<x+40) {
+            g.renderTooltip(font,label("browse.favorite"),mx,my);
+        } else if (row.group()) {
+            g.renderTooltip(font,label("used.title",row.name()),mx,my);
+        } else if (row.child() && mx>=x+24) {
+            var item = offers.get(row.offer().id());
+            Component status = item.status()==ShopMenu.Result.NONE ? label("browse.stock") : Component.translatable(item.status().key());
+            g.renderComponentTooltip(font,List.of(names.get(item.icon()),condition(item),status),mx,my);
+        } else return false;
+        return true;
     }
 
     private List<Component> shopTooltip(ItemStack icon) {
@@ -202,15 +321,16 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         graphics.renderOutline(leftPos, topPos, imageWidth, imageHeight, LINE);
         graphics.fill(leftPos + 1, topPos + 1, leftPos + imageWidth - 1, topPos + 3, ACCENT);
         text(graphics, title, leftPos + 12, topPos + 10, 102, TEXT);
-        text(graphics,Component.literal(ContractPanel.rank(trader)),leftPos+116,topPos+10,imageWidth-204,MUTED);
         Component balance = label("balance", view == null ? "…" : Shop.dollars(view.cents()));
+        int balanceWidth = Math.min(imageWidth/2,font.width(balance));
+        text(graphics,Component.literal(ContractPanel.rank(trader)),leftPos+116,topPos+10,imageWidth-134-balanceWidth,MUTED);
         right(graphics, balance, leftPos + imageWidth - 12, topPos + 10, imageWidth / 2, ACCENT);
         int tab = (imageWidth - 24) / 4;
         int start = leftPos + 12, y = topPos + MODE_Y;
         button(graphics,label("buy"),start,y,tab-2,!journal && !sell,true,mouseX,mouseY);
         button(graphics,label("sell"),start+tab,y,tab-2,!journal && sell,true,mouseX,mouseY);
-        button(graphics,Component.literal("Контракты"),start+2*tab,y,tab-2,journal,pending==0,mouseX,mouseY);
-        button(graphics,Component.literal("Разговор"),start+3*tab,y,tab-2,false,pending==0,mouseX,mouseY);
+        button(graphics,label("browse.jobs"),start+2*tab,y,tab-2,journal,pending==0,mouseX,mouseY);
+        button(graphics,label("browse.talk"),start+3*tab,y,tab-2,false,pending==0,mouseX,mouseY);
         if (journal) {
             contracts.draw(graphics,leftPos+10,topPos+49,imageWidth-20,imageHeight-54);
             return;
@@ -218,13 +338,15 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         if (view != null) {
             com.makar.utopia.client.TutorialClient.shopOpened(trader);
             if (sell) renderSales(graphics, mouseX, mouseY);
-            else renderPurchase(graphics, mouseX, mouseY);
+            else renderPurchase(graphics, mouseX, mouseY, delta);
             if (!hasFeedback() && (sell ? selection()==null : purchaseSelection()==null)) {
                 String hint=com.makar.utopia.client.TutorialClient.shopHint(sell);
                 if (!hint.isEmpty()) text(graphics,Component.literal(hint),leftPos+12,bottomButtonY()-13,imageWidth-24,ACCENT);
             }
         }
-        if (hasFeedback()) {
+        if (notice != null && !sell && pending==0) {
+            text(graphics,notice,start,bottomButtonY()-13,imageWidth-24,ERROR);
+        } else if (hasFeedback()) {
             Component status = pending > 0 ? label("pending") : Component.translatable(feedback.key());
             int color = feedback == ShopMenu.Result.BOUGHT || feedback == ShopMenu.Result.SOLD || pending > 0 ? ACCENT : ERROR;
             text(graphics, status, leftPos + 12, bottomButtonY() - 13, imageWidth - 24, color);
@@ -234,32 +356,90 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
     @Override
     protected void renderLabels(GuiGraphics graphics, int mouseX, int mouseY) { }
 
-    private void renderPurchase(GuiGraphics graphics, int mouseX, int mouseY) {
-        int x = leftPos + 12;
-        int w = imageWidth - 24;
-        if (medical) {
-            text(graphics, label("category.medicine"), x + 4, topPos + CATEGORY_Y + 2, w - 8, ACCENT);
+    private void toolbar(GuiGraphics g, int x, int w, int mx, int my, float delta) {
+        int y = topPos+68;
+        int left = x+w-TOOL_WIDTH;
+        search.render(g,mx,my,delta);
+        button(g,Component.literal("×"),left+2,y,18,false,!search.getValue().isEmpty(),mx,my);
+        int active = (stockOnly?1:0)+(affordableOnly?1:0)+(usedOnly?1:0);
+        button(g,label("browse.filters").copy().append(active==0?"":" "+active),left+22,y,63,filtersOpen || active>0,true,mx,my);
+        button(g,label("browse.sort"+sort.ordinal()),left+87,y,59,sort!=ShopListing.Sort.DEFAULT,true,mx,my);
+        button(g,label("browse.reset"),left+148,y,43,false,true,mx,my);
+        int tab = w/3;
+        if (filtersOpen) {
+            button(g,label("browse.stock"),x,topPos+CATEGORY_Y,tab-2,stockOnly,true,mx,my);
+            button(g,label("browse.afford"),x+tab,topPos+CATEGORY_Y,tab-2,affordableOnly,true,mx,my);
+            button(g,label("used.available"),x+2*tab,topPos+CATEGORY_Y,tab-2,usedOnly,true,mx,my);
+        } else if (medical) {
+            text(g,label("category.medicine"),x+4,topPos+CATEGORY_Y+5,w-8,ACCENT);
         } else {
-            for (ShopMenu.Category tab : ShopMenu.Category.values()) {
-                int left = categoryX(tab.ordinal(), w);
-                int tabWidth = categoryX(tab.ordinal() + 1, w) - left - 2;
-                button(graphics, Component.translatable(tab.key()), x + left, topPos + CATEGORY_Y, tabWidth,
-                        tab == category, true, mouseX, mouseY);
+            for (ShopMenu.Category section : ShopMenu.Category.values()) {
+                int start = categoryX(section.ordinal(),w);
+                int width = categoryX(section.ordinal()+1,w)-start-2;
+                button(g,Component.translatable(section.key()),x+start,topPos+CATEGORY_Y,width,
+                        section==category && search.getValue().isBlank(),true,mx,my);
             }
         }
-        List<ShopMenu.Purchase> items = purchases();
-        if (items.isEmpty()) text(graphics, label("empty_category"), x + 4, listY() + 8, w - 8, MUTED);
-        for (int i = 0; i < visibleRows() && scroll + i < items.size(); i++) {
-            var item = items.get(scroll + i);
-            int rowY=listY()+i*ROW_HEIGHT;
-            drawRow(graphics,x,rowY,w,mouseX,mouseY,item.id()==purchaseId,item.icon(),item.count()+"×"+item.lots(),item.cents());
+    }
+
+    private void renderOffer(GuiGraphics g, ShopListing.Row row, int x, int y, int w, int mx, int my) {
+        var item = row.group() ? null : offers.get(row.offer().id());
+        boolean selected = item!=null && item==purchaseSelection();
+        boolean hover = inside(mx,my,x,y,w,ROW_HEIGHT-2);
+        g.fill(x,y,x+w,y+ROW_HEIGHT-2,selected || hover ? SELECTED : SURFACE);
+        if (selected) g.fill(x,y,x+2,y+ROW_HEIGHT-2,ACCENT);
+        if (!row.child()) {
+            boolean star = favorites!=null && favorites.keys().contains(row.key());
+            text(g,Component.literal(star?"★":"☆"),x+25,y+5,14,star || (hover && mx>=x+23 && mx<x+40)?ACCENT:MUTED);
+        }
+        Component price = row.group()?label("browse.from",Shop.dollars(row.cents())):Component.literal(Shop.dollars(row.cents()));
+        int priceWidth = Math.min(w/3,font.width(price)+3);
+        right(g,price,x+w-5,y+5,priceWidth,ACCENT);
+        int end = x+w-10-priceWidth;
+        if (row.group()) {
+            text(g,Component.literal(expanded.contains(row.key())?"−":"+"),x+8,y+5,12,ACCENT);
+            Component count = label("browse.lots",row.lots());
+            int space = font.width(count);
+            right(g,count,end,y+5,space,MUTED);
+            text(g,label("used.title",row.name()),x+40,y+5,end-x-45-space,TEXT);
+            return;
+        }
+        g.renderItem(item.icon(),x+5,y+1);
+        String count = row.child()?"×"+item.count():item.count()+"×"+item.lots();
+        right(g,Component.literal(count),end,y+5,font.width(count),MUTED);
+        int space = end-x-45-font.width(count);
+        if (row.child()) {
+            boolean available = item.status()==ShopMenu.Result.NONE;
+            text(g,Component.literal(available?"+":"!"),x+26,y+5,12,available?0xff9fca91:ERROR);
+            text(g,condition(item),x+40,y+5,space,available?TEXT:MUTED);
+        } else {
+            text(g,Component.literal(row.name()),x+40,y+5,space,TEXT);
             if (item.normal()>0) {
                 int bar=Math.min(w-8,(int)((long)(w-8)*item.units()/item.normal()));
-                graphics.fill(x+4,rowY+ROW_HEIGHT-3,x+w-4,rowY+ROW_HEIGHT-1,LINE);
-                if (bar>0) graphics.fill(x+4,rowY+ROW_HEIGHT-3,x+4+bar,rowY+ROW_HEIGHT-1,stockColor(item));
-                else graphics.fill(x+4,rowY+ROW_HEIGHT-3,x+12,rowY+ROW_HEIGHT-1,ERROR);
+                g.fill(x+4,y+ROW_HEIGHT-3,x+w-4,y+ROW_HEIGHT-1,LINE);
+                g.fill(x+4,y+ROW_HEIGHT-3,x+4+(bar>0?bar:8),y+ROW_HEIGHT-1,bar>0?stockColor(item):ERROR);
             }
         }
+    }
+
+    private Component condition(ShopMenu.Purchase item) {
+        var icon = item.icon();
+        var tag = icon.getTag();
+        if (tag!=null && tag.contains("PlateDurability",99))
+            return label("used.plate",String.format(java.util.Locale.ROOT,"%.1f",tag.getFloat("PlateDurability")));
+        if (item.category()==ShopMenu.Category.WEAPONS && tag!=null)
+            return label("used.ammo",(long)Math.max(0,tag.getInt("GunCurrentAmmoCount"))+(tag.getBoolean("HasBulletInBarrel")?1:0));
+        return icon.getMaxDamage()>0 ? label("used.durability",Math.max(0,icon.getMaxDamage()-icon.getDamageValue()),icon.getMaxDamage()) : label("used.condition");
+    }
+
+    private void renderPurchase(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
+        int x = leftPos + 12;
+        int w = imageWidth - 24;
+        toolbar(graphics,x,w,mouseX,mouseY,delta);
+        var items = listing.rows;
+        if (items.isEmpty()) text(graphics,label(listing.noMatches?"browse.no_matches":"empty_category"),x+4,listY()+5,w-8,MUTED);
+        for (int i=0; i<visibleRows() && scroll+i<items.size(); i++)
+            renderOffer(graphics,items.get(scroll+i),x,listY()+i*ROW_HEIGHT,w,mouseX,mouseY);
         scrollbar(graphics, x + w, items.size());
         var selected = purchaseSelection();
         renderInfo(graphics, selected, x, w);
@@ -267,6 +447,7 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         if (!hasFeedback() && selected.status() != ShopMenu.Result.NONE) {
             text(graphics, Component.translatable(selected.status().key()), x, bottomButtonY() - 13, w, ERROR);
         }
+        right(graphics,label(selected.used()?"browse.lot_price":"browse.pack_price"),x+w,bottomButtonY()+6,w-156,MUTED);
         button(graphics, selected.lots()==0?label(selected.normal()==0?"stock.personal_limit":stockKey(selected)):label("buy_for", Shop.dollars(selected.cents())), x, bottomButtonY(), Math.min(w, 152),
                 false, canSubmit() && selected.status() == ShopMenu.Result.NONE, mouseX, mouseY);
     }
@@ -294,15 +475,10 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         if (pages > 1) right(graphics, Component.literal((infoPage + 1) + "/" + pages + "  >"),
                 x + w - 6, y + 5, 52, ACCENT);
         if (item.used() && infoPage==0) {
-            var icon=item.icon();
-            text(graphics,label("used.original"),x+6,y+17,w-12,ACCENT);
-            var tag=icon.getTag();
-            Component condition=icon.getMaxDamage()>0?label("used.durability",Math.max(0,icon.getMaxDamage()-icon.getDamageValue()),icon.getMaxDamage()):label("used.condition");
-            if (tag!=null && tag.contains("PlateDurability",99)) condition=label("used.plate",String.format(java.util.Locale.ROOT,"%.1f",tag.getFloat("PlateDurability")));
-            else if (item.category()==ShopMenu.Category.WEAPONS && tag!=null) condition=label("used.ammo",(long)Math.max(0,tag.getInt("GunCurrentAmmoCount"))+(tag.getBoolean("HasBulletInBarrel")?1:0));
-            text(graphics,condition,x+6,y+26,w-12,TEXT);
+            text(graphics,names.get(item.icon()),x+6,y+17,w-12,ACCENT);
+            text(graphics,condition(item),x+6,y+26,w-12,TEXT);
             text(graphics,label("used.free_slot"),x+6,y+35,w-12,MUTED);
-            text(graphics,label("used.preview"),x+6,y+44,w-12,MUTED);
+            text(graphics,label("used.original"),x+6,y+44,w-12,MUTED);
             return;
         }
         if (item.normal()>0 && infoPage==0) {
@@ -419,8 +595,61 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         if (i < 0 || i >= visibleRows() * ROW_HEIGHT || mouseX < x || mouseX >= x + 24) return ItemStack.EMPTY;
         int index = scroll + i / ROW_HEIGHT;
         if (sell) return index < view.rows().size() ? view.rows().get(index).icon() : ItemStack.EMPTY;
-        var items = purchases();
-        return index < items.size() ? items.get(index).icon() : ItemStack.EMPTY;
+        if (index>=listing.rows.size()) return ItemStack.EMPTY;
+        var row = listing.rows.get(index);
+        return row.group()?ItemStack.EMPTY:offers.get(row.offer().id()).icon();
+    }
+
+    private boolean clickToolbar(double mx, double my, int x, int w) {
+        if (search.isMouseOver(mx,my)) {
+            search.setFocused(true);
+            search.mouseClicked(mx,my,0);
+            return true;
+        }
+        int left = x+w-TOOL_WIDTH;
+        if (inside(mx,my,left,topPos+68,TOOL_WIDTH,20)) {
+            if (mx<left+21) search.setValue("");
+            else if (mx<left+86) filtersOpen = !filtersOpen;
+            else if (mx<left+147) {
+                var values = ShopListing.Sort.values();
+                sort = values[(sort.ordinal()+1)%values.length];
+                refilter();
+            } else {
+                stockOnly = affordableOnly = usedOnly = filtersOpen = false;
+                sort = ShopListing.Sort.DEFAULT;
+                search.setValue("");
+                refilter();
+            }
+            return true;
+        }
+        if (filtersOpen && inside(mx,my,x,topPos+CATEGORY_Y,w,20)) {
+            int index = (int)(mx-x)/(w/3);
+            if (index==0) stockOnly = !stockOnly;
+            else if (index==1) affordableOnly = !affordableOnly;
+            else usedOnly = !usedOnly;
+            refilter();
+            return true;
+        }
+        return false;
+    }
+
+    private void clickOffer(ShopListing.Row row, boolean star) {
+        feedback = ShopMenu.Result.NONE;
+        notice = null;
+        if (star && !row.child()) {
+            var result = favorites==null ? ShopFavorites.Result.FAILED : favorites.toggle(row.key());
+            switch (result) {
+                case FULL -> notice = label("browse.full");
+                case FAILED -> notice = label("browse.failed");
+                case SAVED -> refilter();
+            }
+        } else if (row.group()) {
+            if (!expanded.remove(row.key())) expanded.add(row.key());
+            rebuild(false);
+        } else {
+            chosen = row.offer();
+            infoPage = 0;
+        }
     }
 
     @Override
@@ -433,8 +662,11 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
             if (button==0) navigate(dialogue.click(mouseX,mouseY));
             return true;
         }
+        if (!search.isMouseOver(mouseX,mouseY)) search.setFocused(false);
         if (button != 0) return super.mouseClicked(mouseX, mouseY, button);
+        var before = listing;
         updateView();
+        if (talking) return true;
         int x = leftPos + 12;
         int w = imageWidth - 24;
         int y = bottomButtonY();
@@ -464,33 +696,27 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         }
         if (view == null || pending != 0) return true;
         if (!sell) {
+            if (clickToolbar(mouseX,mouseY,x,w)) return true;
             if (inside(mouseX, mouseY, x, infoY(), w, 56)) {
                 var item = purchaseSelection();
                 if (item != null) infoPage = (infoPage + 1) % pages(item);
                 return true;
             }
-            if (!medical) {
+            if (!medical && !filtersOpen) {
                 for (ShopMenu.Category tab : ShopMenu.Category.values()) {
                     int left = categoryX(tab.ordinal(), w);
                     if (inside(mouseX, mouseY, x + left, topPos + CATEGORY_Y, categoryX(tab.ordinal() + 1, w) - left - 2, 20)) {
-                        if (category != tab) {
-                            category = tab;
-                            scroll = 0;
-                            purchaseId = -1;
-                            feedback = ShopMenu.Result.NONE;
-                        }
+                        category = tab;
+                        search.setValue("");
+                        refilter();
                         return true;
                     }
                 }
             }
             if (inside(mouseX, mouseY, x, listY(), w, visibleRows() * ROW_HEIGHT)) {
-                var items = purchases();
-                int index = scroll + (int) (mouseY - listY()) / ROW_HEIGHT;
-                if (index < items.size()) {
-                    purchaseId = items.get(index).id();
-                    infoPage = 0;
-                    feedback = ShopMenu.Result.NONE;
-                }
+                int index = scroll + (int)(mouseY-listY())/ROW_HEIGHT;
+                if (index<listing.rows.size() && before==listing)
+                    clickOffer(listing.rows.get(index),mouseX>=x+23 && mouseX<x+40);
                 return true;
             }
             var purchase = purchaseSelection();
@@ -553,19 +779,12 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         return pending == 0 && Util.getMillis() >= nextSubmitTime;
     }
 
-    private List<ShopMenu.Purchase> purchases() {
-        return view.catalog().stream().filter(item -> item.category() == category).toList();
-    }
-
     private ShopMenu.Purchase purchaseSelection() {
-        for (var item : view.catalog()) {
-            if (item.id() == purchaseId) return item;
-        }
-        return null;
+        return chosen == null ? null : offers.get(chosen.id());
     }
 
     private void clampScroll() {
-        int count = sell ? view.rows().size() : purchases().size();
+        int count = sell ? view.rows().size() : listing.rows.size();
         scroll = Mth.clamp(scroll, 0, Math.max(0, count - visibleRows()));
     }
 
@@ -580,12 +799,12 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         return before * width / total;
     }
 
-    private boolean hasFeedback() { return pending > 0 || feedback != ShopMenu.Result.NONE; }
-    private int listY() { return topPos + (medical || sell ? 60 : 70); }
-    private int infoY() { return bottomButtonY() - 73; }
+    private boolean hasFeedback() { return (!sell && notice!=null) || pending > 0 || feedback != ShopMenu.Result.NONE; }
+    private int listY() { return topPos + (sell ? 60 : 91); }
+    private int infoY() { return bottomButtonY() - 70; }
     private int bottomButtonY() { return topPos + imageHeight - 27; }
     private int visibleRows() {
-        int end = sell ? bottomButtonY() - 15 : infoY() - 3;
+        int end = sell ? bottomButtonY() - 15 : infoY() - 1;
         return Mth.clamp((end - listY()) / ROW_HEIGHT, 1, MAX_VISIBLE_ROWS);
     }
 

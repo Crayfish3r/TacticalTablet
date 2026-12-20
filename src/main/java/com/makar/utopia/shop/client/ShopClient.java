@@ -23,6 +23,22 @@ import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
 
 @Mod.EventBusSubscriber(modid = Utopia.MOD_ID, bus = Mod.EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
 public final class ShopClient {
+    // Resolve the save path on the integrated server thread. Only the string crosses threads.
+    @Mod.EventBusSubscriber(modid = Utopia.MOD_ID, value = Dist.CLIENT)
+    public static final class LocalWorld {
+        static volatile String scope;
+
+        @SubscribeEvent
+        public static void start(net.minecraftforge.event.server.ServerStartingEvent event) {
+            scope = "local:" + event.getServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
+                    .toAbsolutePath().normalize();
+        }
+
+        @SubscribeEvent
+        public static void stop(net.minecraftforge.event.server.ServerStoppedEvent event) {
+            scope = null;
+        }
+    }
     private ShopClient() { }
 
     @SubscribeEvent
