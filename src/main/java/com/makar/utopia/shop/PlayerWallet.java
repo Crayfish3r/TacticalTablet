@@ -52,6 +52,9 @@ final class PlayerWallet {
         if(!namedUsable())throw new IOException("Named wallet unavailable");
         try{json.namedCheckpoint(store,image);}catch(IOException|RuntimeException ex){requireKnownOutcome(ex);throw ex;}
     }
+    static VerifiedIdentities register(UUID locator,String name,long cents)throws IOException{
+        if(!namedUsable())throw new IOException("Named wallet unavailable");return json.register(locator,name,cents);
+    }
     static PlayerProfile offlineProfile(UUID locator)throws IOException{
         if(!namedUsable())throw new IOException("Named wallet unavailable");return json.offlineProfile(locator);
     }
@@ -76,7 +79,7 @@ final class PlayerWallet {
     static boolean login(ServerPlayer player) {
         if (json==null) return initialize(player);
         try {
-            if(!namedUsable()||!PersistenceRuntime.permits(player.getGameProfile()))return false;
+            if(!namedUsable()||!PersistenceRuntime.registered(player.getGameProfile()))return false;
             if (!json.attached(player)) json.attach(player);
             json.snapshot(player);
             if(!Market.consistent(player))throw new IOException("Named market receipt mismatch");

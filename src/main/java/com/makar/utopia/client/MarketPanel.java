@@ -5,7 +5,6 @@ import com.makar.utopia.shop.Shop;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.network.chat.Component;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -22,12 +21,14 @@ public final class MarketPanel {
     private String selected="";
     private long nonce,nextRequest,received,revision;
     private EconomyNetwork.Brief view;
+    private final java.util.Map<String,String> names=new java.util.HashMap<>();
     public static void accept(EconomyNetwork.Brief packet) {
         if (Minecraft.getInstance().screen instanceof TabletPrototypeScreen screen)
             screen.map().panel.marketAccept(packet);
     }
     void acceptView(EconomyNetwork.Brief packet) {
         if (packet.nonce()!=nonce || packet.station()!=station) return;
+        names.clear();
         view=packet; received=Util.getMillis(); revision++;
         if (rows().stream().noneMatch(r->r.sku().equals(selected))) selected="";
         clamp();
@@ -136,8 +137,8 @@ public final class MarketPanel {
         text(g,Shop.dollars(min)+" – "+Shop.dollars(max)+" • "+r.history().size()+" точек",x,bottom+2,w,MUTED);
         text(g,"-24 ч                              Сейчас",x,bottom+12,w,MUTED);
     }
-    private static String name(EconomyNetwork.Row r) {
-        return r.sku().endsWith("/")?Component.translatable(r.label()).getString():r.label().replace('_',' ').toUpperCase(java.util.Locale.ROOT);
+    private String name(EconomyNetwork.Row r) {
+        return names.computeIfAbsent(r.sku(),sku->com.makar.utopia.shop.client.ProductDescription.marketName(sku,r.label()));
     }
     private static int color(EconomyNetwork.Row r) {
         return r.shelf()*100L<30L*r.normal()?RED:r.shelf()*100L<60L*r.normal()?GOLD:GREEN;

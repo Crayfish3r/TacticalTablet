@@ -40,6 +40,8 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
     private final DialoguePanel dialogue;
     private boolean talking;
     private DocumentView document;
+    private final Map<ItemStack,Component> names = new java.util.IdentityHashMap<>();
+    private final Map<ItemStack,List<Component>> tooltips = new java.util.IdentityHashMap<>();
     private final Map<Integer, List<FormattedCharSequence>> descriptions = new HashMap<>();
     private int infoPage;
     private boolean sell;
@@ -97,7 +99,7 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
     protected void init() {
         imageWidth = Math.min(336, width - 12);
         imageHeight = Math.min(276, height - 12);
-        descriptions.clear();
+        descriptions.clear(); names.clear(); tooltips.clear();
         infoPage = 0;
         super.init();
         if (view != null) clampScroll();
@@ -122,6 +124,7 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         if (incoming == null || incoming == view) return;
         var previousPurchase=view==null || purchaseId<0?null:purchaseSelection();
         view = incoming;
+        names.clear(); tooltips.clear();
         descriptions.keySet().removeIf(id->id>=256);
         if (previousPurchase!=null && previousPurchase.used()) {
             var current=purchaseSelection();
@@ -168,7 +171,29 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         super.render(graphics, mouseX, mouseY, delta);
         if (journal) return;
         ItemStack hovered = hoveredIcon(mouseX, mouseY);
-        if (!hovered.isEmpty()) graphics.renderTooltip(font, hovered, mouseX, mouseY);
+        if (!hovered.isEmpty()) graphics.renderComponentTooltip(font,
+                tooltips.computeIfAbsent(hovered,this::shopTooltip),mouseX,mouseY);
+    }
+
+    private List<Component> shopTooltip(ItemStack icon) {
+        var lines=new java.util.ArrayList<Component>();
+        lines.add(names.computeIfAbsent(icon,ProductDescription::name));
+        // Keep gameplay details, even with F3+H, without the debug ID and NBT footer.
+        var normal=icon.getTooltipLines(minecraft.player,net.minecraft.world.item.TooltipFlag.Default.NORMAL);
+        for (int i=1;i<normal.size();i++) {
+            var line=normal.get(i);
+            if (ProductDescription.readable(line.getString())) lines.add(line);
+        }
+        if (icon.getMaxDamage()>0) lines.add(Component.translatable("item.durability",
+                icon.getMaxDamage()-icon.getDamageValue(),icon.getMaxDamage()));
+        if (sell && ProductDescription.plate(icon) && view.rows().stream()
+                .anyMatch(r->r.icon()==icon && r.restriction()==ShopMenu.Result.NO_VALUE))
+            lines.add(label("plate_minimum").copy().withStyle(net.minecraft.ChatFormatting.RED));
+        if (sell && !net.minecraftforge.registries.ForgeRegistries.ITEMS.getKey(icon.getItem()).getNamespace().equals("tacz")) {
+            var description=ProductDescription.describe(icon);
+            if (lines.stream().noneMatch(line->line.getString().equals(description.getString()))) lines.add(description);
+        }
+        return lines;
     }
 
     @Override
@@ -327,7 +352,8 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         if (row == null) return;
         if (!hasFeedback()) {
             boolean blocked=row.restriction()!=ShopMenu.Result.NONE;
-            Component detail=blocked?Component.translatable(row.restriction().key()):row.gun()?label("gun_rounds"):row.normal()>0
+            Component detail=row.restriction()==ShopMenu.Result.NO_VALUE && ProductDescription.plate(row.icon())
+                    ?label("plate_minimum"):blocked?Component.translatable(row.restriction().key()):row.gun()?label("gun_rounds"):row.normal()>0
                     ?label("logistics.sell",row.stock(),row.capacity(),row.maxSale()):label("stock.redemption");
             text(graphics,detail,x,bottomButtonY()-13,w,blocked?ERROR:MUTED);
         }
@@ -354,7 +380,7 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         graphics.fill(x, y, x + w, y + ROW_HEIGHT - 2, active ? SELECTED : SURFACE);
         if (selected) graphics.fill(x, y, x + 2, y + ROW_HEIGHT - 2, ACCENT);
         graphics.renderItem(icon, x + 5, y + 1);
-        text(graphics, icon.getHoverName(), x + 27, y + 5, w - 118, TEXT);
+        text(graphics, names.computeIfAbsent(icon,ProductDescription::name), x + 27, y + 5, w - 118, TEXT);
         right(graphics, Component.literal(count), x + w - 56, y + 5, 36, MUTED);
         right(graphics, Component.literal(Shop.dollars(cents)), x + w - 5, y + 5, 50, ACCENT);
     }

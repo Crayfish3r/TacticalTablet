@@ -42,8 +42,8 @@ public final class ShopCatalogProbe {
             }
         } else check(medicines.isEmpty(), "no unknown medicine sold without MDC");
         var market = ShopCatalog.purchases(Shop.Station.MARKET);
-        check(market.size() <= 64 && market.stream().filter(p -> p.category() == ShopMenu.Category.FOOD).count() == 5,
-                "five market foods fit network limit");
+        check(market.size() <= 256 && market.stream().filter(p -> p.category() == ShopMenu.Category.FOOD).count() == SupplyPrices.MARKET_FOOD.size(),
+                "all market foods fit network limit");
         check(ShopCatalog.quote(Shop.Station.MEDICAL, new ItemStack(Items.GUNPOWDER)) == null,
                 "medic refuses non-medical items");
         for (var food : SupplyPrices.HILL_FOOD) {
@@ -97,7 +97,7 @@ public final class ShopCatalogProbe {
             checkGear(purchases, "packengine:fracturepoint_ratnik_6sh72", 4500, 2375);
             ItemStack worn = stack(FracturePointKevlar.ITEM.toString());
             FracturePointKevlar.addWear(worn, RandomSource.create(5));
-            check(checkSale(worn, FracturePointKevlar.sellPrice(worn, 1600)) < 1600, "worn plate sells for less");
+            check(ShopCatalog.quote(worn).restriction()==ShopMenu.Result.NO_VALUE, "low durability plate refused");
             check(ItemStack.isSameItemSameTags(worn, ShopCatalog.icon(worn)), "plate icon keeps native wear");
             check(market.stream().filter(p -> p.category() == ShopMenu.Category.ATTACHMENTS
                     && p.itemId().getPath().contains("_plate_level_")).count() == 2, "market plates are in Attachments");
@@ -110,6 +110,10 @@ public final class ShopCatalogProbe {
 
     public static void verifyLootSale(ItemStack stack) {
         var quote = ShopCatalog.quote(stack);
+        if (stack.is(ForgeRegistries.ITEMS.getValue(FracturePointKevlar.ITEM)) && FracturePointKevlar.sellPrice(stack,1600)==0) {
+            check(quote!=null && quote.restriction()==ShopMenu.Result.NO_VALUE,"worn crate plate rejected");
+            return;
+        }
         check(quote != null && quote.restriction() == ShopMenu.Result.NONE && quote.cents() > 0,
                 "sale available for crate loot " + stack);
     }

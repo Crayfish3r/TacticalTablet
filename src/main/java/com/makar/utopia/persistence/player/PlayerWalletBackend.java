@@ -7,7 +7,7 @@ import java.util.*;
  * One server-thread session per canonical nickname; snapshots advance only after commit. */
 public final class PlayerWalletBackend {
     private final TransactionCoordinator coordinator;
-    private final VerifiedIdentities identities;
+    private VerifiedIdentities identities;
     private final Thread owner=Thread.currentThread();
     private final Map<String,Session> sessions=new HashMap<>();
     private boolean closed;
@@ -88,6 +88,9 @@ public final class PlayerWalletBackend {
         return coordinator.commit(txn,binding.vanillaId(),prior,expected,next,vanilla,globals,publish);
     }
     VerifiedIdentities.Binding offline(Nickname name)throws IOException{thread();if(online(name))throw new IOException("Online profile requires live transaction adapter");return identities.byName(name);}
+    public VerifiedIdentities register(UUID locator,String name,long cents)throws IOException{
+        thread();identities=coordinator.register(identities,locator,name,cents);return identities;
+    }
     public VerifiedIdentities identities()throws IOException{thread();return identities;}
     public byte[] namedImage(TransactionCoordinator.Store store)throws IOException{
         thread();return switch(store){case MARKET->coordinator.marketImage();case SAFES->coordinator.safeImage();case ANTENNAS->coordinator.antennaImage();};

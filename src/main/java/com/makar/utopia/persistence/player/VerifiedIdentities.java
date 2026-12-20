@@ -33,7 +33,9 @@ public final class VerifiedIdentities {
         return b;
     }
     /** TSV columns: exact legacy UUID, canonical nickname, verified source label (not a secret). */
-    public static VerifiedIdentities readTsv(Path path)throws IOException{
+    public static VerifiedIdentities readTsv(Path path)throws IOException{return readTsv(path,false);}
+    public static VerifiedIdentities readTsvAllowEmpty(Path path)throws IOException{return readTsv(path,true);}
+    private static VerifiedIdentities readTsv(Path path,boolean allowEmpty)throws IOException{
         byte[] bytes=PlayerDataStore.read(path,4*1024*1024);String text=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
         var list=new ArrayList<Binding>();int number=0;
         for(String line:text.split("\\R")){
@@ -41,7 +43,7 @@ public final class VerifiedIdentities {
             if(fields.length!=3)throw new IOException("Invalid identity TSV line "+number);
             try{list.add(new Binding(PlayerProfile.canonicalUuid(fields[0]),new Nickname(fields[1]),fields[2]));}catch(IllegalArgumentException ex){throw new IOException("Invalid identity TSV line "+number,ex);}
         }
-        if(list.isEmpty())throw new IOException("Empty identity mapping");return new VerifiedIdentities(list);
+        if(list.isEmpty()&&!allowEmpty)throw new IOException("Empty identity mapping");return new VerifiedIdentities(list);
     }
     public Set<String> keys(){return names.keySet();}
 }

@@ -4,7 +4,7 @@ $classes = Join-Path ([System.IO.Path]::GetTempPath()) ('utopia-final064-' + [gu
 New-Item -ItemType Directory -Path $classes | Out-Null
 try {
     $src = @(Get-ChildItem (Join-Path $repo 'src/main/java/com/makar/utopia/persistence/player') -Filter '*.java' | ForEach-Object FullName)
-    $probes = @('PlayerDataFoundationProbe', 'TransactionIntegrityProbe', 'IdentityAdministrationProbe', 'PlayerWalletIntegrationProbe', 'ParticipantScopeProbe', 'NamedRuntimeProbe', 'MigrationRegressionProbe', 'ActivationProbe', 'EnrollmentTicketProbe', 'FinalStabilityProbe')
+    $probes = @('PlayerDataFoundationProbe', 'TransactionIntegrityProbe', 'IdentityAdministrationProbe', 'PlayerWalletIntegrationProbe', 'ParticipantScopeProbe', 'NamedRuntimeProbe', 'MigrationRegressionProbe', 'ActivationProbe', 'EnrollmentTicketProbe', 'FinalStabilityProbe', 'AutoRegistrationProbe')
     $probeFiles = @($probes | ForEach-Object { Join-Path $PSScriptRoot ($_ + '.java') })
     $migration = @((Join-Path $repo 'tools/migration/MigrationCandidate.java'), (Join-Path $repo 'tools/migration/ActivationTool.java'), (Join-Path $repo 'tools/migration/FreshWorldTool.java'))
     & javac --release 17 -encoding UTF-8 -d $classes @src @migration @probeFiles

@@ -79,6 +79,13 @@ final class LogisticsLedger {
         set(m,"pending",id,total);
         moved(m,id,Reason.INTAKE,units,now);
     }
+    /** Replace a subset of a paid receipt without reopening its acceptance window. */
+    static void reducePending(Map<String,Long> m,String id,int units) {
+        int left=pending(m,id)-units;
+        if (units<0 || left<0) throw new IllegalArgumentException("Invalid intake reduction");
+        set(m,"pending",id,left);
+        if (left==0) set(m,"due",id,0);
+    }
     static Receipt release(Map<String,Long> m,String id,long now) {
         int n=pending(m,id); long due=due(m,id);
         if (n==0 || now<due) return new Receipt(0,0);

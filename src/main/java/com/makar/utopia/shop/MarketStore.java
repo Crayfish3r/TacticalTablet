@@ -164,6 +164,25 @@ final class MarketStore {
 
     boolean needsMigration() { return migrate; }
 
+    /** Archive only the resolved checkpoint. Never rewrite the two sides of a prepared trade. */
+    void archiveBeforePolish(Ledger resolved) throws IOException {
+        byte[] bytes;
+        if (PlayerWallet.jsonActive()) bytes=PlayerWallet.namedImage(Store.MARKET);
+        else {
+            var root=JSON.toJsonTree(new Prepared(null,resolved,null,null)).getAsJsonObject();
+            validate(resolved,root.getAsJsonObject("next"));
+            var markers=new JsonObject();
+            tokens.forEach((id,token)->markers.addProperty(id.toString(),Objects.toString(token,"")));
+            root.add("walletTokens",markers);
+            bytes=JSON.toJson(root).getBytes(StandardCharsets.UTF_8);
+        }
+        String hash=digest(bytes);
+        Path path=file.resolveSibling("utopia-market.before-polish01-"+hash+".json");
+        if (Files.notExists(path)) DurableFiles.write(path,bytes);
+        require(matches(path,hash));
+        Utopia.LOGGER.info("Archived resolved market checkpoint {}",path);
+    }
+
     void archiveBeforeLogistics() throws IOException {
         if (!Files.notExists(file)) archive("before-logistics02",read(file));
     }
@@ -289,7 +308,7 @@ final class MarketStore {
             if (!fields.has("passiveTick")) fields.addProperty("passiveTick",0);
         }
         var orders = ledger.orders();
-        try { LogisticsLedger.validate(orders); Market.validateUsed(ledger); InfoStats.validate(orders); }
+        try { PlateStock.validate(orders); LogisticsLedger.validate(orders); Market.validateUsed(ledger); InfoStats.validate(orders); }
         catch (RuntimeException ex) { throw new IOException("Invalid logistics ledger",ex); }
         for (var entry : orders.entrySet()) {
             String key = entry.getKey();

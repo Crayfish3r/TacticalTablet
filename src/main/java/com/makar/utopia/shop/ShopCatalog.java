@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 final class ShopCatalog {
+    private static final ResourceLocation GUNPOWDER=ResourceLocation.fromNamespaceAndPath("minecraft","gunpowder");
     private static final List<String> ATTACHMENT_SLOTS =
             List.of("SCOPE", "MUZZLE", "STOCK", "GRIP", "LASER", "EXTENDED_MAG");
 
@@ -20,6 +21,9 @@ final class ShopCatalog {
 
     record Product(ShopMenu.Category category, ResourceLocation itemId, String variant, GunSetup gun,
                    int quantity, long buyCents, long sellCents) {
+        boolean buybackOnly() { return itemId.equals(GUNPOWDER); }
+        boolean plate() { return FracturePointKevlar.plate(itemId); }
+
         private String variantTag() {
             return switch (category) {
                 case WEAPONS -> "GunId";
@@ -70,6 +74,7 @@ final class ShopCatalog {
                     });
                 }
             }
+            if (plate() && !FracturePointKevlar.full(stack)) return ItemStack.EMPTY;
             return stack;
         }
     }
@@ -229,7 +234,7 @@ final class ShopCatalog {
                     Stream.of(gear("utopia:trainer_token",5500,0)));
             case EDIK -> Stream.empty();
         };
-        return stock.filter(product -> product.buyCents > 0 && !product.newStack().isEmpty()).toList();
+        return stock.filter(product -> !product.buybackOnly() && product.buyCents > 0 && !product.newStack().isEmpty()).toList();
     }
 
     static Quote quote(ItemStack stack) {
@@ -267,14 +272,14 @@ final class ShopCatalog {
             long cents = product.sellCents;
             boolean gun = product.category == ShopMenu.Category.WEAPONS;
             ShopMenu.Result restriction = ShopMenu.Result.NONE;
-            if (FracturePointKevlar.ITEM.equals(item)) {
+            if (product.plate()) {
                 cents = FracturePointKevlar.sellPrice(stack, cents);
             } else if (stack.getMaxDamage() > 0 && !gun) {
                 cents = SupplyPrices.wornPrice(cents, stack.getMaxDamage(), stack.getDamageValue());
             }
             if (gun && hasInstalledAttachment(stack.getTag(), product.gun().oem())) {
                 restriction = ShopMenu.Result.REMOVE_ATTACHMENTS;
-            } else if (product.category == ShopMenu.Category.GEAR
+            } else if ((product.category == ShopMenu.Category.GEAR || product.plate())
                     && product.itemId.getNamespace().equals("packengine") && hasGearContents(stack)) {
                 restriction = ShopMenu.Result.EMPTY_GEAR;
             } else if (cents <= 0) restriction = ShopMenu.Result.NO_VALUE;
@@ -325,13 +330,13 @@ final class ShopCatalog {
     /** Retain display fields without sending unrelated player-supplied NBT. */
     static ItemStack icon(Shop.Station station, ItemStack stack) {
         if (ambushTag(station,stack)) return new ItemStack(stack.getItem())
-                .setHoverName(net.minecraft.network.chat.Component.literal("Жетон бандита"));
+                .setHoverName(net.minecraft.network.chat.Component.translatable("shop.utopia.bandit_tag"));
         ResourceLocation item = ForgeRegistries.ITEMS.getKey(stack.getItem());
         for (Product product : accepted(station,item)) {
             if (!product.matches(stack, item)) continue;
             var icon = new ItemStack(stack.getItem());
             if (stack.getMaxDamage() > 0) icon.setDamageValue(stack.getDamageValue());
-            if (FracturePointKevlar.ITEM.equals(item)) FracturePointKevlar.copyWear(stack, icon);
+            if (product.plate()) FracturePointKevlar.copyWear(stack, icon);
             if (!product.variant.isEmpty()) icon.getOrCreateTag().putString(product.variantTag(), product.variant);
             if (product.category == ShopMenu.Category.WEAPONS) {
                 var tag = stack.getTag();

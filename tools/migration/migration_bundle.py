@@ -17,7 +17,8 @@ CLASS = 'com.makar.utopia.persistence.player.MigrationCandidate'
 SCHEMA = 1
 BASE = '1846d968d785a67d43f7ad4ae7dd20803a9f52d2'
 PINNED = {
-    "ActivationManifest.java": "7c8d7467a8c35c0d79c1e4ed177c842577bdc7e9",
+    "ActivationManifest.java": "d3a4f9f42a8d678853f453b8fbd765e133957dd6",
+    "AutoRegistration.java": "4c06ee7ab9fdf3cf842215d543357ba28fb66139",
     "CheckpointImages.java": "5838be8788e7984912e1df51807096c881a297eb",
     "EnrollmentTicket.java": "502c214014c71c0e6c449e732ff75857138b7e10",
     "InventoryReceipt.java": "decda4f73a819cfd2e5ad0910f4d3ce2a09a3e14",
@@ -29,12 +30,12 @@ PINNED = {
     "ParticipantScope.java": "1929c962b8f08dfaad784e06377ec9b5e09db340",
     "PlayerDataStore.java": "1ea4529d40b711db64391c8d308dc2573ac9c635",
     "PlayerProfile.java": "a5033a17a1ba52ef17559df38dfd219592167983",
-    "PlayerWalletBackend.java": "ef68960f3a6214822423c2ea0ac800e1a6d8a1d1",
+    "PlayerWalletBackend.java": "d573ce7acc859e213535e5f8a1241ccf8a55ba20",
     "ProfileAdministration.java": "f4eeed0fc5df1affb7194118d93524f265985aa6",
     "StrictJson.java": "c5e63930fb80e9e5b72fe7ff06178abe8bdeb6b3",
-    "TransactionCoordinator.java": "982bb89d1ab11e75045fd72410747c749959d35b",
+    "TransactionCoordinator.java": "48f281140645689a30e92b2321ff209e45430323",
     "TypedNbt.java": "9731ef49d8d471976e6b03f78f862de43752a6e3",
-    "VerifiedIdentities.java": "beaa07ac3529e3cfb86b772da8ceb5c13fa6d167"
+    "VerifiedIdentities.java": "0a7bb014ccf45aedb6215e7dda35ffdc0149cb04"
 }
 MAX_FILES = 1_000_000
 

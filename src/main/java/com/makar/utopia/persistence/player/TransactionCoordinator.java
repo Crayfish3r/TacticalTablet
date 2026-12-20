@@ -121,6 +121,20 @@ public final class TransactionCoordinator implements AutoCloseable {
     }
     void unloadProfile(Nickname name) throws IOException { profiles.unload(name); }
     public PlayerProfile load(Nickname name) throws IOException { idle(); return profiles.load(name); }
+    /** Resolve provisioning reservations under the same exclusive lock, after WAL recovery. */
+    public VerifiedIdentities recoverRegistrations(VerifiedIdentities base)throws IOException{
+        idle();blocked=true;cacheReadable=false;
+        var result=AutoRegistration.recover(world,base,profiles,durability,this::write,this::forceDirectory);
+        blocked=false;cacheReadable=true;return result;
+    }
+    /** Pure preflight before marking the writer blocked. Once reservation publication starts,
+     * any failure is uncertain and requires startup recovery before further player/world saves. */
+    public VerifiedIdentities register(VerifiedIdentities identities,UUID locator,String name,long cents)throws IOException{
+        idle();var intent=AutoRegistration.plan(world,identities,locator,name,cents);
+        blocked=true;cacheReadable=false;
+        var result=AutoRegistration.publish(world,identities,intent,profiles,durability,this::write,this::forceDirectory);
+        blocked=false;cacheReadable=true;return result;
+    }
 
     /** Read a verified stable market image while the WAL is empty. */
     public byte[] marketImage() throws IOException {

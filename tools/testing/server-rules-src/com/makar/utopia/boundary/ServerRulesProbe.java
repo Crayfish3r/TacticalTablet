@@ -61,6 +61,19 @@ public final class ServerRulesProbe {
         if (ran || event.phase != TickEvent.Phase.END || !(event.level instanceof ServerLevel level)
                 || level.dimension() != Level.OVERWORLD) return;
         ran = true;
+        String marketPhase=System.getProperty("utopia.marketProbe");
+        if (marketPhase!=null) {
+            if (marketPhase.equals("snapshots")) {
+                ShopCatalogProbe.verify();
+                com.makar.utopia.shop.EconomySnapshotProbe.main(new String[0]);
+            } else if (marketPhase.equals("test") || marketPhase.equals("restart")) {
+                ShopCatalogProbe.verify();
+                com.makar.utopia.shop.UsedItemsProbe.market(player(level,marketPhase.equals("restart")?"MarketRestart":"MarketProbe"),marketPhase);
+            } else if (!marketPhase.equals("seed")) throw new AssertionError("Unknown market phase");
+            Utopia.LOGGER.info("MARKET_FORGE_PROBE PASSED phase={}",marketPhase);
+            level.getServer().halt(false);
+            return;
+        }
         var config = LesetskConfig.load(level.getServer().getWorldPath(new LevelResource("serverconfig")));
         level.setDefaultSpawnPos(FIRST_POSITION, 0);
 

@@ -83,7 +83,10 @@ final class MarketConfig {
         return n;
     }
     void validateKeys(Set<String> keys) {
-        for (String key:overrides.keySet()) if (!keys.contains(key)) throw new IllegalArgumentException("Unknown stock key: "+key);
+        for (String key:overrides.keySet()) if (!keys.contains(key)) {
+            if (Market.historicalPowder(key)) Utopia.LOGGER.info("Inactive buyback-only stock override retained: {}",key);
+            else throw new IllegalArgumentException("Unknown stock key: "+key);
+        }
     }
     long resaleBase(long buy,long sell,int quantity) {
         return buy>0?buy:Math.max(1,(sell*quantity*(100+resaleMarkup)+99)/100);

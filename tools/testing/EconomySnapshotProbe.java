@@ -29,6 +29,14 @@ public final class EconomySnapshotProbe {
         roundTrip(new EconomyNetwork.Brief(0,1,now,now,List.of(r,r)),false);
         roundTrip(new EconomyNetwork.Brief(0,1,now,now,List.of(row(90,60,31,now,now-7_200_000L))),false);
         roundTrip(new EconomyNetwork.Brief(0,1,now,now,List.of(row(90,60,30,now,now+1))),false);
+        if (Boolean.getBoolean("utopia.marketLiveRows")) {
+            for (var station:Shop.Station.values()) if (station!=Shop.Station.EDIK) {
+                var live=Market.infoBrief(station,1);
+                if (live==null || live.rows().stream().anyMatch(row->row.sku().contains("minecraft:gunpowder")))
+                    throw new AssertionError("Invalid public rows");
+                roundTrip(live,true);
+            }
+        }
         System.out.println("ECONOMY_SNAPSHOT_PROBE PASSED");
     }
 }

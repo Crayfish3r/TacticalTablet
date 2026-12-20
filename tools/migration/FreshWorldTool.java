@@ -20,7 +20,7 @@ public final class FreshWorldTool {
         if(args.length!=4)throw new IllegalArgumentException("FreshWorldTool STAGING_WORLD MAPPING CENTS DURABILITY");
         Path world=Path.of(args[0]).toRealPath(), mapping=Path.of(args[1]).toRealPath();long cents=Long.parseLong(args[2]);
         require(cents>=0,"Negative starting balance");var mode=TransactionCoordinator.Durability.valueOf(args[3]);
-        var ids=VerifiedIdentities.readTsv(mapping);
+        var ids=VerifiedIdentities.readTsvAllowEmpty(mapping);
         var level=TypedNbt.readCompressed(world.resolve("level.dat"));var levelData=TypedNbt.get(level,"Data");
         require(levelData!=null&&TypedNbt.get(levelData,"Player")==null,"Missing level data or embedded singleplayer profile");
         empty(world.resolve("playerdata"),true);empty(world.resolve("stats"),false);empty(world.resolve("advancements"),false);empty(world.resolve("utopia"),false);

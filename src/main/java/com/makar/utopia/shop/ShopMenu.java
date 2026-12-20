@@ -367,7 +367,7 @@ public final class ShopMenu extends AbstractContainerMenu {
                     var quote=sale.quote();
                     var icon=ShopCatalog.icon(trader.shop(), stack);
                     if (trader.shop()==Shop.Station.HILL && Delivery.portSale(owner,stack))
-                        icon.setHoverName(net.minecraft.network.chat.Component.literal("§6Порт • "+icon.getHoverName().getString()));
+                        icon.setHoverName(net.minecraft.network.chat.Component.translatable("shop.utopia.port_item",icon.getHoverName()).withStyle(net.minecraft.ChatFormatting.GOLD));
                     var row = new Row(slot, ++revision, icon,
                             stack.getCount(), quote.cents(), quote.gun(), quote.restriction(),sale.totals(),sale.stock(),sale.normal(),sale.capacity());
                     offers[slot] = new Offer(stack.copy(), sale, row);

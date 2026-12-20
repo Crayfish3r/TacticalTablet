@@ -109,6 +109,8 @@ final class ShopSnapshotCodec {
             if (stock<0 || stock>1_000_000 || normal<0 || capacity<normal || capacity>4096
                     || normal==0 && (stock!=0 || capacity!=0) || size<0 || size>Math.min(quantity,64)
                     || normal>0 && size>Math.max(0,capacity-stock)
+                    && (!com.makar.utopia.compat.FracturePointKevlar.plate(net.minecraftforge.registries.ForgeRegistries.ITEMS.getKey(icon.getItem()))
+                        || stock>capacity || size>2*(capacity-stock)+1)
                     || (restriction==ShopMenu.Result.NONE)!=(size>0)) throw new IllegalArgumentException("Invalid sale quote");
             var totals=new ArrayList<Long>(size);
             long previous=0;

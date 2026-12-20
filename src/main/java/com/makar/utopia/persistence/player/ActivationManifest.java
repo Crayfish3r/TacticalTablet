@@ -10,7 +10,12 @@ public record ActivationManifest(TransactionCoordinator.Durability durability, V
     public static final String MARKER="activation-063.json", MAPPING="identities.tsv";
     private static void require(boolean valid,String message)throws IOException{if(!valid)throw new IOException(message);}
     public static boolean present(Path world){return Files.exists(world.resolve("utopia").resolve(MARKER),LinkOption.NOFOLLOW_LINKS);}
+    /** Offline verification reads only committed identities; interrupted registration is recovered
+     * by the matching runtime under the coordinator lock, before admission. */
     public static ActivationManifest read(Path world)throws IOException{
+        var base=readBase(world);return new ActivationManifest(base.durability(),AutoRegistration.read(world,base.identities()));
+    }
+    public static ActivationManifest readBase(Path world)throws IOException{
         Path root=world.resolve("utopia");
         require(Files.isDirectory(root,LinkOption.NOFOLLOW_LINKS)&&root.toRealPath().equals(root.toAbsolutePath().normalize()),"Unsafe activation directory");
         var fields=StrictJson.object(StrictJson.parse(PlayerDataStore.read(root.resolve(MARKER),4096)));
@@ -18,7 +23,7 @@ public record ActivationManifest(TransactionCoordinator.Durability durability, V
         require(StrictJson.integer(fields.get("schema"))==1&&"NAME_JSON".equals(fields.get("authority"))&&Boolean.TRUE.equals(fields.get("launcherOnly")),"Invalid activation marker");
         byte[] mapping=PlayerDataStore.read(root.resolve(MAPPING),4*1024*1024);
         require(PlayerDataStore.hash(mapping).equals(StrictJson.string(fields.get("mappingSha256"))),"Identity export changed; re-enroll via stopped-world procedure");
-        try{return new ActivationManifest(TransactionCoordinator.Durability.valueOf(StrictJson.string(fields.get("durability"))),VerifiedIdentities.readTsv(root.resolve(MAPPING)));}
+        try{return new ActivationManifest(TransactionCoordinator.Durability.valueOf(StrictJson.string(fields.get("durability"))),VerifiedIdentities.readTsvAllowEmpty(root.resolve(MAPPING)));}
         catch(IllegalArgumentException ex){throw new IOException("Invalid activation durability",ex);}
     }
     /** Read only on a clean coordinator (after recovery). Missing existing inventory is a login

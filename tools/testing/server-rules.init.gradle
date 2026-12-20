@@ -3,6 +3,11 @@ beforeProject { project ->
         def banditProbe = project.providers.gradleProperty('banditProbe').isPresent()
         def probeSources = banditProbe ? 'tools/testing/bandits-src' : 'tools/testing/server-rules-src'
         project.sourceSets.main.java.srcDir(project.file(probeSources))
+        if (!banditProbe) {
+            project.tasks.named('compileJava', JavaCompile) {
+                source(project.file('tools/testing/EconomySnapshotProbe.java'))
+            }
+        }
         project.tasks.named('jar', Jar) {
             archiveClassifier.set(banditProbe ? 'bandit-probe' : 'server-rules-probe')
             destinationDirectory.set(project.file('dev-runs/server-rules'))

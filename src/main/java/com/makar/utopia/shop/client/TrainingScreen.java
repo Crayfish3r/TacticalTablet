@@ -32,7 +32,7 @@ public final class TrainingScreen extends AbstractContainerScreen<TrainingMenu> 
         view.focus = view.hover = null;
         canvas = new TrainingGraphics();
         input = new TrainingInput(view,layout,this::send);
-        renderer = new TrainingRenderer(canvas,layout,view,input,key -> Component.keybind(key).getString());
+        renderer = new TrainingRenderer(canvas,layout,view,input,TrainingScreen::binding);
     }
 
     @Override public void removed() {
@@ -47,13 +47,18 @@ public final class TrainingScreen extends AbstractContainerScreen<TrainingMenu> 
         ShopNetwork.choose(new Conversation.Selection(menu.containerId,menu.session(),view.data.revision(),action));
     }
 
+    private static String binding(String key) {
+        String text=Component.keybind(key).getString();
+        return text.equals(key) || !ProductDescription.readable(text)?Component.translatable("shop.utopia.unbound").getString():text;
+    }
+
     static Component withKeys(String text) {
         var result=Component.empty();
         var key=KEY.matcher(text);
         int start=0;
         while (key.find()) {
             result.append(text.substring(start,key.start()));
-            result.append(Component.keybind(key.group(1)).withStyle(net.minecraft.ChatFormatting.GOLD));
+            result.append(Component.literal(binding(key.group(1))).withStyle(net.minecraft.ChatFormatting.GOLD));
             start=key.end();
         }
         return result.append(text.substring(start));

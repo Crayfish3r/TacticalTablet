@@ -29,7 +29,8 @@ public final class PersistenceRuntime {
     private static volatile MinecraftServer server;
     private static volatile boolean named, poisoned;
     private static TransactionCoordinator.Durability durability;
-    private static volatile Map<UUID,String> admission=Map.of();
+    private record Admission(VerifiedIdentities known,Map<UUID,String> registered) {}
+    private static volatile Admission admission=new Admission(null,Map.of());
     // Only on server thread. Retain detached entities weakly until vanilla's logout save;
     // an unauthenticated or failed login may never overwrite a stored playerdata file.
     private static final Set<ServerPlayer> verified=Collections.newSetFromMap(new WeakHashMap<>());
@@ -38,25 +39,33 @@ public final class PersistenceRuntime {
     static void start(MinecraftServer s)throws IOException{
         Path world=s.getWorldPath(LevelResource.ROOT).toRealPath();
         if(!ActivationManifest.present(world)){LegacyWalletGuard.requireLegacyWorld(world);return;}
-        server=s;named=true;poisoned=false;admission=Map.of();verified.clear();
+        server=s;named=true;poisoned=false;admission=new Admission(null,Map.of());verified.clear();
         TransactionCoordinator c=null;
         try{
             if(!s.isDedicatedServer())throw new IOException("Named storage requires dedicated server in 06.3");
-            var manifest=ActivationManifest.read(world);durability=manifest.durability();c=new TransactionCoordinator(world,durability,false);
-            var recovered=c.recover();var allowed=manifest.validate(c);
+            var base=ActivationManifest.readBase(world);durability=base.durability();c=new TransactionCoordinator(world,durability,false);
+            var recovered=c.recover();var identities=c.recoverRegistrations(base.identities());
+            var manifest=new ActivationManifest(durability,identities);var allowed=manifest.validate(c);
             var backend=new PlayerWalletBackend(c,manifest.identities());var wallet=new Stage03Wallet(backend);
             // Admin intents are resolved before any profile can advance or any global store starts.
             int audit=wallet.administration().recoverAudit(new ProfileAdministration.Operator("Startup",4));
-            PlayerWallet.installJson(wallet);c=null;admission=allowed;
+            PlayerWallet.installJson(wallet);c=null;admission=new Admission(identities,allowed);
             Utopia.LOGGER.info("Utopia NAME_JSON active: {} admitted profiles, recovery={}, audit={}, durability={}",allowed.size(),recovered,audit,manifest.durability());
         }catch(IOException|RuntimeException ex){poisoned=true;if(c!=null)try{c.close();}catch(IOException close){ex.addSuppressed(close);}throw ex;}
     }
-    static void stopped(){admission=Map.of();verified.clear();server=null;durability=null;named=false;poisoned=false;}
+    static void stopped(){admission=new Admission(null,Map.of());verified.clear();server=null;durability=null;named=false;poisoned=false;}
     public static boolean active(){return named;}
     public static boolean poisoned(){return poisoned;}
     public static boolean usable(){return !named||!poisoned&&PlayerWallet.namedUsable();}
-    /** May be called on a login/network thread: immutable UUID/name map, no world or disk access. */
-    public static boolean permits(GameProfile profile){return !named||!poisoned&&profile!=null&&profile.getId()!=null&&Objects.equals(admission.get(profile.getId()),profile.getName());}
+    /** Pure network-thread check. NEW is only a provisional admission; the launcher/gateway
+     * authenticates before Minecraft login, and vanilla ban/whitelist checks still apply. */
+    public static boolean permits(GameProfile profile){
+        if(!named)return true;
+        if(poisoned||profile==null||profile.getId()==null)return false;
+        var a=admission;var verdict=AutoRegistration.classify(a.known(),profile.getId(),profile.getName());
+        return verdict==AutoRegistration.Verdict.NEW||verdict==AutoRegistration.Verdict.EXISTING&&Objects.equals(a.registered().get(profile.getId()),profile.getName());
+    }
+    static boolean registered(GameProfile profile){return !named||!poisoned&&profile!=null&&profile.getId()!=null&&Objects.equals(admission.registered().get(profile.getId()),profile.getName());}
     static void poison(Exception failure){
         if(!named)return;
         if(!poisoned){poisoned=true;Utopia.LOGGER.error("Utopia persistence failure: suppressing vanilla saves; stop and recover WAL/audit on a copy",failure);}
@@ -66,7 +75,7 @@ public final class PersistenceRuntime {
     @SubscribeEvent(priority=EventPriority.HIGHEST)
     public static void login(PlayerEvent.PlayerLoggedInEvent e){
         if(!named||!(e.getEntity() instanceof ServerPlayer p))return;
-        if(p instanceof FakePlayer||!permits(p.getGameProfile())||!PlayerWallet.login(p)){
+        if(p instanceof FakePlayer||!registered(p.getGameProfile())||!PlayerWallet.login(p)){
             p.connection.disconnect(Component.literal("Utopia: профиль не допущен или сохранение недоступно"));return;
         }
         verified.add(p);
@@ -81,6 +90,14 @@ public final class PersistenceRuntime {
         if(!PlayerWallet.namedUsable())return false;
         try{
             if(onlineLocator(p.getUUID()))throw new IOException("Previous player session still online");
+            if(!registered(p.getGameProfile())){
+                var old=admission;
+                if(AutoRegistration.classify(old.known(),p.getUUID(),p.getGameProfile().getName())!=AutoRegistration.Verdict.NEW)return false;
+                var identities=PlayerWallet.register(p.getUUID(),p.getGameProfile().getName(),Shop.STARTING_CENTS.get());
+                var allowed=new HashMap<>(old.registered());allowed.put(p.getUUID(),p.getGameProfile().getName());
+                admission=new Admission(identities,Map.copyOf(allowed));
+                Utopia.LOGGER.info("Utopia automatically enrolled {} ({})",p.getGameProfile().getName(),p.getUUID());
+            }
             var profile=PlayerWallet.offlineProfile(p.getUUID());
             ActivationManifest.requireBaseline(p.server.getWorldPath(LevelResource.ROOT).toRealPath(),profile,p.getUUID());return true;
         }catch(IOException|RuntimeException ex){PlayerWallet.requireKnownOutcome(ex);PlayerWallet.reportFailure("Named login preflight rejected: "+p.getGameProfile().getName(),ex);return false;}
@@ -101,7 +118,7 @@ public final class PersistenceRuntime {
         if(!named||!(player instanceof ServerPlayer p))return true;
         if(poisoned||p.server!=server)return false;
         if(!p.server.isSameThread()||!PlayerWallet.namedUsable()){poison(new IOException("Vanilla save outside idle coordinator"));return false;}
-        if(!verified.contains(p)||!permits(p.getGameProfile()))return false;
+        if(!verified.contains(p)||!registered(p.getGameProfile()))return false;
         var current=p.server.getPlayerList().getPlayer(p.getUUID());if(current!=null&&current!=p)return false;
         try{PlayerWallet.flushBoundary(p);return !poisoned;}catch(IOException|RuntimeException ex){poison(ex);return false;}
     }

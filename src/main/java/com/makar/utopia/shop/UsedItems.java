@@ -26,17 +26,30 @@ final class UsedItems {
         }
         return nbt;
     }
-    /** Only identical undamaged stackable food/ammo may be represented as physical counts. */
+    /** Compare complete single-unit images, including ForgeCaps, independently of bundle size. */
     static boolean requiresLot(ItemStack source,List<ShopCatalog.Product> offers) {
-        if (offers.isEmpty() || source.getMaxStackSize()<=1 || source.isDamaged() || source.hasCustomHoverName()) return true;
-        var category=offers.get(0).category();
-        if (category!=ShopMenu.Category.AMMO && category!=ShopMenu.Category.FOOD) return true;
+        if (offers.isEmpty() || source.isEmpty()) return true;
+        var product=offers.get(0);
+        // Input materials are consumed, even when individually named. They never enter resale.
+        if (product.plate() || product.buybackOnly()) return false;
+        if (product.category()==ShopMenu.Category.WEAPONS || source.getMaxDamage()>0 || source.isDamaged()
+                || source.hasCustomHoverName() || bound(source)) return true;
         var nbt=normalized(source,1);
         for (var offer:offers) {
             var standard=templates.computeIfAbsent(offer,p->normalized(p.newStack(),1));
             if (!nbt.equals(standard)) return true;
         }
         return false;
+    }
+    /** During conversion only the native wear value may differ from a fresh plate. */
+    static boolean recoverablePlate(ItemStack source,ShopCatalog.Product product) {
+        var image=normalized(source,1);
+        var tag=image.getCompound("tag");
+        if (tag.contains("PlateDurability")) {
+            tag.remove("PlateDurability");
+            if (tag.isEmpty()) image.remove("tag");
+        }
+        return image.equals(normalized(product.newStack(),1));
     }
     static boolean preservesRemainder(ItemStack source,ItemStack rest,int count) {
         if (count==0) return rest.isEmpty();

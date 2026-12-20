@@ -18,10 +18,10 @@ import java.net.SocketAddress;
 abstract class NamedLoginMixin {
     @Group(name="utopiaNamedLogin",min=1,max=1)
     @Inject(method="canPlayerLogin(Ljava/net/SocketAddress;Lcom/mojang/authlib/GameProfile;)Lnet/minecraft/network/chat/Component;",at=@At("HEAD"),cancellable=true,require=0)
-    private void utopia$loginDev(SocketAddress address,GameProfile profile,CallbackInfoReturnable<Component> cir){if(!PersistenceRuntime.permits(profile))cir.setReturnValue(Component.literal("Utopia: профиль не зарегистрирован"));}
+    private void utopia$loginDev(SocketAddress address,GameProfile profile,CallbackInfoReturnable<Component> cir){if(!PersistenceRuntime.permits(profile))cir.setReturnValue(Component.literal("Utopia: конфликт имени или идентификатора"));}
     @Group(name="utopiaNamedLogin",min=1,max=1)
     @Inject(method="m_6418_(Ljava/net/SocketAddress;Lcom/mojang/authlib/GameProfile;)Lnet/minecraft/network/chat/Component;",at=@At("HEAD"),cancellable=true,require=0)
-    private void utopia$loginSrg(SocketAddress address,GameProfile profile,CallbackInfoReturnable<Component> cir){if(!PersistenceRuntime.permits(profile))cir.setReturnValue(Component.literal("Utopia: профиль не зарегистрирован"));}
+    private void utopia$loginSrg(SocketAddress address,GameProfile profile,CallbackInfoReturnable<Component> cir){if(!PersistenceRuntime.permits(profile))cir.setReturnValue(Component.literal("Utopia: конфликт имени или идентификатора"));}
     @Group(name="utopiaNamedPlace",min=1,max=1)
     @Inject(method="placeNewPlayer(Lnet/minecraft/network/Connection;Lnet/minecraft/server/level/ServerPlayer;)V",at=@At("HEAD"),cancellable=true,require=0)
     private void utopia$placeDev(Connection connection,ServerPlayer p,CallbackInfo ci){if(!PersistenceRuntime.beforePlace(p)){connection.disconnect(Component.literal("Utopia: профиль или сохранение недоступны"));ci.cancel();}}

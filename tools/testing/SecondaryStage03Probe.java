@@ -13,6 +13,22 @@ public final class SecondaryStage03Probe {
         return new UsedStock.Lot(sku,n,Base64.getEncoder().encodeToString(new byte[]{1,2,(byte)payload}),123456L,ready);
     }
     public static void main(String[] args) {
+        String plate="HILL/packengine:fracturepoint_ceramic_plate_level_iv/";
+        for (int r=0;r<=1;r++) for (int free=0;free<=8;free++) for (int n=1;n<=64;n++) {
+            var orders=new HashMap<String,Long>();
+            if (r==1) PlateStock.recycle(orders,plate,1);
+            var candidate=new HashMap<>(orders);
+            int made=PlateStock.recycle(candidate,plate,n);
+            int tail=PlateStock.remainder(candidate,plate);
+            check(2*made+tail==n+r && tail<2,"plate conservation");
+            check(PlateStock.remainder(orders,plate)==r,"candidate rollback");
+            check(PlateStock.extra(n,r)==made+tail-r,"quote occupancy");
+            check((n<=PlateStock.room(8-free,8,r))==(made+tail-r<=free),"plate capacity");
+            PlateStock.validate(candidate);
+        }
+        reject(()->PlateStock.validate(Map.of("platePair/"+plate,2L)));
+        reject(()->PlateStock.validate(Map.of("platePair/"+SKU,1L)));
+        check(PlateStock.room(10,9,1)==0,"overfull stock");
         var lots=new HashMap<String,UsedStock.Lot>(); var pending=new HashMap<String,Integer>(); var shelf=new HashMap<String,Integer>();
         shelf.put(SKU,5); pending.put(SKU,2);
         var a=lot(SKU,2,false,12); check(UsedStock.add(lots,id(1),a),"accept");

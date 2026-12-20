@@ -81,6 +81,7 @@ final class Stage03Wallet {
         if(cached==null||cached.revision()!=profile.revision()){cached=new Decoded(profile.revision(),decode(profile));decoded.put(s,cached);}
         return cached.journal().copy();
     }
+    VerifiedIdentities register(UUID locator,String name,long cents)throws IOException{return backend.register(locator,name,cents);}
     VerifiedIdentities identities()throws IOException{return backend.identities();}
     byte[] namedImage(TransactionCoordinator.Store store)throws IOException{return backend.namedImage(store);}
     void namedCheckpoint(TransactionCoordinator.Store store,byte[] image)throws IOException{backend.namedCheckpoint(store,image);}
