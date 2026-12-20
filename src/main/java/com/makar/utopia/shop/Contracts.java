@@ -15,6 +15,9 @@ import net.minecraftforge.common.util.FakePlayer;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.server.ServerStartingEvent;
+import net.minecraftforge.event.server.ServerAboutToStartEvent;
+import com.makar.utopia.persistence.player.LegacyWalletGuard;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -67,6 +70,20 @@ public final class Contracts {
 
     private Contracts() {}
 
+    // Before loading the legacy global stores. Do not initialize a competing NBT wallet
+    // against a detached migration candidate or a partially activated world.
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void guardWalletWorld(ServerAboutToStartEvent e) {
+        try { LegacyWalletGuard.requireLegacyWorld(e.getServer().getWorldPath(LevelResource.ROOT)); }
+        catch (java.io.IOException ex) { throw new IllegalStateException("Utopia persistence startup refused",ex); }
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void cloneWallet(PlayerEvent.Clone e) {
+        if (e.getOriginal() instanceof ServerPlayer original && e.getEntity() instanceof ServerPlayer replacement)
+            PlayerWallet.replacePlayer(original,replacement);
+    }
+
     @SubscribeEvent
     public static void start(ServerStartingEvent e) {
         sites=ContractConfig.sites(e.getServer());
@@ -84,22 +101,26 @@ public final class Contracts {
 
     @SubscribeEvent
     public static void stop(ServerStoppedEvent e) {
-        StoryRework.stop();
-        Antennas.stop();
-        Market.stop();
-        FieldWork.clear();
-        RefugeeQuest.stop();
-        sessions.clear();
-        book = null;
+        try {
+            StoryRework.stop();
+            Antennas.stop();
+            Market.stop();
+            FieldWork.clear();
+            RefugeeQuest.stop();
+            sessions.clear();
+            book = null;
+        } finally { PlayerWallet.stop(); }
     }
 
     @SubscribeEvent
     public static void logout(PlayerEvent.PlayerLoggedOutEvent e) {
         if (e.getEntity() instanceof ServerPlayer p) {
-            sessions.remove(p.getUUID());
-            RefugeeQuest.logout(p);
-            StoryRework.leave(p);
-            FieldWork.leave(p);
+            try {
+                sessions.remove(p.getUUID());
+                RefugeeQuest.logout(p);
+                StoryRework.leave(p);
+                FieldWork.leave(p);
+            } finally { PlayerWallet.logout(p); }
         }
     }
 
@@ -107,26 +128,35 @@ public final class Contracts {
     public static void login(PlayerEvent.PlayerLoggedInEvent e) {
         if (e.getEntity() instanceof ServerPlayer p && !(p instanceof FakePlayer) && book != null) {
             long now=System.currentTimeMillis();
-            if (!PlayerWallet.initialize(p) || !Delivery.migrate(p) || !startSchedule(p,now)
-                    || !FieldWork.migrate(p,now) || !ContractAttempt.migrate(p)) {
-                p.sendSystemMessage(Component.literal("Не удалось сохранить журнал. Перезайдите после проверки диска."));
-                return;
+            boolean admitted=false;
+            try {
+                if (!PlayerWallet.login(p) || !Delivery.migrate(p) || !startSchedule(p,now)
+                        || !FieldWork.migrate(p,now) || !ContractAttempt.migrate(p)) {
+                    p.sendSystemMessage(Component.literal("Не удалось сохранить журнал. Перезайдите после проверки диска."));
+                    return;
+                }
+                if (!PlayerWallet.retireTablet(p)) p.sendSystemMessage(Component.literal("Не удалось убрать старый планшет. Предмет сохранён."));
+                sessions.put(p.getUUID(), new Session());
+                FieldWork.join(p);
+                Waypoints.sync(p);
+                if (!BodyanJobs.settlePenalty(p,now)) sessions.get(p.getUUID()).retryPenaltyAt=now+10000;
+                if (!BodyanJobs.migrateStocks(p,PlayerWallet.journal(p))) sessions.get(p.getUUID()).retryStocksAt=now+10000;
+                var stage=Delivery.stage(PlayerWallet.journal(p));
+                if (settleExpired(p,now)==Settlement.UNCHANGED)
+                    sync(p,stage==DeliveryRules.Stage.INTRO ? "Холм • Загляни к Бодяну за работой. ПКМ — разговор, Shift + ПКМ — магазин" : "");
+                admitted=true;
+            } finally {
+                if (!admitted && PlayerWallet.jsonActive()) {
+                    sessions.remove(p.getUUID());
+                    PlayerWallet.logout(p);
+                }
             }
-            if (!PlayerWallet.retireTablet(p)) p.sendSystemMessage(Component.literal("Не удалось убрать старый планшет. Предмет сохранён."));
-            sessions.put(p.getUUID(), new Session());
-            FieldWork.join(p);
-            Waypoints.sync(p);
-            if (!BodyanJobs.settlePenalty(p,now)) sessions.get(p.getUUID()).retryPenaltyAt=now+10000;
-            if (!BodyanJobs.migrateStocks(p,PlayerWallet.journal(p))) sessions.get(p.getUUID()).retryStocksAt=now+10000;
-            var stage=Delivery.stage(PlayerWallet.journal(p));
-            if (settleExpired(p,now)==Settlement.UNCHANGED)
-                sync(p,stage==DeliveryRules.Stage.INTRO ? "Холм • Загляни к Бодяну за работой. ПКМ — разговор, Shift + ПКМ — магазин" : "");
         }
     }
 
     static boolean eligible(ServerPlayer p) {
         return book != null && sessions.containsKey(p.getUUID()) && p.isAlive() && !p.isSpectator()
-                && CityBoundaries.isLesetsk(p.serverLevel());
+                && PlayerWallet.jsonSessionReady(p) && CityBoundaries.isLesetsk(p.serverLevel());
     }
 
     static void npeHint(ServerPlayer p,String message) {

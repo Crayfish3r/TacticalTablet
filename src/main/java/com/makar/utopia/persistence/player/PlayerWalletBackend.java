@@ -3,33 +3,61 @@ package com.makar.utopia.persistence.player;
 import java.io.IOException;
 import java.util.*;
 
-/** Name-keyed backend for the PlayerWallet facade. The lifecycle must supply verified launcher bindings.
- * No direct PlayerDataStore writes, implicit creation, or live registration. */
+/** Name-keyed backend. The verified mapping locates vanilla files; it is not the profile key.
+ * One server-thread session per canonical nickname; snapshots advance only after commit. */
 public final class PlayerWalletBackend {
     private final TransactionCoordinator coordinator;
     private final VerifiedIdentities identities;
     private final Thread owner=Thread.currentThread();
     private final Map<String,Session> sessions=new HashMap<>();
+    private boolean closed;
     public static final class Session {
         private final VerifiedIdentities.Binding binding;
-        private Session(VerifiedIdentities.Binding binding){this.binding=binding;}
+        private PlayerProfile current;
+        private Session(VerifiedIdentities.Binding binding,PlayerProfile current){this.binding=binding;this.current=current;}
         public Nickname nickname(){return binding.nickname();}
         public UUID vanillaId(){return binding.vanillaId();}
     }
     public PlayerWalletBackend(TransactionCoordinator coordinator,VerifiedIdentities identities){this.coordinator=Objects.requireNonNull(coordinator);this.identities=Objects.requireNonNull(identities);}
-    private void thread()throws IOException{if(Thread.currentThread()!=owner)throw new IOException("Wrong server thread");}
+    private void thread()throws IOException{if(closed||Thread.currentThread()!=owner)throw new IOException("Closed wallet backend or wrong server thread");}
     public Session attach(UUID serverId,String serverName)throws IOException{
         thread();var b=identities.verifySession(serverId,serverName);if(sessions.containsKey(b.nickname().key()))throw new IOException("Duplicate online nickname");
-        var profile=load(b.nickname());if(!profile.username().equals(b.nickname()))throw new IOException("Canonical profile differs");
-        var session=new Session(b);sessions.put(b.nickname().key(),session);return session;
+        var profile=load(b.nickname());
+        var session=new Session(b,profile);sessions.put(b.nickname().key(),session);return session;
     }
-    public void detach(Session session)throws IOException{check(session);sessions.remove(session.nickname().key());}
+    public void detach(Session session)throws IOException{
+        check(session);sessions.remove(session.nickname().key());
+        coordinator.unloadProfile(session.nickname());
+    }
     private void check(Session session)throws IOException{thread();if(session==null||sessions.get(session.nickname().key())!=session)throw new IOException("Inactive/stale session");}
     public boolean online(Nickname name)throws IOException{thread();return sessions.containsKey(name.key());}
-    public PlayerProfile load(Nickname name)throws IOException{thread();var b=identities.byName(name);var p=coordinator.load(b.nickname());if(!p.username().equals(b.nickname()))throw new IOException("Canonical profile differs");NamedOwnership.validateProfile(p);var contacts=TypedNbt.get(p.journal(),"contacts");if(contacts!=null)for(String key:TypedNbt.children(contacts).keySet())if(!identities.keys().contains(key))throw new IOException("Unresolved contact identity: "+key);return p;}
-    public PlayerProfile snapshot(Session session)throws IOException{check(session);return load(session.nickname());}
+    private PlayerProfile validated(Nickname name,PlayerProfile p)throws IOException{
+        if(!p.username().equals(name))throw new IOException("Canonical profile differs");
+        NamedOwnership.validateProfile(p);var contacts=TypedNbt.get(p.journal(),"contacts");
+        if(contacts!=null)for(String key:TypedNbt.children(contacts).keySet())if(!identities.keys().contains(key))throw new IOException("Unresolved contact identity: "+key);
+        return p;
+    }
+    public PlayerProfile load(Nickname name)throws IOException{
+        thread();var b=identities.byName(name);var s=sessions.get(b.nickname().key());
+        if(s!=null)return snapshot(s);
+        // Offline reads and reconnect must not reuse a cache from an older session.
+        coordinator.unloadProfile(b.nickname());
+        try{return validated(b.nickname(),coordinator.load(b.nickname()));}
+        finally{coordinator.unloadProfile(b.nickname());}
+    }
+    public PlayerProfile snapshot(Session session)throws IOException{check(session);coordinator.checkCachedRead();return session.current;}
     public long balance(Session session)throws IOException{return snapshot(session).balanceCents();}
     public TypedNbt.Tag journal(Session session)throws IOException{return snapshot(session).journal();}
+    /** Login-only check; no I/O on ordinary balance/journal/receipt reads. No recreation of a missing .dat. */
+    public void verifyVanilla(Session session,UUID liveReceipt)throws IOException{
+        check(session);byte[] image=coordinator.vanillaImage(session.vanillaId());
+        if(!Objects.equals(liveReceipt,InventoryReceipt.read(image,session.vanillaId())))throw new IOException("Live/vanilla inventory receipt mismatch");
+        var root=InventoryReceipt.compressed(image);var forge=TypedNbt.get(root,"ForgeData");
+        if(forge==null)return;
+        for(String key:PlayerProfile.BOUNDARY_KEYS)if(TypedNbt.get(forge,key)!=null)throw new IOException("Legacy boundary data still present: "+key);
+        var persisted=TypedNbt.get(forge,"PlayerPersisted");
+        if(persisted!=null)for(String key:List.of("UtopiaWalletCents","UtopiaContracts","UtopiaMarketTxn"))if(TypedNbt.get(persisted,key)!=null)throw new IOException("Legacy wallet still present: "+key);
+    }
     public PlayerProfile next(PlayerProfile old,long cents,TypedNbt.Tag journal,UUID txn,Set<TransactionCoordinator.Store> stores)throws IOException{
         thread();if(old.revision()==Long.MAX_VALUE||cents<0||txn==null)throw new IOException("Invalid wallet transition");
         var j=new LinkedHashMap<>(TypedNbt.children(journal));
@@ -40,11 +68,20 @@ public final class PlayerWalletBackend {
     }
     static TypedNbt.Tag uuidTag(UUID id){long a=id.getMostSignificantBits(),b=id.getLeastSignificantBits();return new TypedNbt.Tag(11,List.of((int)(a>>>32),(int)a,(int)(b>>>32),(int)b));}
     public TransactionCoordinator.Outcome commit(Session session,UUID txn,UUID prior,PlayerProfile expected,PlayerProfile next,byte[] vanilla,Map<TransactionCoordinator.Store,byte[]> globals,TransactionCoordinator.LivePublication publish)throws IOException{
-        check(session);if(!expected.username().equals(session.nickname())||!snapshot(session).equals(expected))throw new IOException("Stale/wrong session snapshot");return commitBound(session.binding,txn,prior,expected,next,vanilla,globals,publish);
+        check(session);if(!expected.username().equals(session.nickname())||!snapshot(session).equals(expected))throw new IOException("Stale/wrong session snapshot");
+        // Freeze before prepare; cache publication after COMMITTED cannot itself require disk I/O.
+        var frozen=PlayerProfile.decode(next.encode());
+        var result=commitCandidate(session.binding,txn,prior,expected,frozen,vanilla,globals,publish);
+        if(result==TransactionCoordinator.Outcome.COMMITTED)session.current=frozen;
+        return result;
     }
     TransactionCoordinator.Outcome commitBound(VerifiedIdentities.Binding binding,UUID txn,UUID prior,PlayerProfile expected,PlayerProfile next,byte[] vanilla,Map<TransactionCoordinator.Store,byte[]> globals,TransactionCoordinator.LivePublication publish)throws IOException{
+        thread();if(online(binding.nickname()))throw new IOException("Online profile requires live session commit");
+        return commitCandidate(binding,txn,prior,expected,next,vanilla,globals,publish);
+    }
+    private TransactionCoordinator.Outcome commitCandidate(VerifiedIdentities.Binding binding,UUID txn,UUID prior,PlayerProfile expected,PlayerProfile next,byte[] vanilla,Map<TransactionCoordinator.Store,byte[]> globals,TransactionCoordinator.LivePublication publish)throws IOException{
         thread();if(!identities.byName(binding.nickname()).equals(binding)||!binding.nickname().equals(expected.username()))throw new IOException("Wrong identity binding");
-        NamedOwnership.validateProfile(next);var contacts=TypedNbt.get(next.journal(),"contacts");if(contacts!=null)for(String key:TypedNbt.children(contacts).keySet())if(!identities.keys().contains(key))throw new IOException("Unresolved contact identity: "+key);
+        validated(binding.nickname(),next);
         if(globals.containsKey(TransactionCoordinator.Store.MARKET)&&!NamedOwnership.namedMarket(globals.get(TransactionCoordinator.Store.MARKET)))throw new IOException("Legacy market image forbidden");
         if(globals.containsKey(TransactionCoordinator.Store.SAFES)&&NamedOwnership.safeVersion(globals.get(TransactionCoordinator.Store.SAFES))!=3)throw new IOException("Legacy safe image forbidden");
         if(globals.containsKey(TransactionCoordinator.Store.ANTENNAS)&&NamedOwnership.antennaVersion(globals.get(TransactionCoordinator.Store.ANTENNAS))!=2)throw new IOException("Legacy antenna image forbidden");
@@ -52,4 +89,6 @@ public final class PlayerWalletBackend {
     }
     VerifiedIdentities.Binding offline(Nickname name)throws IOException{thread();if(online(name))throw new IOException("Online profile requires live transaction adapter");return identities.byName(name);}
     TransactionCoordinator coordinator(){return coordinator;}
+    /** Called by the eventual server owner. Never recover, commit or save at shutdown. */
+    public void close()throws IOException{thread();closed=true;sessions.clear();coordinator.close();}
 }

@@ -52,6 +52,7 @@ final class TransactionService {
     // Menu, wallet-only or migration writes. These callers own their notification lifecycle.
     static Result commit(ServerPlayer player,Map<Integer,ItemStack> changes,long cents,
                          CompoundTag journal,Market.Change trade) {
+        if (PlayerWallet.jsonActive()) throw new IllegalStateException("06.2 unified transaction routing is not installed");
         return Market.commit(player,changes,cents,journal,trade,List.of(),null);
     }
 
@@ -88,6 +89,7 @@ final class TransactionService {
 
     static Result progress(ServerPlayer player,CompoundTag journal,InventoryPlan plan,long cents,String notice,
                            List<Shop.Station> missed,Antennas.Change change,Shop.Station supply) {
+        if (PlayerWallet.jsonActive()) throw new IllegalStateException("06.2 unified transaction routing is not installed");
         if (cents<0) return Result.BALANCE_LIMIT;
         var oldLease=Market.port();
         var oldPressure=Market.pressure();

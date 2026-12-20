@@ -31,7 +31,7 @@ public final class TransactionCoordinator implements AutoCloseable {
     private final Durability durability;
     private final Failpoint failpoint;
     private final Thread owner=Thread.currentThread();
-    private boolean closed, blocked;
+    private boolean closed, blocked, cacheReadable;
     private record Entry(FileKind kind,String before,byte[] after) {}
     private record Pending(UUID tx,Nickname username,UUID vanillaId,UUID prior,String beforeVanilla,
                            String afterVanilla,long oldRevision,List<Entry> entries) {}
@@ -57,7 +57,7 @@ public final class TransactionCoordinator implements AutoCloseable {
                 Files.createDirectory(transactions); dir(transactions); forceDirectory(root);
                 write(wal,encode(null),false);
             }
-            dir(transactions); readWal();
+            dir(transactions); cacheReadable=readWal()==null;
         } catch(IOException|RuntimeException ex) { try { profiles.close(); } catch(IOException e) { ex.addSuppressed(e); } throw ex; }
     }
     private void check() throws IOException {
@@ -109,7 +109,17 @@ public final class TransactionCoordinator implements AutoCloseable {
     }
     private Path vanillaFile(UUID id) { return vanilla.resolve(id+".dat"); }
     private Pending readWal() throws IOException { return decode(read(wal,WAL_LIMIT)); }
-    private void idle() throws IOException { check(); require(readWal()==null,"Pending transaction: recovery required before access"); }
+    private void idle() throws IOException {
+        if(Thread.currentThread()==owner)cacheReadable=false;
+        check();require(readWal()==null,"Pending transaction: recovery required before access");cacheReadable=true;
+    }
+    /** RAM-only read guard, valid only with the exclusive coordinator and no external writer.
+     * Startup/commit/recovery still verify WAL and all relevant files on disk. */
+    void checkCachedRead() throws IOException {
+        if(closed||blocked||!cacheReadable||Thread.currentThread()!=owner)
+            throw new IOException("Cached profile unavailable: coordinator not idle");
+    }
+    void unloadProfile(Nickname name) throws IOException { profiles.unload(name); }
     public PlayerProfile load(Nickname name) throws IOException { idle(); return profiles.load(name); }
 
     /** Read a verified stable market image while the WAL is empty. */
@@ -224,13 +234,13 @@ public final class TransactionCoordinator implements AutoCloseable {
         // Fail early on unsupported strict fsync; no inventory changes or live mutation here.
         for(Path p:List.of(world,root,players,backups,data,vanilla,transactions)) forceDirectory(p);
         // Single writer, no autosave or gameplay interleaving from here to RAM publication by caller.
-        blocked=true;
+        blocked=true;cacheReadable=false;
         write(wal,intent,true);
         verifyBefore(pending);
         write(vanillaFile(vanillaId),vanillaAfter,true); // COMMIT POINT: receipt + exact inventory image
         Outcome result=resolve(pending,publication);
         require(result==Outcome.COMMITTED,"Inventory commit did not select next");
-        blocked=false;
+        blocked=false;cacheReadable=true;
         return result;
     }
     private static byte[] copy(Map<Store,byte[]> images,Store store,int limit) throws IOException {
@@ -251,8 +261,9 @@ public final class TransactionCoordinator implements AutoCloseable {
     /** Must be called on startup before any vanilla login/save or legacy store recovery.
      * Never invoke on the failed live instance. Missing playerdata while pending blocks recovery. */
     public Outcome recover() throws IOException {
-        check(); Pending p=readWal(); if(p==null) return Outcome.NONE;
-        blocked=true; Outcome out=resolve(p,()->{}); blocked=false; return out;
+        if(Thread.currentThread()==owner)cacheReadable=false;
+        check(); Pending p=readWal(); if(p==null) { cacheReadable=true;return Outcome.NONE; }
+        blocked=true; Outcome out=resolve(p,()->{}); blocked=false;cacheReadable=true;return out;
     }
     private Outcome resolve(Pending p,LivePublication publication) throws IOException {
         byte[] inventory=read(vanillaFile(p.vanillaId),TypedNbt.MAX_BYTES);

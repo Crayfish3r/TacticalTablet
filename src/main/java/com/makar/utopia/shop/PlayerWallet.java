@@ -4,6 +4,9 @@ import com.makar.utopia.shop.TransactionService.Result;
 import com.makar.utopia.Performance;
 import com.makar.utopia.Utopia;
 import com.makar.utopia.persistence.DurableFiles;
+import com.makar.utopia.persistence.player.InventoryReceipt;
+import com.makar.utopia.persistence.player.PlayerProfile;
+import com.makar.utopia.persistence.player.TransactionCoordinator;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtUtils;
@@ -20,12 +23,74 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
-/** The wallet and the changed inventory are published as one vanilla player save. */
+/** Compatibility facade: legacy NBT is still the active authority in 06.1.
+ * JSON reads/lifecycle and the unified commit bridge are prepared, not enabled. */
 final class PlayerWallet {
     private static final String CENTS = "UtopiaWalletCents";
     static final String TX = "UtopiaMarketTxn";
     private static long nextLog;
     private static boolean saving;
+    private static Stage03Wallet json;
+
+    /** The ONLY future binding point. No caller in 06.1. Must remain uncalled until
+     * 06.2 routes all stores and 06.3 establishes verified startup/recovery and fail-stop. */
+    static void installJson(Stage03Wallet wallet) {
+        if (json != null) throw new IllegalStateException("JSON wallet already installed");
+        json=java.util.Objects.requireNonNull(wallet);
+    }
+
+    static boolean jsonActive() { return json != null; }
+    static boolean jsonSessionReady(ServerPlayer player) { return json==null || ready(player); }
+
+    static boolean login(ServerPlayer player) {
+        if (json==null) return initialize(player);
+        try {
+            if (!json.attached(player)) json.attach(player);
+            json.snapshot(player);
+            return true;
+        } catch (IOException | RuntimeException ex) {
+            reportFailure("Cannot attach JSON wallet for "+player.getGameProfile().getName(),ex);
+            return false;
+        }
+    }
+
+    static void logout(ServerPlayer player) {
+        if (json==null) return;
+        try { json.detach(player); }
+        catch (IOException ex) { reportFailure("Cannot detach JSON wallet",ex); }
+    }
+
+    static void replacePlayer(ServerPlayer oldPlayer,ServerPlayer newPlayer) {
+        if (json==null) return;
+        try { json.transfer(oldPlayer,newPlayer); }
+        catch (IOException ex) { throw new IllegalStateException("JSON wallet clone failed; no legacy fallback",ex); }
+    }
+
+    static void stop() {
+        if (json==null) return;
+        var previous=json;json=null;
+        try { previous.close(); }
+        catch (IOException ex) { reportFailure("Cannot close JSON wallet",ex); }
+    }
+
+    private static IllegalStateException unavailable(IOException ex) {
+        return new IllegalStateException("JSON wallet unavailable; no legacy fallback",ex);
+    }
+
+    static PlayerProfile jsonSnapshot(ServerPlayer player) throws IOException {
+        if (json==null) throw new IOException("JSON wallet not installed");
+        return json.snapshot(player);
+    }
+
+    /** Entry point for the future unified domain transaction. Never route a legacy
+     * Market/Antennas/Safes prepared write through this method or swallow its exception. */
+    static TransactionCoordinator.Outcome commitJson(ServerPlayer player,PlayerProfile expected,
+            Map<Integer,ItemStack> changes,long cents,CompoundTag journal,UUID txn,
+            Map<TransactionCoordinator.Store,byte[]> globals,
+            TransactionCoordinator.LivePublication installStores) throws IOException {
+        if (json==null) throw new IOException("JSON wallet not installed");
+        return json.commit(player,expected,cents,journal==null?json.journal(player):journal,txn,changes,globals,installStores);
+    }
 
     private PlayerWallet() { }
 
@@ -41,9 +106,14 @@ final class PlayerWallet {
     }
 
     private static boolean valid(CompoundTag data) {
+        if (data.contains(InventoryReceipt.KEY)) return false;
         if (data.contains(TX) && !data.hasUUID(TX)) return false;
         if (data.contains("UtopiaContracts") && !data.contains("UtopiaContracts",Tag.TAG_COMPOUND)) return false;
-        var journal = data.getCompound("UtopiaContracts");
+        return data.contains(CENTS, Tag.TAG_LONG) && data.getLong(CENTS) >= 0
+                && validJournal(data.getCompound("UtopiaContracts"));
+    }
+
+    static boolean validJournal(CompoundTag journal) {
         if (journal.contains(Delivery.KEY)) {
             try { DeliveryRules.Stage.valueOf(journal.getString(Delivery.KEY)); }
             catch (IllegalArgumentException ex) { return false; }
@@ -54,7 +124,7 @@ final class PlayerWallet {
         for (String id : active.getAllKeys()) if (!active.contains(id,Tag.TAG_COMPOUND)) return false;
         for (String key : journal.getAllKeys())
             if (key.startsWith("rep_") && !journal.contains(key,Tag.TAG_INT)) return false;
-        return data.contains(CENTS, Tag.TAG_LONG) && data.getLong(CENTS) >= 0;
+        return true;
     }
 
     static CompoundTag readWallet(Path dir, UUID id) throws IOException {
@@ -89,15 +159,27 @@ final class PlayerWallet {
     }
 
     static UUID token(ServerPlayer player) {
+        if (json!=null) {
+            try { return json.snapshot(player).marketReceipt(); }
+            catch (IOException ex) { throw unavailable(ex); }
+        }
         var data = persisted(player);
         return data.hasUUID(TX) ? data.getUUID(TX) : null;
     }
 
     static boolean ready(ServerPlayer player) {
+        if (json!=null) {
+            try { json.snapshot(player);return true; }
+            catch (IOException ex) { return false; }
+        }
         return !saving && valid(persisted(player));
     }
 
     static long balance(ServerPlayer player) {
+        if (json!=null) {
+            try { return json.balance(player); }
+            catch (IOException ex) { throw unavailable(ex); }
+        }
         return persisted(player).getLong(CENTS);
     }
 
@@ -121,12 +203,15 @@ final class PlayerWallet {
     }
 
     static boolean initialize(ServerPlayer player) {
+        // Attach only via the authenticated login lifecycle, never from a gameplay call.
+        if (json!=null) return ready(player);
         if (saving || !Market.consistent(player)) return false;
         var forgeData = player.getPersistentData();
         Tag previous = forgeData.get(Player.PERSISTED_NBT_TAG);
         var data = persisted(player);
         if ((previous != null && !(previous instanceof CompoundTag))
-                || data.contains(CENTS) || data.contains(TX) || data.contains("UtopiaContracts")) {
+                || data.contains(CENTS) || data.contains(TX) || data.contains("UtopiaContracts")
+                || data.contains(InventoryReceipt.KEY)) {
             if (valid(data)) return true;
             reportFailure("Invalid Utopia wallet for player "+player.getUUID(), new IOException("Malformed wallet"));
             return false;
@@ -149,6 +234,10 @@ final class PlayerWallet {
     }
 
     static CompoundTag journal(ServerPlayer player) {
+        if (json!=null) {
+            try { return json.journal(player); }
+            catch (IOException ex) { throw unavailable(ex); }
+        }
         return persisted(player).getCompound("UtopiaContracts");
     }
 
@@ -157,6 +246,7 @@ final class PlayerWallet {
     }
 
     static Result persist(ServerPlayer player, Map<Integer, ItemStack> changes, long balance, CompoundTag journal,java.util.UUID tx) {
+        if (json!=null) throw new IllegalStateException("Legacy persist is forbidden for JSON authority");
         if (balance < 0 || !ready(player)) return Result.INVALID_DATA;
         var data = persisted(player);
         // Keep the rollback snapshot untouched without copying a journal about to be replaced.

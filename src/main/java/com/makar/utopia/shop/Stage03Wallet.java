@@ -12,45 +12,94 @@ import java.io.*;
 import java.util.*;
 import java.util.zip.GZIPOutputStream;
 
-/** JSON-backed alternative to PlayerWallet, deliberately not installed in the legacy facade.
- * Stage 04 must install session lifecycle, fail-stop, named runtime stores and world reconciliation. */
+/** JSON implementation of the PlayerWallet facade. Stage 06.1 is not an activation point.
+ * Identity maps bind the current entity object, not durable ownership, to a name session. */
 final class Stage03Wallet {
     private final PlayerWalletBackend backend;
+    private record Decoded(long revision,CompoundTag journal) {}
     private final Map<ServerPlayer,PlayerWalletBackend.Session> sessions=new IdentityHashMap<>();
+    private final Map<PlayerWalletBackend.Session,Decoded> decoded=new IdentityHashMap<>();
     Stage03Wallet(PlayerWalletBackend backend){this.backend=Objects.requireNonNull(backend);}
     private static void thread(ServerPlayer p)throws IOException{if(!p.server.isSameThread())throw new IOException("Wrong server thread");}
-    void attach(ServerPlayer p)throws IOException{thread(p);if(sessions.containsKey(p))throw new IOException("Player already attached");sessions.put(p,backend.attach(p.getUUID(),p.getGameProfile().getName()));}
-    void detach(ServerPlayer p)throws IOException{var s=session(p);backend.detach(s);sessions.remove(p);}
-    private PlayerWalletBackend.Session session(ServerPlayer p)throws IOException{thread(p);var s=sessions.get(p);if(s==null||!p.getUUID().equals(s.vanillaId())||!p.getGameProfile().getName().equals(s.nickname().spelling()))throw new IOException("Missing verified player session");return s;}
+    private static CompoundTag persisted(ServerPlayer p)throws IOException{
+        var forge=p.getPersistentData();
+        if(forge.contains(Player.PERSISTED_NBT_TAG)&&!forge.contains(Player.PERSISTED_NBT_TAG,Tag.TAG_COMPOUND))throw new IOException("Malformed PlayerPersisted");
+        var data=forge.getCompound(Player.PERSISTED_NBT_TAG);
+        for(String key:List.of("UtopiaWalletCents","UtopiaContracts",PlayerWallet.TX))if(data.contains(key))throw new IOException("Legacy wallet still present: "+key);
+        for(String key:List.of("utopiaPvpVisit","utopiaPendingHillSpawn","utopiaPendingDeathKit"))if(forge.contains(key))throw new IOException("Legacy boundary still present: "+key);
+        return data;
+    }
+    private static UUID receipt(CompoundTag data)throws IOException{
+        if(!data.contains(InventoryReceipt.KEY))return null;
+        if(!data.hasUUID(InventoryReceipt.KEY))throw new IOException("Malformed inventory receipt");
+        var id=data.getUUID(InventoryReceipt.KEY);if(id.equals(new UUID(0,0)))throw new IOException("Zero inventory receipt");return id;
+    }
+    private static CompoundTag decode(PlayerProfile profile)throws IOException{
+        var out=new ByteArrayOutputStream();try(var gzip=new GZIPOutputStream(out)){gzip.write(TypedNbt.write(profile.journal()));}
+        var journal=NbtIo.readCompressed(new ByteArrayInputStream(out.toByteArray()));
+        if(!PlayerWallet.validJournal(journal))throw new IOException("Invalid gameplay journal");return journal;
+    }
+    void attach(ServerPlayer p)throws IOException{
+        thread(p);if(sessions.containsKey(p))throw new IOException("Player already attached");
+        UUID prior=receipt(persisted(p));var s=backend.attach(p.getUUID(),p.getGameProfile().getName());
+        try{
+            backend.verifyVanilla(s,prior);var profile=backend.snapshot(s);var journal=decode(profile);
+            sessions.put(p,s);decoded.put(s,new Decoded(profile.revision(),journal));
+        }catch(IOException|RuntimeException ex){sessions.remove(p);decoded.remove(s);try{backend.detach(s);}catch(IOException cleanup){ex.addSuppressed(cleanup);}throw ex;}
+    }
+    boolean attached(ServerPlayer p){return sessions.containsKey(p);}
+    void detach(ServerPlayer p)throws IOException{
+        thread(p);var s=sessions.remove(p);if(s==null)return;decoded.remove(s);backend.detach(s);
+    }
+    private PlayerWalletBackend.Session session(ServerPlayer p)throws IOException{
+        thread(p);var s=sessions.get(p);if(s==null||!p.getUUID().equals(s.vanillaId())||!p.getGameProfile().getName().equals(s.nickname().spelling()))throw new IOException("Missing verified player session");return s;
+    }
+    /** Forge Clone may replace the entity for death or returning from the End. Keep the same
+     * session/profile; copy only the technical inventory receipt if Forge has not copied it. */
+    void transfer(ServerPlayer original,ServerPlayer replacement)throws IOException{
+        thread(original);thread(replacement);if(!attached(original))return;
+        var s=session(original);backend.snapshot(s);
+        if(original==replacement||original.server!=replacement.server||sessions.containsKey(replacement)
+                ||!replacement.getUUID().equals(s.vanillaId())||!replacement.getGameProfile().getName().equals(s.nickname().spelling()))throw new IOException("Invalid player clone identity");
+        UUID old=receipt(persisted(original));var data=persisted(replacement);UUID next=receipt(data);
+        if(next!=null&&!Objects.equals(old,next))throw new IOException("Conflicting clone inventory receipt");
+        if(next==null&&old!=null){var copy=data.copy();copy.putUUID(InventoryReceipt.KEY,old);replacement.getPersistentData().put(Player.PERSISTED_NBT_TAG,copy);}
+        sessions.remove(original);sessions.put(replacement,s);
+    }
     Nickname owner(ServerPlayer p)throws IOException{return session(p).nickname();}
     long balance(ServerPlayer p)throws IOException{return backend.balance(session(p));}
     PlayerProfile snapshot(ServerPlayer p)throws IOException{return backend.snapshot(session(p));}
     CompoundTag journal(ServerPlayer p)throws IOException{
-        var out=new ByteArrayOutputStream();try(var gzip=new GZIPOutputStream(out)){gzip.write(TypedNbt.write(backend.journal(session(p))));}
-        return NbtIo.readCompressed(new ByteArrayInputStream(out.toByteArray()));
+        var s=session(p);var profile=backend.snapshot(s);var cached=decoded.get(s);
+        if(cached==null||cached.revision()!=profile.revision()){cached=new Decoded(profile.revision(),decode(profile));decoded.put(s,cached);}
+        return cached.journal().copy();
     }
     ProfileAdministration administration(){return new ProfileAdministration(backend,InfoStats::cash);}
-    /** The caller must pass the validated domain plan and an exclusive, non-I/O RAM install callback.
-     * An exception after prepare is fatal to the transaction lifecycle, not an ordinary rejected action. */
+    /** Only the unified transaction path may call this, with validated candidates. Callback
+     * may publish precomputed RAM state only, and must not read the wallet while WAL is pending. */
     TransactionCoordinator.Outcome commit(ServerPlayer p,PlayerProfile expected,long cents,CompoundTag journal,UUID txn,
             Map<Integer,ItemStack> changes,Map<TransactionCoordinator.Store,byte[]> globals,
             TransactionCoordinator.LivePublication installStores)throws IOException{
-        var session=session(p);Objects.requireNonNull(installStores);
+        var session=session(p);Objects.requireNonNull(installStores);receipt(persisted(p));
         var next=Stage02TransactionImages.nextProfile(expected,cents,journal,txn,globals.keySet());
+        // Validate and decode before prepare. No fallible decode or I/O after commit.
+        var nextJournal=decode(next);
         var frozen=new HashMap<Integer,ItemStack>();var originals=new HashMap<Integer,CompoundTag>();
         for(var e:changes.entrySet()){
             if(e.getKey()==null||e.getKey()<0||e.getKey()>=p.getInventory().getContainerSize()||e.getValue()==null)throw new IOException("Invalid planned slot");
             var copy=e.getValue().copy();if(!copy.save(new CompoundTag()).equals(e.getValue().save(new CompoundTag())))throw new IOException("Lossy item copy");frozen.put(e.getKey(),copy);originals.put(e.getKey(),p.getInventory().getItem(e.getKey()).save(new CompoundTag()));
         }
         var image=Stage02InventoryImage.build(p,session.nickname(),txn,frozen);
-        return backend.commit(session,txn,image.priorReceipt(),expected,next,image.image(),globals,()->{
-            var forge=p.getPersistentData();if(forge.contains(Player.PERSISTED_NBT_TAG)&&!forge.contains(Player.PERSISTED_NBT_TAG,Tag.TAG_COMPOUND))throw new IOException("Invalid live persisted data");
-            var persisted=forge.getCompound(Player.PERSISTED_NBT_TAG);
-            if(persisted.contains("UtopiaWalletCents")||persisted.contains("UtopiaContracts")||persisted.contains(PlayerWallet.TX))throw new IOException("Legacy wallet appeared during transaction");
-            if(persisted.contains(InventoryReceipt.KEY)&&!persisted.hasUUID(InventoryReceipt.KEY))throw new IOException("Malformed live receipt");
-            UUID prior=persisted.hasUUID(InventoryReceipt.KEY)?persisted.getUUID(InventoryReceipt.KEY):null;if(!Objects.equals(prior,image.priorReceipt()))throw new IOException("Live receipt changed");
+        var result=backend.commit(session,txn,image.priorReceipt(),expected,next,image.image(),globals,()->{
+            var data=persisted(p);
+            if(!Objects.equals(receipt(data),image.priorReceipt()))throw new IOException("Live receipt changed");
             for(var e:originals.entrySet())if(!e.getValue().equals(p.getInventory().getItem(e.getKey()).save(new CompoundTag())))throw new IOException("Live inventory changed");
-            var updated=persisted.copy();updated.putUUID(InventoryReceipt.KEY,txn);forge.put(Player.PERSISTED_NBT_TAG,updated);frozen.forEach(p.getInventory()::setItem);p.getInventory().setChanged();installStores.publish();
+            var updated=data.copy();updated.putUUID(InventoryReceipt.KEY,txn);p.getPersistentData().put(Player.PERSISTED_NBT_TAG,updated);frozen.forEach(p.getInventory()::setItem);p.getInventory().setChanged();installStores.publish();
         });
+        // The frozen profile has the same revision and typed journal as the validated candidate.
+        // No post-commit I/O or checked exception is introduced by this cache update.
+        if(result==TransactionCoordinator.Outcome.COMMITTED)decoded.put(session,new Decoded(next.revision(),nextJournal));
+        return result;
     }
+    void close()throws IOException{backend.close();sessions.clear();decoded.clear();}
 }

@@ -41,7 +41,8 @@ public final class PlayerDataStore implements AutoCloseable {
         if(!path.getFileName().toString().equals(p.username().fileName())||!p.username().key().equals(name.key()))throw new IOException("Filename/profile identity mismatch");
         cache.put(name.key(),new Entry(p,hash(bytes)));return p;
     }
-    public void unload(Nickname name)throws IOException{check();cache.remove(name.key());}
+    /** Pure cache eviction, including a failed live session. Does not inspect/write disk. */
+    public void unload(Nickname name)throws IOException{if(closed||Thread.currentThread()!=owner)throw new IOException("Store closed or wrong thread");cache.remove(name.key());}
     /** Explicit creation only; caller must establish that profile is genuinely new. */
     public WriteResult create(PlayerProfile p)throws IOException{
         check();if(p.revision()!=0||cache.containsKey(p.username().key())||locate(players,p.username(),true).isPresent()||locate(backups,p.username(),false).isPresent())throw new IOException("Profile or prior generation exists");

@@ -81,8 +81,77 @@ public final class IdentityAdministrationProbe {
             ok(c.recover()==(after?TransactionCoordinator.Outcome.COMMITTED:TransactionCoordinator.Outcome.ABORTED),"WAL recovery outcome");var a=admin(new PlayerWalletBackend(c,f.ids));ok(a.audit(OP).pending()==1,"audit pending");rejects(()->a.balance(OP,ALICE,800,"blocked"),"unresolved audit");ok(a.recoverAudit(OP)==1,"audit recovered");ok(a.audit(OP).pending()==0,"audit closed");ok(a.info(OP,ALICE).balanceCents()==(after?700:500),"recovered balance");ok(a.recoverAudit(OP)==0,"audit idempotent");
         }
     }
+    /** Actual coordinator/JSON/NBT path, no Forge or authentication simulation. */
+    private static void liveWallet(Fixture f)throws Exception{
+        try(var c=new TransactionCoordinator(f.world,MODE,false)){
+            var wallet=new PlayerWalletBackend(c,f.ids);
+            rejects(()->wallet.attach(A,"alice_01"),"wrong spelling");rejects(()->wallet.attach(OBJECT,"Unknown"),"unverified account");
+            var session=wallet.attach(A,ALICE.spelling());wallet.verifyVanilla(session,null);
+            rejects(()->wallet.verifyVanilla(session,T),"wrong live receipt");rejects(()->wallet.attach(A,ALICE.spelling()),"duplicate online nickname");
+            var before=wallet.snapshot(session);ok(before.balanceCents()==500&&before.revision()==0,"initial cached snapshot");
+            for(int i=0;i<1000;i++)ok(wallet.snapshot(session)==before,"same immutable snapshot");
+            // Deliberately simulate unexpected external removal only in a disposable fixture.
+            Path profile=f.world.resolve("utopia/players/"+ALICE.fileName()), hold=f.world.resolve("held-profile.json");
+            Files.move(profile,hold);try{
+                ok(wallet.snapshot(session)==before,"online read independent of primary file I/O");
+                rejects(()->wallet.attach(B,"Alice_01"),"technical binding mismatch");
+            }finally{Files.move(hold,profile);}
+            var journal=new LinkedHashMap<>(TypedNbt.children(before.journal()));journal.put("fixture061",num(4,Long.MAX_VALUE-8));
+            UUID tx=UUID.randomUUID();var next=wallet.next(before,501,compound(journal),tx,Set.of());
+            byte[] image=withReceipt(f.vanilla,tx);int[] published={0};
+            ok(wallet.commit(session,tx,null,before,next,image,Map.of(),()->{
+                try{wallet.snapshot(session);throw new AssertionError("Cache exposed during pending commit");}catch(IOException expected){published[0]++;}
+            })==TransactionCoordinator.Outcome.COMMITTED,"live wallet commit");
+            ok(published[0]==1,"publication exactly once and cache blocked during WAL");
+            var committed=wallet.snapshot(session);ok(committed.equals(next)&&committed!=before,"new committed snapshot");
+            ok(before.balanceCents()==500&&TypedNbt.get(before.journal(),"fixture061")==null,"old snapshot unchanged");
+            ok(TypedNbt.number(TypedNbt.get(committed.journal(),"fixture061"),4)==Long.MAX_VALUE-8,"opaque long preserved");
+            ok(Objects.equals(committed.marketReceipt(),before.marketReceipt()),"market receipt unchanged");
+            wallet.verifyVanilla(session,tx);
+            rejects(()->wallet.commit(session,tx,null,before,next,image,Map.of(),()->{}),"stale revision rejected");
+            ok(Arrays.equals(c.marketImage(),f.market)&&Arrays.equals(c.safeImage(),f.safe)&&Arrays.equals(c.antennaImage(),f.antenna),"global stores unchanged");
+            wallet.detach(session);rejects(()->wallet.snapshot(session),"old session detached");
+            var again=wallet.attach(A,ALICE.spelling());ok(again!=session&&wallet.snapshot(again).equals(committed),"reconnect loads committed revision");wallet.verifyVanilla(again,tx);
+            wallet.detach(again);
+            Path vanilla=f.world.resolve("playerdata/"+A+".dat");Files.delete(vanilla);
+            ok(wallet.load(ALICE).equals(committed),"missing vanilla does not remove profile");
+            var missing=wallet.attach(A,ALICE.spelling());rejects(()->wallet.verifyVanilla(missing,tx),"missing vanilla baseline blocked");wallet.detach(missing);
+            ok(wallet.load(ALICE).balanceCents()==501,"no starting balance reset");
+            Files.write(vanilla,image);
+            var last=wallet.attach(A,ALICE.spelling());wallet.verifyVanilla(last,tx);wallet.detach(last);
+            // An uninitialized name cannot be fabricated by attach or load.
+            Path b=f.world.resolve("utopia/players/"+BOB.fileName());Files.delete(b);rejects(()->wallet.attach(B,BOB.spelling()),"missing profile rejected");ok(Files.notExists(b),"no automatic profile creation");
+            wallet.close();rejects(()->wallet.load(ALICE),"closed backend");
+        }
+    }
+    private static byte[] withReceipt(byte[] before,UUID receipt)throws IOException{
+        var root=new LinkedHashMap<>(TypedNbt.children(InventoryReceipt.compressed(before)));
+        var forge=new LinkedHashMap<>(TypedNbt.children(root.get("ForgeData")));
+        var data=new LinkedHashMap<>(TypedNbt.children(forge.get("PlayerPersisted")));
+        data.put(InventoryReceipt.KEY,uuid(receipt));forge.put("PlayerPersisted",compound(data));root.put("ForgeData",compound(forge));return gzip(compound(root));
+    }
+    private static void interruptedLiveWallet(Fixture f)throws Exception{
+        Path vanilla=f.world.resolve("playerdata/"+A+".dat");UUID tx=UUID.randomUUID();
+        try(var c=new TransactionCoordinator(f.world,MODE,false,(point,path)->{if(path.equals(vanilla)&&point==TransactionCoordinator.Point.AFTER_MOVE)throw new IOException("injected live fault");})){
+            var wallet=new PlayerWalletBackend(c,f.ids);var session=wallet.attach(A,ALICE.spelling());var before=wallet.snapshot(session);
+            var next=wallet.next(before,502,before.journal(),tx,Set.of());
+            rejects(()->wallet.commit(session,tx,null,before,next,withReceipt(f.vanilla,tx),Map.of(),()->{}),"uncertain live commit");
+            rejects(()->wallet.snapshot(session),"cached snapshot blocked after uncertain commit");
+            rejects(()->wallet.balance(session),"cached balance blocked");
+            rejects(()->wallet.journal(session),"cached journal blocked");
+            wallet.detach(session);wallet.close();
+        }
+        try(var c=new TransactionCoordinator(f.world,MODE,false)){
+            var wallet=new PlayerWalletBackend(c,f.ids);
+            rejects(()->wallet.attach(A,ALICE.spelling()),"pending WAL blocks attach before recovery");
+            ok(c.recover()==TransactionCoordinator.Outcome.COMMITTED,"recovered committed live wallet");
+            var again=wallet.attach(A,ALICE.spelling());wallet.verifyVanilla(again,tx);
+            ok(wallet.balance(again)==502&&wallet.snapshot(again).revision()==1,"reconnect after recovery");
+            wallet.detach(again);wallet.close();
+        }
+    }
     public static void main(String[] args)throws Exception{
-        conversion();for(int i=0;i<3;i++){Path w=Files.createTempDirectory("utopia-stage03-");try{var f=fixture(w);if(i==0)administrative(f);else interrupted(f,i==2);}finally{rm(w);}}
+        conversion();for(int i=0;i<5;i++){Path w=Files.createTempDirectory("utopia-stage03-");try{var f=fixture(w);if(i==0)administrative(f);else if(i<=2)interrupted(f,i==2);else if(i==3)liveWallet(f);else interruptedLiveWallet(f);}finally{rm(w);}}
         System.out.println("IdentityAdministrationProbe PASS: "+assertions+" assertions");
     }
 }
