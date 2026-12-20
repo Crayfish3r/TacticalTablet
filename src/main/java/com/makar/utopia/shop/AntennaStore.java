@@ -2,6 +2,9 @@ package com.makar.utopia.shop;
 
 import com.google.gson.Gson;
 import com.makar.utopia.persistence.DurableFiles;
+import com.makar.utopia.persistence.player.NamedOwnership;
+import com.makar.utopia.persistence.player.NamedStoreProjection;
+import com.makar.utopia.persistence.player.TransactionCoordinator.Store;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -48,13 +51,16 @@ final class AntennaStore {
     AntennaStore(MinecraftServer server) {
         file=server.getWorldPath(LevelResource.ROOT).resolve("data/utopia-antennas.json");
         try {
-            if (Files.notExists(file)) {
+            boolean named=PlayerWallet.jsonActive();
+            if (!named&&Files.notExists(file)) {
                 current=new Snapshot(new HashMap<>(),new HashSet<>());
                 checkpoint(current);
                 return;
             }
             if (Files.size(file)>LIMIT) throw new IOException("Oversized antenna journal");
-            var record=JSON.fromJson(Files.readString(file),Record.class);
+            String source=named?new String(NamedStoreProjection.antennasToRuntime(PlayerWallet.namedImage(Store.ANTENNAS),PlayerWallet.identities()),StandardCharsets.UTF_8):Files.readString(file);
+            var record=JSON.fromJson(source,Record.class);
+            if(named&&record.token()!=null)throw new IOException("Named stable antenna image required");
             if (record.version()!=1 || (record.previous()!=null)!=(record.token()!=null)
                     || (record.player()!=null)!=(record.token()!=null)
                     || record.token()==null && record.prior()!=null) throw new IOException("Invalid antenna operation");
@@ -84,6 +90,7 @@ final class AntennaStore {
     Snapshot current() { return current; }
 
     void prepare(UUID actor,CompoundTag journal,Snapshot next) throws IOException {
+        if(PlayerWallet.jsonActive())throw new IOException("Legacy antenna prepare forbidden");
         UUID token=UUID.randomUUID();
         write(new Record(1,current,next,actor,receipt(journal),token));
         journal.putUUID(RECEIPT,token);
@@ -109,7 +116,10 @@ final class AntennaStore {
             record.next().validate();
             byte[] bytes=JSON.toJson(record).getBytes(StandardCharsets.UTF_8);
             if (bytes.length>LIMIT) throw new IOException("Antenna journal exceeds storage limit");
-            DurableFiles.write(file,bytes);
+            if(PlayerWallet.jsonActive()){
+                if(record.previous()!=null||record.player()!=null||record.prior()!=null||record.token()!=null)throw new IOException("Legacy prepared antenna write forbidden");
+                PlayerWallet.namedCheckpoint(Store.ANTENNAS,NamedOwnership.antennasFromLegacy(bytes,PlayerWallet.identities()));
+            }else DurableFiles.write(file,bytes);
         } catch (IOException|RuntimeException ex) {
             com.makar.utopia.Performance.saveError();
             throw ex;

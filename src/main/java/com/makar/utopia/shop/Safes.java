@@ -72,7 +72,7 @@ public final class Safes {
 
     @SubscribeEvent public static void start(ServerStartedEvent event) {
         try { store=new SafeStore(event.getServer()); rebuild(); }
-        catch(IOException|RuntimeException ex) { store=null; Utopia.LOGGER.error("Safes disabled: cannot restore authoritative storage",ex); }
+        catch(IOException|RuntimeException ex) { store=null; if(PlayerWallet.jsonActive())throw new IllegalStateException("Cannot restore named safes",ex); Utopia.LOGGER.error("Safes disabled: cannot restore authoritative storage",ex); }
     }
     @SubscribeEvent public static void stop(ServerStoppedEvent event) {
         store=null; committing=false; sessions.clear(); breaches.clear(); pendingChunks.clear(); perfInstalled=0; index.clear(); failures.clear();
@@ -109,11 +109,11 @@ public final class Safes {
     }
     private static ItemStack packed(Safe s) {
         var item=new ItemStack(Utopia.SAFE_ITEM.get()); var tag=item.getOrCreateTag();
-        tag.putUUID(ITEM_TOKEN,s.id()); tag.putUUID(ITEM_OWNER,s.key().owner()); tag.putInt(ITEM_SLOT,s.key().slot()); return item;
+        tag.putUUID(ITEM_TOKEN,s.id()); PlayerOwners.put(tag,ITEM_OWNER,s.key().owner()); tag.putInt(ITEM_SLOT,s.key().slot()); return item;
     }
     private static Safe token(ServerPlayer p,ItemStack item) {
         if(store==null || !item.is(Utopia.SAFE_ITEM.get()) || item.getCount()!=1 || !item.hasTag()) return null;
-        var tag=item.getTag(); if(!tag.hasUUID(ITEM_TOKEN) || !tag.hasUUID(ITEM_OWNER) || !p.getUUID().equals(tag.getUUID(ITEM_OWNER))) return null;
+        var tag=item.getTag(); if(!tag.hasUUID(ITEM_TOKEN) || !PlayerOwners.tagMatches(tag,ITEM_OWNER,p)) return null;
         var s=store.current().get(new Key(p.getUUID(),tag.getInt(ITEM_SLOT)));
         return s!=null && s.site()==null && s.id().equals(tag.getUUID(ITEM_TOKEN))?s:null;
     }
@@ -138,16 +138,21 @@ public final class Safes {
             if(previous==null?s.revision()!=0:s.revision()!=previous.revision()+1) return false;
             var next=new HashMap<>(store.current()); next.put(s.key(),s);
             var journal=TransactionService.journal(actor);
-            try { store.prepare(actor.getUUID(),journal,next); }
-            catch(IOException|RuntimeException ex) { PlayerWallet.reportFailure("Cannot prepare safe transaction",ex); return false; }
-            var result=TransactionService.commit(actor,plan.changes(),balance,journal,null);
+            TransactionService.Result result;
+            if(PlayerWallet.jsonActive()){
+                result=NamedPlayerTransactions.withSafe(actor,store,next,()->TransactionService.commit(actor,plan.changes(),balance,journal,null));
+            }else{
+                try { store.prepare(actor.getUUID(),journal,next); }
+                catch(IOException|RuntimeException ex) { PlayerWallet.reportFailure("Cannot prepare safe transaction",ex); return false; }
+                result=TransactionService.commit(actor,plan.changes(),balance,journal,null);
+                if(result.ok())store.committed(next);
+            }
             if(!result.ok()) return false;
-            store.committed(next);
             if(previous==null || !Objects.equals(previous.site(),s.site())) rebuild();
             // Failure to compact is NOT rollback: the actor's durable receipt already selects next.
-            try { store.checkpoint(); } catch(IOException|RuntimeException ex) { PlayerWallet.reportFailure("Safe transaction committed; checkpoint deferred",ex); }
+            if(!PlayerWallet.jsonActive())try { store.checkpoint(); } catch(IOException|RuntimeException ex) { PlayerWallet.reportFailure("Safe transaction committed; checkpoint deferred",ex); }
             actor.inventoryMenu.broadcastChanges();
-            if(s.key().owner().equals(actor.getUUID()) && (previous==null || !Objects.equals(previous.site(),s.site()))) syncMap(actor);
+            if(PlayerOwners.matches(s.key().owner(),actor) && (previous==null || !Objects.equals(previous.site(),s.site()))) syncMap(actor);
             return true;
         } finally { committing=false; }
     }
@@ -172,7 +177,7 @@ public final class Safes {
     @SubscribeEvent public static void respawn(PlayerEvent.PlayerRespawnEvent e) {
         if(e.getEntity() instanceof ServerPlayer p) syncMap(p);
     }
-    private static boolean ready(ServerPlayer p) { return store!=null && p.server.getPlayerList().getPlayer(p.getUUID())==p && p.isAlive() && !p.isCreative() && !p.isSpectator() && CityBoundaries.isLesetsk(p.serverLevel()); }
+    private static boolean ready(ServerPlayer p) { return store!=null && PlayerWallet.jsonSessionReady(p) && p.server.getPlayerList().getPlayer(p.getUUID())==p && p.isAlive() && !p.isCreative() && !p.isSpectator() && CityBoundaries.isLesetsk(p.serverLevel()); }
     private static boolean loaded(ServerLevel level,BlockPos pos) { return level.getChunkSource().getChunkNow(pos.getX()>>4,pos.getZ()>>4)!=null; }
     private static boolean near(ServerPlayer p,BlockPos pos) { return p.distanceToSqr(Vec3.atCenterOf(pos))<=REACH_SQR; }
     private static boolean rate(ServerPlayer p) { return RequestLimits.allow(p,RequestLimits.Action.SAFE); }
@@ -237,7 +242,7 @@ public final class Safes {
         if(state.is(Utopia.SAFE.get()) && state.getValue(SafeBlock.UPPER)) pos=clicked.below();
         var s=at(level,pos);
         if(s==null || !near(p,pos) || !present(level,s) || !clicked.equals(pos) && !matchesPart(level,clicked,s,true)) { hint(p,"Сейф недоступен"); return; }
-        boolean owner=s.key().owner().equals(p.getUUID());
+        boolean owner=PlayerOwners.matches(s.key().owner(),p);
         if(sessions.containsKey(s.id())) { hint(p,"Сейф уже открыт"); return; }
         if(breaches.containsKey(s.id())) { hint(p,"Сейф уже вскрывают"); return; }
         if(owner && p.isShiftKeyDown() && p.getMainHandItem().isEmpty()) {
@@ -277,7 +282,7 @@ public final class Safes {
     static boolean valid(SafeMenu menu,ServerPlayer p,Key key,UUID id) {
         var s=live(key);
         return ready(p) && s!=null && s.site()!=null && s.id().equals(id) && sessions.get(id)==menu && near(p,s.site().pos())
-                && present(p.serverLevel(),s) && (key.owner().equals(p.getUUID()) || s.breached());
+                && present(p.serverLevel(),s) && (PlayerOwners.matches(key.owner(),p) || s.breached());
     }
     static void closed(SafeMenu menu,ServerPlayer p,Key key,UUID id) {
         if(sessions.remove(id,menu)) { var s=live(key); if(s!=null && s.id().equals(id)) door(p.serverLevel(),s,false); }
@@ -294,7 +299,7 @@ public final class Safes {
         var items=new ArrayList<>(s.items()); var plan=new InventoryPlan(p.getInventory());
         if(index>=0 && index<SIZE) {
             var stack=items.get(index); if(stack.isEmpty() || !plan.add(stack)) { if(!stack.isEmpty()) hint(p,"Нет места в инвентаре"); return false; } items.set(index,ItemStack.EMPTY);
-        } else if(index>=SIZE && index<SIZE+Inventory.INVENTORY_SIZE && key.owner().equals(p.getUUID())) {
+        } else if(index>=SIZE && index<SIZE+Inventory.INVENTORY_SIZE && PlayerOwners.matches(key.owner(),p)) {
             // ChestMenu order: main 9..35, then hotbar 0..8.
             int relative=index-SIZE, slot=relative<27?relative+9:relative-27;
             var stack=p.getInventory().getItem(slot); if(!storable(stack)) { hint(p,"Этот предмет нельзя положить в сейф"); return false; }
@@ -382,7 +387,7 @@ public final class Safes {
             else return 0;
         }
         try { store.replace(next); rebuild(); }
-        catch(IOException|RuntimeException ex) { PlayerWallet.reportFailure("Cannot change test safe",ex); source.sendFailure(Component.literal("Test safe save failed")); return 0; }
+        catch(IOException|RuntimeException ex) { PlayerWallet.requireKnownOutcome(ex); PlayerWallet.reportFailure("Cannot change test safe",ex); source.sendFailure(Component.literal("Test safe save failed")); return 0; }
         var target=replacement==null?previous:replacement;
         var dim=ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION,new net.minecraft.resources.ResourceLocation(target.site().dimension()));
         var level=source.getServer().getLevel(dim);

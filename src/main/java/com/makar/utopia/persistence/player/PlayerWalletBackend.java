@@ -88,6 +88,14 @@ public final class PlayerWalletBackend {
         return coordinator.commit(txn,binding.vanillaId(),prior,expected,next,vanilla,globals,publish);
     }
     VerifiedIdentities.Binding offline(Nickname name)throws IOException{thread();if(online(name))throw new IOException("Online profile requires live transaction adapter");return identities.byName(name);}
+    public VerifiedIdentities identities()throws IOException{thread();return identities;}
+    public byte[] namedImage(TransactionCoordinator.Store store)throws IOException{
+        thread();return switch(store){case MARKET->coordinator.marketImage();case SAFES->coordinator.safeImage();case ANTENNAS->coordinator.antennaImage();};
+    }
+    public void namedCheckpoint(TransactionCoordinator.Store store,byte[] image)throws IOException{
+        thread();if(coordinator.checkpoint(store,image,()->{})!=TransactionCoordinator.Outcome.COMMITTED)throw new IOException("Standalone checkpoint not committed");
+    }
+    public boolean usable(){return !closed&&coordinator.usableOnOwnerThread();}
     TransactionCoordinator coordinator(){return coordinator;}
     /** Called by the eventual server owner. Never recover, commit or save at shutdown. */
     public void close()throws IOException{thread();closed=true;sessions.clear();coordinator.close();}

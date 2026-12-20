@@ -6,6 +6,9 @@ import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
 import com.makar.utopia.Utopia;
 import com.makar.utopia.persistence.DurableFiles;
+import com.makar.utopia.persistence.player.NamedOwnership;
+import com.makar.utopia.persistence.player.NamedStoreProjection;
+import com.makar.utopia.persistence.player.TransactionCoordinator.Store;
 import net.minecraft.resources.ResourceLocation;
 
 import java.io.IOException;
@@ -59,10 +62,14 @@ final class MarketStore {
     }
 
     Ledger load() throws IOException {
-        boolean legacy = Files.notExists(head);
+        boolean named=PlayerWallet.jsonActive();
+        boolean legacy = !named&&Files.notExists(head);
         boolean repair = false;
         byte[] bytes;
-        if (legacy) {
+        if(named){
+            // Recovery of both WAL kinds must precede load. No legacy fallback or bootstrap.
+            bytes=NamedStoreProjection.marketToRuntime(PlayerWallet.namedImage(Store.MARKET),PlayerWallet.identities());
+        }else if (legacy) {
             if (!Files.notExists(backup)) throw new IOException("Missing market digest, cannot establish latest generation");
             if (Files.notExists(file)) {
                 if (!Files.notExists(file.getParent())) {
@@ -121,6 +128,7 @@ final class MarketStore {
         // Reject coercions, unexpected fields and missing primitives which Gson silently defaults.
         require(JSON.toJsonTree(record).equals(root));
         Ledger result = record.next();
+        if(named){require(!trade&&!migrate&&!secondaryMigration);return result;}
         if (trade) {
             UUID id = record.player();
             var data = PlayerWallet.readWallet(players,id);
@@ -199,6 +207,14 @@ final class MarketStore {
     }
 
     void write(Prepared record, UUID prior) throws IOException {
+        if(PlayerWallet.jsonActive()){
+            if(record.previous()!=null||record.player()!=null||record.token()!=null||prior!=null)throw new IOException("Legacy prepared market write forbidden");
+            var root=JSON.toJsonTree(record).getAsJsonObject();validate(record.next(),root.getAsJsonObject("next"));
+            require(JSON.toJsonTree(JSON.fromJson(root,Prepared.class)).equals(root));
+            var markers=new JsonObject();tokens.forEach((id,token)->markers.addProperty(id.toString(),Objects.toString(token,"")));root.add("walletTokens",markers);
+            byte[] image=NamedOwnership.marketFromLegacy(JSON.toJson(root).getBytes(StandardCharsets.UTF_8),PlayerWallet.identities());
+            PlayerWallet.namedCheckpoint(Store.MARKET,image);return;
+        }
         long started=Performance.Time.MARKET_WRITE.start();
         try {
             if (unmirrored != null) {

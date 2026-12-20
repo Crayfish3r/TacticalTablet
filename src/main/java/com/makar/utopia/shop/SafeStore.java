@@ -3,6 +3,9 @@ package com.makar.utopia.shop;
 import com.makar.utopia.Performance;
 
 import com.makar.utopia.persistence.DurableFiles;
+import com.makar.utopia.persistence.player.NamedOwnership;
+import com.makar.utopia.persistence.player.NamedStoreProjection;
+import com.makar.utopia.persistence.player.TransactionCoordinator.Store;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
@@ -42,13 +45,15 @@ final class SafeStore {
     private Map<Key,Safe> current;
     SafeStore(MinecraftServer server) throws IOException {
         file=server.getWorldPath(LevelResource.ROOT).resolve("data/utopia-safes054.dat");
-        if (Files.notExists(file)) { current=Map.of(); checkpoint(); return; }
+        boolean named=PlayerWallet.jsonActive();
+        if (!named&&Files.notExists(file)) { current=Map.of(); checkpoint(); return; }
         if (Files.size(file)>MAX_BYTES) throw new IOException("Oversized safe store");
-        var root=NbtIo.readCompressed(file.toFile());
+        var root=named?NbtIo.readCompressed(new java.io.ByteArrayInputStream(NamedStoreProjection.safesToRuntime(PlayerWallet.namedImage(Store.SAFES),PlayerWallet.identities()))):NbtIo.readCompressed(file.toFile());
         int version=root.getInt("version");
         if ((version!=1 && version!=VERSION) || !root.contains("next",Tag.TAG_LIST)) throw new IOException("Invalid safe store version");
         int savedSize=version==1?LEGACY_SIZE:SIZE;
         var next=decode(root.getList("next",Tag.TAG_COMPOUND),savedSize);
+        if(named&&(version!=VERSION||root.contains("token")))throw new IOException("Named stable safe image required");
         if (root.contains("token")) {
             if (!root.hasUUID("token") || !root.hasUUID("actor") || !root.contains("previous",Tag.TAG_LIST)
                     || root.contains("prior") && !root.hasUUID("prior")) throw new IOException("Invalid safe receipt");
@@ -71,6 +76,7 @@ final class SafeStore {
     Map<Key,Safe> current() { return current; }
     void samplePerformance() { Performance.Gauge.SAFE_LIMIT_BYTES.set(MAX_BYTES); }
     void prepare(UUID actor,CompoundTag journal,Map<Key,Safe> next) throws IOException {
+        if(PlayerWallet.jsonActive())throw new IOException("Legacy safe prepare forbidden");
         long perfStarted = Performance.Time.SAFE_PREPARE.start();
         try {
             var root=record(next); var token=UUID.randomUUID();
@@ -129,6 +135,9 @@ final class SafeStore {
         Performance.Gauge.SAFE_PREPARED_BYTES.set(bytes.size());
         Performance.Gauge.SAFE_LIMIT_BYTES.set(MAX_BYTES);
         if(bytes.size()>MAX_BYTES) throw new IOException("Safe store size limit");
+        if(PlayerWallet.jsonActive()){
+            PlayerWallet.namedCheckpoint(Store.SAFES,NamedOwnership.safesFromLegacy(bytes.toByteArray(),PlayerWallet.identities()));return;
+        }
         long perfPublish = Performance.Time.SAFE_PUBLISH.start();
         try {
             DurableFiles.write(file,bytes.toByteArray());

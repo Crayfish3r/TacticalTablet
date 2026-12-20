@@ -132,7 +132,7 @@ final class RefugeeLoot {
         var nbt = stack.getOrCreateTag();
         nbt.putString(QUEST_KEY, QUEST);
         nbt.putUUID(ATTEMPT_KEY, attempt);
-        nbt.putUUID(OWNER_KEY, owner);
+        if(owner.equals(new UUID(0,0))&&attempt.equals(new UUID(0,0)))nbt.putUUID(OWNER_KEY,owner);else PlayerOwners.put(nbt,OWNER_KEY,owner);
         nbt.putString(NAME_KEY, name);
         nbt.putString("OwnerName", name);
         stack.setHoverName(Component.literal(name));
@@ -145,8 +145,8 @@ final class RefugeeLoot {
         if (!"Весло".equals(name) && !"Ветер".equals(name)) return false;
         var nbt = stack.getTag();
         return nbt != null && QUEST.equals(nbt.getString(QUEST_KEY))
-                && name.equals(nbt.getString(NAME_KEY)) && nbt.hasUUID(OWNER_KEY)
-                && owner.equals(nbt.getUUID(OWNER_KEY)) && nbt.hasUUID(ATTEMPT_KEY)
+                && name.equals(nbt.getString(NAME_KEY)) && PlayerOwners.tagMatches(nbt,OWNER_KEY,owner)
+                && nbt.hasUUID(ATTEMPT_KEY)
                 && attempt.equals(nbt.getUUID(ATTEMPT_KEY));
     }
 }

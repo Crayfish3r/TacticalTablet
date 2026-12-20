@@ -74,7 +74,7 @@ public final class Pressure {
     public static boolean killed(ServerPlayer p,PressureRun current) {
         var j=PlayerWallet.journal(p).copy();
         var run=run(j);
-        if (!current.owner().equals(p.getUUID()) || !current.searching(System.currentTimeMillis())
+        if (!PlayerOwners.matches(current.owner(),p) || !current.searching(System.currentTimeMillis())
                 || !run.hasUUID(KEY) || !current.id().equals(run.getUUID(KEY)) || run.getInt("step")!=0) return false;
         run.putInt("step",1);
         return Contracts.save(p,j,new InventoryPlan(p.getInventory()),PlayerWallet.balance(p),"Вернитесь к Бодяну");

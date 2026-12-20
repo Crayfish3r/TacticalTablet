@@ -430,7 +430,7 @@ public final class Contracts {
         var current=Market.pressure();
         if (!eligible(p) || !(p.containerMenu instanceof ShopMenu menu) || !menu.stillValid(p)
                 || menu.trader().shop()!=Shop.Station.HILL || scene==null || !scene.options().get(0).id().equals(answer)
-                || current==null || !current.id().equals(run.getUUID(Pressure.KEY)) || !p.getUUID().equals(current.owner())) return;
+                || current==null || !current.id().equals(run.getUUID(Pressure.KEY)) || !PlayerOwners.matches(current.owner(),p)) return;
         var plan=new InventoryPlan(p.getInventory());
         if (answer.equals("pressure_yes")) {
             run.putBoolean("briefed",true);

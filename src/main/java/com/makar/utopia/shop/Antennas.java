@@ -86,12 +86,12 @@ public final class Antennas {
             for (var a:store.current().live().values()) {
                 if (a.phase!=Phase.SEARCHING) continue;
                 var dir=server.getWorldPath(LevelResource.PLAYER_DATA_DIR);
-                if (Files.notExists(dir.resolve(a.owner+".dat"))) {
+                if (!PlayerWallet.jsonActive()&&Files.notExists(dir.resolve(a.owner+".dat"))) {
                     Utopia.LOGGER.warn("Discarding orphaned search {} without playerdata for {}",a.id,a.owner);
                     next.live().remove(a.id);
                     continue;
                 }
-                var journal=PlayerWallet.readWallet(dir,a.owner).getCompound("UtopiaContracts");
+                var journal=PlayerWallet.jsonActive()?PlayerWallet.offlineJournal(a.owner):PlayerWallet.readWallet(dir,a.owner).getCompound("UtopiaContracts");
                 if (!a.current(journal,now)) next.live().remove(a.id);
             }
             if (!next.equals(store.current())) store.checkpoint(next);
@@ -115,7 +115,7 @@ public final class Antennas {
     static Installation find(ServerPlayer p,CompoundTag scan) {
         if (!scan.hasUUID(ID)) return null;
         var a=store.current().live().get(scan.getUUID(ID));
-        return a!=null && a.owner.equals(p.getUUID()) && a.scan().equals(scan) ? a : null;
+        return a!=null && PlayerOwners.matches(a.owner,p) && a.scan().equals(scan) ? a : null;
     }
 
     static boolean loaded(ServerLevel level,BlockPos pos) {
@@ -186,7 +186,7 @@ public final class Antennas {
             if (next==null) next=store.current().copy();
             var put=change.put;
             if (put!=null) {
-                if (!put.owner.equals(p.getUUID()) || at(next,put.site)!=null) return Result.CONFLICT;
+                if (!PlayerOwners.matches(put.owner,p) || at(next,put.site)!=null) return Result.CONFLICT;
                 if (put.phase==Phase.LOCKED) {
                     var old=store.current().live().get(put.id);
                     if (old==null || !old.current(before,System.currentTimeMillis()) || !present(p.serverLevel(),old))
@@ -208,11 +208,11 @@ public final class Antennas {
         if (changing) return Result.BUSY;
         changing=true;
         var previous=store.current();
-        boolean committed=false;
+        boolean committed=false,uncertain=false;
         BlockState original=null;
         try {
             try {
-                store.prepare(p.getUUID(),journal,next);
+                if(!PlayerWallet.jsonActive())store.prepare(p.getUUID(),journal,next);
             } catch (IOException|RuntimeException ex) {
                 PlayerWallet.reportFailure("Cannot prepare antenna operation",ex);
                 return Result.ANTENNA_WRITE_FAILED;
@@ -225,14 +225,17 @@ public final class Antennas {
                 // Stage without client or neighbor updates. Bind before publishing the debit.
                 if (!level.setBlock(pos,placing.block(),Block.UPDATE_KNOWN_SHAPE) || !bind(level,placing)) return Result.CONFLICT;
             }
-            var result=save.get();
+            var result=PlayerWallet.jsonActive()?NamedPlayerTransactions.withAntenna(p,store,next,save):save.get();
             if (!result.ok()) return result;
-            store.committed(next);
+            if(!PlayerWallet.jsonActive())store.committed(next);
             committed=true;
             return Result.COMMITTED;
+        } catch(RuntimeException|Error ex){
+            // Do not undo a physical stage when the durable decision may be next.
+            uncertain=PlayerWallet.jsonActive();throw ex;
         } finally {
             try {
-                if (original!=null) {
+                if (original!=null&&!uncertain) {
                     var level=p.serverLevel();
                     var pos=placing.site.pos();
                     if (committed) {
@@ -333,6 +336,7 @@ public final class Antennas {
             store.checkpoint(next);
             return true;
         } catch (IOException|RuntimeException ex) {
+            PlayerWallet.requireKnownOutcome(ex);
             retryAt=System.currentTimeMillis()+10000;
             PlayerWallet.reportFailure("Cannot retire antenna",ex);
             return false;

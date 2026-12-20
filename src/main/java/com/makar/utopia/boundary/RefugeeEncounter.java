@@ -1,6 +1,7 @@
 package com.makar.utopia.boundary;
 
 import com.makar.utopia.Utopia;
+import com.makar.utopia.shop.PlayerOwners;
 import com.tacz.guns.api.item.gun.FireMode;
 import dev.zuma.tacticalnpc.api.SpawnMemberSpec;
 import dev.zuma.tacticalnpc.api.TacticalNpcWorldApi;
@@ -76,7 +77,7 @@ public final class RefugeeEncounter {
                 level, Vec3.atBottomCenterOf(pos), level.getRandom().nextFloat() * 360, 0,
                 ARMS, FireMode.AUTO, NPC_TEAM, skin, attempt,
                 feet -> BlockPos.containing(feet).equals(pos),
-                p -> p.serverLevel() == level && p.getUUID().equals(owner)
+                p -> p.serverLevel() == level && PlayerOwners.matches(owner,p)
                         && p.isAlive() && !p.isCreative() && !p.isSpectator()
                         && !(p instanceof FakePlayer) && inside(p.getX(), p.getZ()) && active.test(p),
                 false, true));
@@ -87,7 +88,7 @@ public final class RefugeeEncounter {
         }
         var tag = npc.getPersistentData();
         tag.putUUID(ATTEMPT, attempt);
-        tag.putUUID(OWNER, owner);
+        PlayerOwners.put(tag,OWNER,owner);
         tag.putInt(SLOT, slot);
         DeathCause.identify(npc, DeathCause.Role.NORTH);
         return new Spawn(npc.getUUID(), "");
@@ -95,8 +96,8 @@ public final class RefugeeEncounter {
 
     public static int slot(LivingEntity npc, UUID owner, UUID attempt) {
         var tag = npc.getPersistentData();
-        if (owner == null || attempt == null || !tag.hasUUID(OWNER) || !tag.hasUUID(ATTEMPT)
-                || !owner.equals(tag.getUUID(OWNER)) || !attempt.equals(tag.getUUID(ATTEMPT))
+        if (owner == null || attempt == null || !PlayerOwners.tagMatches(tag,OWNER,owner) || !tag.hasUUID(ATTEMPT)
+                || !attempt.equals(tag.getUUID(ATTEMPT))
                 || !tag.contains(SLOT) || !TacticalNpcWorldApi.isOwnedBy(npc, attempt)) return -1;
         int slot = tag.getInt(SLOT);
         return slot >= 0 && slot < POSITIONS.size() ? slot : -1;

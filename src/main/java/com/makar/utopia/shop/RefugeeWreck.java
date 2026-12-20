@@ -68,8 +68,9 @@ public final class RefugeeWreck extends SavedData {
         for (int i=2;i<5;i++) if (tag.hasUUID("pending"+i)) {
             w.pending[i]=tag.getUUID("pending"+i); w.pendingOriginal[i]=tag.getInt("pendingOriginal"+i);
         }
-        if (!tag.hasUUID("attempt") || !tag.hasUUID("owner")) return w;
-        w.attempt=tag.getUUID("attempt"); w.owner=tag.getUUID("owner"); w.until=tag.getLong("until");
+        if (!tag.hasUUID("attempt") || !PlayerWallet.jsonActive()&&!tag.hasUUID("owner")) return w;
+        try{w.owner=PlayerOwners.locator(tag,"owner");}catch(java.io.IOException ex){throw new IllegalStateException("Cannot resolve refugee wreck owner",ex);}
+        w.attempt=tag.getUUID("attempt"); w.until=tag.getLong("until");
         w.placed=tag.getInt("placed")&ALL_WRECK; w.killed=tag.getInt("killed")&7;
         for (int i=0;i<3;i++) if (tag.hasUUID("npc"+i)) w.npcs[i]=tag.getUUID("npc"+i);
         for (int i=0;i<2;i++) if (tag.hasUUID("coffin"+i)) w.coffins[i]=tag.getUUID("coffin"+i);
@@ -82,7 +83,7 @@ public final class RefugeeWreck extends SavedData {
             tag.putUUID("pending"+i,pending[i]); tag.putInt("pendingOriginal"+i,pendingOriginal[i]);
         }
         if (free()) return tag;
-        tag.putUUID("attempt",attempt); tag.putUUID("owner",owner); tag.putLong("until",until);
+        tag.putUUID("attempt",attempt); PlayerOwners.put(tag,"owner",owner); tag.putLong("until",until);
         tag.putInt("placed",placed); tag.putInt("killed",killed);
         for (int i=0;i<3;i++) if (npcs[i]!=null) tag.putUUID("npc"+i,npcs[i]);
         for (int i=0;i<2;i++) if (coffins[i]!=null) tag.putUUID("coffin"+i,coffins[i]);
@@ -93,7 +94,7 @@ public final class RefugeeWreck extends SavedData {
     boolean operational() { return !free() && !cleaning && System.currentTimeMillis()<until; }
     boolean wreckReady() { return operational() && placed==ALL_WRECK; }
     boolean owns(ServerPlayer p,CompoundTag run) {
-        return !free() && p.getUUID().equals(owner) && ContractAttempt.matches(run,attempt);
+        return !free() && PlayerOwners.matches(owner,p) && ContractAttempt.matches(run,attempt);
     }
     void reserve(UUID player,UUID id,long deadline) {
         if (!free()) throw new IllegalStateException("Refugee site already reserved");

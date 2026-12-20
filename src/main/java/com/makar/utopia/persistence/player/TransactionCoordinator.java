@@ -243,6 +243,60 @@ public final class TransactionCoordinator implements AutoCloseable {
         blocked=false;cacheReadable=true;
         return result;
     }
+    /** Standalone domain checkpoint in named mode. The durable WAL intent itself is the
+     * commit point: no player inventory or profile participates, and receipts cannot change.
+     * An exception after prepare must not be reported as a normal rejected operation. */
+    public Outcome checkpoint(Store store,byte[] image,LivePublication publication)throws IOException {
+        idle();Objects.requireNonNull(store);Objects.requireNonNull(publication);
+        var entries=new ArrayList<Entry>();
+        switch(store){
+            case MARKET -> {
+                byte[] next=copy(Map.of(store,image),store,FileKind.MARKET.limit);
+                byte[] old=read(target(null,FileKind.MARKET),FileKind.MARKET.limit);
+                byte[] mirror=read(target(null,FileKind.MARKET_MIRROR),FileKind.MARKET_MIRROR.limit);
+                byte[] head=read(target(null,FileKind.MARKET_HEAD),64);
+                require(Arrays.equals(old,mirror)&&Arrays.equals(head,digestBytes(old)),"Market baseline not checkpointed/mirrored");
+                require(NamedOwnership.marketTokens(old).equals(NamedOwnership.marketTokens(next)),"Standalone market cannot change wallet receipts");
+                entries.add(new Entry(FileKind.MARKET,hash(old),next));
+                entries.add(new Entry(FileKind.MARKET_MIRROR,hash(mirror),next));
+                entries.add(new Entry(FileKind.MARKET_HEAD,hash(head),digestBytes(next)));
+            }
+            case SAFES -> {
+                byte[] next=copy(Map.of(store,image),store,FileKind.SAFES.limit);
+                byte[] old=read(target(null,FileKind.SAFES),FileKind.SAFES.limit);
+                NamedOwnership.validateSafes(old);NamedOwnership.validateSafes(next);
+                entries.add(new Entry(FileKind.SAFES,hash(old),next));
+            }
+            case ANTENNAS -> {
+                byte[] next=copy(Map.of(store,image),store,FileKind.ANTENNAS.limit);
+                byte[] old=read(target(null,FileKind.ANTENNAS),FileKind.ANTENNAS.limit);
+                NamedOwnership.validateAntennas(old);NamedOwnership.validateAntennas(next);
+                entries.add(new Entry(FileKind.ANTENNAS,hash(old),next));
+            }
+        }
+        var pending=new Pending(UUID.randomUUID(),null,null,null,null,null,-1,List.copyOf(entries));
+        byte[] intent=encode(pending);decode(intent);
+        for(Path p:List.of(world,root,data,transactions))forceDirectory(p);
+        for(Entry e:entries)require(hash(read(target(null,e.kind),e.kind.limit)).equals(e.before),"Standalone participant changed before prepare");
+        // Unlike a player operation, publication of this intent selects next. Recovery is redo only.
+        blocked=true;cacheReadable=false;write(wal,intent,true);
+        Outcome outcome=resolveGlobal(pending,publication);
+        blocked=false;cacheReadable=true;return outcome;
+    }
+    private Outcome resolveGlobal(Pending p,LivePublication publication)throws IOException {
+        forceDirectory(transactions);
+        // Verify all generations before writing any file; never overwrite a third generation.
+        for(Entry e:p.entries){String actual=hash(read(target(null,e.kind),e.kind.limit));require(actual.equals(e.before)||actual.equals(hash(e.after)),"Unrelated standalone generation: "+e.kind);}
+        for(Entry e:p.entries){Path path=target(null,e.kind);String actual=hash(read(path,e.kind.limit));String next=hash(e.after);
+            require(actual.equals(e.before)||actual.equals(next),"Standalone generation changed during recovery");
+            if(!actual.equals(next))write(path,e.after,true);else forceDirectory(path.getParent());}
+        publication.publish();
+        for(Entry e:p.entries)require(hash(read(target(null,e.kind),e.kind.limit)).equals(hash(e.after)),"Standalone checkpoint verification failed");
+        clear();return Outcome.COMMITTED;
+    }
+    /** Stage 06.3 must use this gate before any live save or shutdown after a failed commit. */
+    public boolean usableOnOwnerThread(){return Thread.currentThread()==owner&&!closed&&!blocked&&cacheReadable;}
+
     private static byte[] copy(Map<Store,byte[]> images,Store store,int limit) throws IOException {
         byte[] b=images.get(store); require(b!=null&&b.length>0&&b.length<=limit,"Invalid checkpoint size: "+store); return b.clone();
     }
@@ -263,7 +317,7 @@ public final class TransactionCoordinator implements AutoCloseable {
     public Outcome recover() throws IOException {
         if(Thread.currentThread()==owner)cacheReadable=false;
         check(); Pending p=readWal(); if(p==null) { cacheReadable=true;return Outcome.NONE; }
-        blocked=true; Outcome out=resolve(p,()->{}); blocked=false;cacheReadable=true;return out;
+        blocked=true; Outcome out=p.username==null?resolveGlobal(p,()->{}):resolve(p,()->{}); blocked=false;cacheReadable=true;return out;
     }
     private Outcome resolve(Pending p,LivePublication publication) throws IOException {
         byte[] inventory=read(vanillaFile(p.vanillaId),TypedNbt.MAX_BYTES);
@@ -324,8 +378,11 @@ public final class TransactionCoordinator implements AutoCloseable {
     private static byte[] encode(Pending p) throws IOException {
         var b=new ByteArrayOutputStream();
         try(var out=new DataOutputStream(b)) {
-            out.writeInt(MAGIC); out.writeInt(VERSION); out.writeByte(p==null?0:1);
-            if(p!=null) {
+            out.writeInt(MAGIC); out.writeInt(VERSION); out.writeByte(p==null?0:p.username==null?2:1);
+            if(p!=null&&p.username==null){
+                uuid(out,p.tx);out.writeInt(p.entries.size());
+                for(Entry e:p.entries){out.writeByte(e.kind.ordinal());out.writeUTF(e.before);out.writeInt(e.after.length);out.write(e.after);}
+            }else if(p!=null) {
                 uuid(out,p.tx); out.writeUTF(p.username.spelling()); uuid(out,p.vanillaId);
                 out.writeBoolean(p.prior!=null); if(p.prior!=null) uuid(out,p.prior);
                 out.writeUTF(p.beforeVanilla); out.writeUTF(p.afterVanilla); out.writeLong(p.oldRevision); out.writeInt(p.entries.size());
@@ -342,6 +399,25 @@ public final class TransactionCoordinator implements AutoCloseable {
         try(var in=new DataInputStream(new ByteArrayInputStream(body))) {
             require(in.readInt()==MAGIC&&in.readInt()==VERSION,"Unsupported WAL format");
             int phase=in.readUnsignedByte(); if(phase==0) { require(in.read()==-1,"Trailing empty WAL data"); return null; }
+            if(phase==2){
+                UUID tx=uuid(in);int n=in.readInt();require(!ZERO.equals(tx)&&n>=1&&n<=3,"Invalid standalone WAL metadata");
+                var entries=new ArrayList<Entry>();int last=0;
+                for(int i=0;i<n;i++){
+                    int k=in.readUnsignedByte();require(k>last&&k<FileKind.values().length,"Invalid standalone participant");last=k;
+                    FileKind kind=FileKind.values()[k];String old=readHash(in);int length=in.readInt();
+                    require(length>0&&length<=kind.limit&&length<=in.available(),"Invalid standalone payload size");
+                    byte[] payload=in.readNBytes(length);require(payload.length==length,"Truncated standalone payload");entries.add(new Entry(kind,old,payload));
+                }
+                require(in.read()==-1,"Trailing standalone WAL bytes");
+                if(n==3){
+                    require(entries.get(0).kind==FileKind.MARKET&&entries.get(1).kind==FileKind.MARKET_MIRROR&&entries.get(2).kind==FileKind.MARKET_HEAD,"Incomplete standalone market bundle");
+                    byte[] m=entries.get(0).after;NamedOwnership.marketTokens(m);
+                    require(entries.get(0).before.equals(entries.get(1).before)&&Arrays.equals(m,entries.get(1).after)&&Arrays.equals(digestBytes(m),entries.get(2).after),"Invalid standalone market bundle");
+                }else if(n==1&&entries.get(0).kind==FileKind.SAFES)NamedOwnership.validateSafes(entries.get(0).after);
+                else if(n==1&&entries.get(0).kind==FileKind.ANTENNAS)NamedOwnership.validateAntennas(entries.get(0).after);
+                else throw new IOException("Invalid standalone participant set");
+                return new Pending(tx,null,null,null,null,null,-1,List.copyOf(entries));
+            }
             require(phase==1,"Unknown WAL phase"); UUID tx=uuid(in); Nickname name=new Nickname(in.readUTF()); UUID id=uuid(in);
             UUID prior=in.readBoolean()?uuid(in):null;
             String before=readHash(in),after=readHash(in); long revision=in.readLong(); int n=in.readInt();

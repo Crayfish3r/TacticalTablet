@@ -148,7 +148,8 @@ public final class People {
     public static void send(Action a,UUID id,String text) { CHANNEL.sendToServer(new Request(a,id,text)); }
 
     private static boolean wants(ServerPlayer p,ServerPlayer other) {
-        return PlayerWallet.journal(p).getCompound("contacts").getBoolean(other.getStringUUID());
+        if(!PlayerWallet.jsonSessionReady(p)||!PlayerWallet.jsonSessionReady(other))return false;
+        return PlayerWallet.journal(p).getCompound("contacts").getBoolean(PlayerOwners.key(other));
     }
     public static boolean friends(ServerPlayer a,ServerPlayer b) {
         return a!=b && wants(a,b) && wants(b,a);
@@ -191,7 +192,7 @@ public final class People {
         }
         if (watch==null) return;
         ServerPlayer other=p.server.getPlayerList().getPlayer(r.target);
-        if (other==null || p==other) return;
+        if (other==null || p==other || !PlayerWallet.jsonSessionReady(other)) return;
         if (r.action==Action.MESSAGE) {
             var text=r.text.strip();
             if (text.isEmpty() || text.chars().anyMatch(ch->Character.isISOControl(ch) || ch==167)) return;
@@ -206,8 +207,8 @@ public final class People {
         var contacts=j.getCompound("contacts");
         if (invite) {
             if (contacts.size()>=LIMIT) return;
-            contacts.putBoolean(other.getStringUUID(),true);
-        } else contacts.remove(other.getStringUUID());
+            contacts.putBoolean(PlayerOwners.key(other),true);
+        } else contacts.remove(PlayerOwners.key(other));
         j.put("contacts",contacts);
         if (!PlayerWallet.commit(p,Map.of(),PlayerWallet.balance(p),j)) {
             p.sendSystemMessage(Component.literal("Не удалось сохранить контакты"));
@@ -245,6 +246,7 @@ public final class People {
     private static Map<UUID,Profile> sample(MinecraftServer server) {
         Map<UUID,Profile> profiles=new LinkedHashMap<>();
         for (var player:server.getPlayerList().getPlayers()) {
+            if(!PlayerWallet.jsonSessionReady(player))continue;
             profiles.put(player.getUUID(),new Profile(player));
             if (profiles.size()==LIMIT) break;
         }
@@ -264,8 +266,8 @@ public final class People {
             var other=profile.player;
             var id=other.getUUID();
             var old=rows.get(id);
-            boolean sent=viewer!=other && contacts.getBoolean(other.getStringUUID());
-            boolean received=viewer!=other && profile.contacts.getBoolean(viewer.getStringUUID());
+            boolean sent=viewer!=other && contacts.getBoolean(PlayerOwners.key(other));
+            boolean received=viewer!=other && profile.contacts.getBoolean(PlayerOwners.key(viewer));
             int mask=old==null?ALL:0;
             if (old!=null) {
                 if (!old.name.equals(profile.name)) mask|=NAME;
@@ -350,7 +352,7 @@ public final class People {
     }
 
     private static boolean valid(ServerPlayer player) {
-        return player.isAlive() && !player.isSpectator() && player.containerMenu==player.inventoryMenu;
+        return PlayerWallet.jsonSessionReady(player) && player.isAlive() && !player.isSpectator() && player.containerMenu==player.inventoryMenu;
     }
 
     @SubscribeEvent public static void tick(TickEvent.ServerTickEvent event) {

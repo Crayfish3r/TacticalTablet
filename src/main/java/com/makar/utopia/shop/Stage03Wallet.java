@@ -74,6 +74,11 @@ final class Stage03Wallet {
         if(cached==null||cached.revision()!=profile.revision()){cached=new Decoded(profile.revision(),decode(profile));decoded.put(s,cached);}
         return cached.journal().copy();
     }
+    VerifiedIdentities identities()throws IOException{return backend.identities();}
+    byte[] namedImage(TransactionCoordinator.Store store)throws IOException{return backend.namedImage(store);}
+    void namedCheckpoint(TransactionCoordinator.Store store,byte[] image)throws IOException{backend.namedCheckpoint(store,image);}
+    CompoundTag offlineJournal(UUID locator)throws IOException{return decode(backend.load(backend.identities().byId(locator).nickname()));}
+    boolean usable(){return backend.usable();}
     ProfileAdministration administration(){return new ProfileAdministration(backend,InfoStats::cash);}
     /** Only the unified transaction path may call this, with validated candidates. Callback
      * may publish precomputed RAM state only, and must not read the wallet while WAL is pending. */

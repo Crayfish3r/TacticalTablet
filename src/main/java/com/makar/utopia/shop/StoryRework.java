@@ -144,7 +144,7 @@ public final class StoryRework {
     }
     static void afterSale(CompoundTag j) { if (enabled(j) && phase(j)==Phase.RETURN) set(j,Phase.ROUTE); }
     private static boolean sample(ServerPlayer p,ItemStack stack) {
-        var tag=stack.getTag(); return tag!=null && tag.hasUUID(SAMPLE) && p.getUUID().equals(tag.getUUID(SAMPLE));
+        var tag=stack.getTag(); return PlayerOwners.tagMatches(tag,SAMPLE,p);
     }
     static boolean portSale(ServerPlayer p,ItemStack stack) {
         if (phase(PlayerWallet.journal(p))!=Phase.RETURN) return false;
@@ -374,7 +374,7 @@ public final class StoryRework {
         }
         if (!reached(System.currentTimeMillis(),data(j).getLong("openAt"))) return;
         if (live==Phase.PORT_OPEN) {
-            var sample=new ItemStack(Items.GUNPOWDER); sample.getOrCreateTag().putUUID(SAMPLE,p.getUUID()); Contracts.markFound(sample);
+            var sample=new ItemStack(Items.GUNPOWDER); PlayerOwners.put(sample.getOrCreateTag(),SAMPLE,p.getUUID()); Contracts.markFound(sample);
             if (!plan.add(sample)) { fail(p,"Освободи место для находки"); return; }
             j.putBoolean("trainingFound",true); set(j,Phase.RETURN);
             save(p,j,plan,"Первая ходка • Продай находку Бодяну");

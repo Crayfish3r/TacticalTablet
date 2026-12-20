@@ -6,6 +6,7 @@ import com.makar.utopia.Utopia;
 import com.makar.utopia.persistence.DurableFiles;
 import com.makar.utopia.persistence.player.InventoryReceipt;
 import com.makar.utopia.persistence.player.PlayerProfile;
+import com.makar.utopia.persistence.player.VerifiedIdentities;
 import com.makar.utopia.persistence.player.TransactionCoordinator;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtIo;
@@ -40,6 +41,22 @@ final class PlayerWallet {
     }
 
     static boolean jsonActive() { return json != null; }
+    static VerifiedIdentities identities()throws IOException{
+        if(json==null)throw new IOException("Named wallet not installed");return json.identities();
+    }
+    static byte[] namedImage(TransactionCoordinator.Store store)throws IOException{
+        if(json==null)throw new IOException("Named wallet not installed");return json.namedImage(store);
+    }
+    static void namedCheckpoint(TransactionCoordinator.Store store,byte[] image)throws IOException{
+        if(json==null)throw new IOException("Named wallet not installed");json.namedCheckpoint(store,image);
+    }
+    static CompoundTag offlineJournal(UUID locator)throws IOException{
+        if(json==null)throw new IOException("Named wallet not installed");return json.offlineJournal(locator);
+    }
+    static boolean namedUsable(){return json!=null&&json.usable();}
+    static void requireKnownOutcome(Exception failure){
+        if(json!=null&&!json.usable())throw new IllegalStateException("Named persistence blocked; recovery required before any save",failure);
+    }
     static boolean jsonSessionReady(ServerPlayer player) { return json==null || ready(player); }
 
     static boolean login(ServerPlayer player) {
@@ -67,6 +84,7 @@ final class PlayerWallet {
     }
 
     static void stop() {
+        NamedPlayerTransactions.stop();
         if (json==null) return;
         var previous=json;json=null;
         try { previous.close(); }

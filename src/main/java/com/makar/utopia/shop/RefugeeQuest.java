@@ -354,7 +354,7 @@ final class RefugeeQuest {
         if (!w.isNpc(e.getEntity())) return;
         var attacker=responsible(e.getSource().getEntity());
         if (attacker==null) attacker=responsible(e.getSource().getDirectEntity());
-        if (!(attacker instanceof ServerPlayer p) || !w.owner.equals(p.getUUID()) || !combatOwner(p,w.attempt)) e.setCanceled(true);
+        if (!(attacker instanceof ServerPlayer p) || !PlayerOwners.matches(w.owner,p) || !combatOwner(p,w.attempt)) e.setCanceled(true);
     }
 
     @SubscribeEvent(priority=EventPriority.LOWEST)
@@ -363,11 +363,11 @@ final class RefugeeQuest {
         if (!(e.getEntity() instanceof ServerPlayer) && !e.getEntity().getPersistentData().hasUUID(RefugeeLoot.ATTEMPT_KEY)) return;
         var w=RefugeeWreck.get(level);
         if (w.free() || !w.operational()) return;
-        if (e.getEntity() instanceof ServerPlayer p && p.getUUID().equals(w.owner)) { w.beginCleanup(); return; }
+        if (e.getEntity() instanceof ServerPlayer p && PlayerOwners.matches(w.owner,p)) { w.beginCleanup(); return; }
         if (w.isNpc(e.getEntity())) {
             var attacker=responsible(e.getSource().getEntity());
             if (attacker==null) attacker=responsible(e.getSource().getDirectEntity());
-            if (!(attacker instanceof ServerPlayer p) || !p.getUUID().equals(w.owner) || !combatOwner(p,w.attempt)) {
+            if (!(attacker instanceof ServerPlayer p) || !PlayerOwners.matches(w.owner,p) || !combatOwner(p,w.attempt)) {
                 w.beginCleanup(); return;
             }
             w.recordDeath(e.getEntity());

@@ -394,6 +394,7 @@ public final class Market {
             retryLogisticsAt=0;
             rearm();
         } catch (IOException|RuntimeException ex) {
+            PlayerWallet.requireKnownOutcome(ex);
             retryLogisticsAt=now+10000;
             PlayerWallet.reportFailure("Cannot commit logistics delivery",ex);
         } finally { committing=false; }
@@ -438,6 +439,7 @@ public final class Market {
             }
             nextInfoAt=InfoStats.nextSample(now);
         } catch (IOException|RuntimeException ex) {
+            PlayerWallet.requireKnownOutcome(ex);
             nextInfoAt=now+60000;
             PlayerWallet.reportFailure("Cannot commit economy price observation",ex);
         } finally { committing=false; }
@@ -531,7 +533,7 @@ public final class Market {
             if (t==Shop.Station.HILL) next.orders.put("hillMissed",now/PERIOD+1);
         }
         try { store.write(new Prepared(null,next,null,null),null); }
-        catch (IOException|RuntimeException ex) { Utopia.LOGGER.error("Incident settlement failed",ex); return false; }
+        catch (IOException|RuntimeException ex) { PlayerWallet.requireKnownOutcome(ex); Utopia.LOGGER.error("Incident settlement failed",ex); return false; }
         state=next;
         rearm();
         return true;
@@ -677,7 +679,7 @@ public final class Market {
         if (committing) return false;
         var next=state.withPort(lease);
         try { store.write(new Prepared(null,next,null,null),null); }
-        catch (IOException|RuntimeException ex) { Utopia.LOGGER.error("Cannot save port store",ex); return false; }
+        catch (IOException|RuntimeException ex) { PlayerWallet.requireKnownOutcome(ex); Utopia.LOGGER.error("Cannot save port store",ex); return false; }
         state=next;
         return true;
     }
@@ -711,7 +713,7 @@ public final class Market {
         if (balance<0) return Result.BALANCE_LIMIT;
         long beforeBalance=PlayerWallet.balance(p);
         if (journal==null && trade==null && missed.isEmpty() && delivery==null && balance==beforeBalance)
-            return PlayerWallet.persist(p,changes,balance,null,null);
+            return PlayerWallet.jsonActive()?NamedPlayerTransactions.commit(p,changes,balance,null,store,null,unused->{}):PlayerWallet.persist(p,changes,balance,null,null);
         var next=state.copy();
         long now=System.currentTimeMillis();
         boolean modified=trade!=null || balance!=beforeBalance;
@@ -763,7 +765,7 @@ public final class Market {
                 next=next.withPressure(new PressureRun(newPressure.getUUID(Pressure.KEY),p.getUUID(),newPressure.getLong("until"),0));
                 modified=true;
             } else if (current!=null && oldPressure.hasUUID(Pressure.KEY)
-                    && current.id().equals(oldPressure.getUUID(Pressure.KEY)) && current.owner().equals(p.getUUID())) {
+                    && current.id().equals(oldPressure.getUUID(Pressure.KEY)) && PlayerOwners.matches(current.owner(),p)) {
                 if (!newPressure.hasUUID(Pressure.KEY)) {
                     next=next.withPressure(current.release());
                     modified=true;
@@ -826,11 +828,17 @@ public final class Market {
             }
         }
         for (var station:missed) modified|=missedContract(next,station,now);
-        if (!modified) return PlayerWallet.persist(p,changes,balance,journal,null);
+        if (!modified) return PlayerWallet.jsonActive()?NamedPlayerTransactions.commit(p,changes,balance,journal,store,null,unused->{}):PlayerWallet.persist(p,changes,balance,journal,null);
         // Record only in the candidate ledger. Recovery selects it iff the wallet save commits.
         InfoStats.cash(next.orders,beforeBalance,balance,now);
         if (trade!=null && trade.payment>=0)
             InfoStats.trade(next.orders,trade.owner.name(),key(trade.owner,trade.product),trade.units,trade.payment,now);
+        if(PlayerWallet.jsonActive()){
+            var candidate=next;
+            try{validateLogistics(candidate);}catch(RuntimeException ex){return Result.INVALID_DATA;}
+            var result=NamedPlayerTransactions.commit(p,changes,balance,journal,store,candidate,txn->{store.confirmed(p.getUUID(),txn);state=candidate;});
+            if(result.ok())rearm();return result;
+        }
         var tx=UUID.randomUUID();
         try {
             validateLogistics(next);
