@@ -35,6 +35,28 @@ final class NamedPlayerTransactions {
         var frozen=next.copy();
         return stage(actor,new Participant(Store.ANTENNAS,()->NamedOwnership.antennasFromLegacy(AntennaStore.stage02Checkpoint(frozen),PlayerWallet.identities()),()->store.committed(frozen)),action);
     }
+    static Result payment(ServerPlayer payer,ServerPlayer payee,UUID tx,long fromRevision,long toRevision,
+                          long cents,String comment,long now) {
+        thread(payer);
+        if(scope(payer).busy())return Result.BUSY;
+        if(!MoneyTransfers.available(payer) || !MoneyTransfers.available(payee) || payer.server!=payee.server)
+            return Result.WALLET_UNAVAILABLE;
+        try {
+            var a=PlayerWallet.jsonSnapshot(payer);
+            var b=PlayerWallet.jsonSnapshot(payee);
+            if(a.revision()!=fromRevision || b.revision()!=toRevision)return Result.CONFLICT;
+            if(PlayerWallet.commitPair(payer,a,payee,b,tx,now,cents,comment)!=TransactionCoordinator.Outcome.COMMITTED)
+                throw PersistenceRuntime.fatal(new IOException("Unexpected pair outcome"));
+            return Result.COMMITTED;
+        } catch(IOException|RuntimeException ex) {
+            // Once publication of the intent begins the writer stays blocked on every exception.
+            PlayerWallet.requireKnownOutcome(ex);
+            PlayerWallet.reportFailure("Payment preflight failed",ex);
+            if(ex instanceof TransactionCoordinator.PairDurabilityException)return Result.PLAYER_WRITE_FAILED;
+            return Result.INVALID_DATA;
+        }
+    }
+
     static Result commit(ServerPlayer actor,Map<Integer,ItemStack> changes,long cents,CompoundTag journal,
                          MarketStore market,Market.Ledger next,java.util.function.Consumer<UUID> installMarket){
         thread(actor);if(!PlayerWallet.jsonActive())throw new IllegalStateException("Named transaction without named authority");

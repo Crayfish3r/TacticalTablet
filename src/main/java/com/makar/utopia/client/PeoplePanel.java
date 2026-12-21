@@ -37,6 +37,7 @@ public final class PeoplePanel {
     private boolean inbox;
     private PeopleChat chat;
     private SosPanel sos;
+    private MoneyPanel money;
     private static long listVersion;
     private long source=-1;
     private List<UUID> filtered=List.of();
@@ -81,6 +82,8 @@ public final class PeoplePanel {
     }
 
     static void retryRoster() {
+        if (Minecraft.getInstance().screen instanceof TabletPrototypeScreen tablet && tablet.map().people.money!=null)
+            MoneyPanel.tick();
         SosPanel.tick(Minecraft.getInstance().screen instanceof TabletPrototypeScreen screen && screen.map().people.sos!=null);
         long now=net.minecraft.Util.getMillis();
         if (!notice.isEmpty() && now>=noticeUntil) { notice=""; revision++; }
@@ -88,7 +91,7 @@ public final class PeoplePanel {
         if (pending!=0 && now>=timeout) {
             pending=0;
             resync();
-            notice("timeout");
+            notice(submitted==People.Action.MONEY_CONFIRM?"money.unknown":"timeout");
         }
         if (waiting && now>=retryAt) {
             openRoster();
@@ -101,6 +104,8 @@ public final class PeoplePanel {
         pending=0;
         revision++;
         if (reply.revision()>sequence || reply.revision()==0 && sequence>0) resync();
+        if (submitted==People.Action.MONEY_CONFIRM && Minecraft.getInstance().screen instanceof TabletPrototypeScreen screen
+                && screen.map().people.money!=null) screen.map().people.money=MoneyPanel.history();
         if (reply.result()!=People.Result.OK) {
             if (reply.result()==People.Result.STALE || reply.result()==People.Result.DENIED && reply.serial()==0) resync();
             notice("error."+key(reply.result()));
@@ -108,7 +113,11 @@ public final class PeoplePanel {
             var panel=screen.map().people;
             if (panel.chat!=null && submittedPeer.equals(panel.selected)) panel.chat.confirmed(submitted,submittedRef);
             if (panel.sos!=null) panel.sos.confirmed(submitted,submittedRef);
+            if (panel.money!=null) panel.money.reply(submitted,reply.quote(),submittedPeer,submittedRef);
             switch (submitted) {
+                case MONEY_CONFIRM -> notice("money.sent");
+                case MONEY_ASK -> { panel.money=null;notice("money.asked"); }
+                case MONEY_DECLINE -> notice("money.declined");
                 case SOS_SEND -> notice("sos.sent");
                 case SOS_END -> notice("sos.ended");
                 case SOS_RESPOND -> notice("sos.responding");
@@ -133,6 +142,14 @@ public final class PeoplePanel {
     }
 
     private void request(People.Action action,UUID target,String text,UUID reference,SosNetwork.Draft draft) {
+        request(action,target,text,reference,draft,0);
+    }
+
+    void moneyDraft(boolean ask,UUID target,long cents,String text) {
+        request(ask?People.Action.MONEY_ASK:People.Action.MONEY_PREVIEW,target,text,null,null,cents);
+    }
+
+    private void request(People.Action action,UUID target,String text,UUID reference,SosNetwork.Draft draft,long cents) {
         if (waiting || stream==null || pending!=0 || Minecraft.getInstance().getConnection()==null) return;
         submitted=action;
         submittedPeer=target;
@@ -142,7 +159,7 @@ public final class PeoplePanel {
         notice="";
         revision++;
         if (action==People.Action.MESSAGE) PeopleMail.submitting(target);
-        People.send(action,target,text,stream,sequence,pending,reference,draft);
+        People.send(action,target,text,stream,sequence,pending,reference,draft,cents);
     }
 
     private static void resync() {
@@ -151,6 +168,9 @@ public final class PeoplePanel {
         roster.clear();
         settings=null;
         SosPanel.clear();
+        MoneyPanel.clear();
+        if (Minecraft.getInstance().screen instanceof TabletPrototypeScreen screen && screen.map().people.money!=null)
+            screen.map().people.money=MoneyPanel.history();
         update(List.of(),0);
         notice("resync");
         requestFull(People.Action.RESYNC);
@@ -175,6 +195,7 @@ public final class PeoplePanel {
             roster.put(id,row);
         }
         if (!SosPanel.accept(packet.calls().orElse(null),packet.full())) { resync(); return; }
+        packet.payments().ifPresent(MoneyPanel::update);
         sequence=packet.revision();
         waiting=false;
         packet.settings().ifPresent(s->settings=s);
@@ -204,6 +225,7 @@ public final class PeoplePanel {
         pending=serial=0;
         settings=null;
         SosPanel.clear();
+        MoneyPanel.clear();
         notice="";
         sequence=0;
         waiting=false;
@@ -279,6 +301,7 @@ public final class PeoplePanel {
     private void select(UUID id) {
         selected=id;
         sos=null;
+        money=null;
         chat=null;
         blocks=false;
         revision++;
@@ -303,7 +326,7 @@ public final class PeoplePanel {
         g.fill(0,0,384,h,BG);
         g.fill(0,0,384,23,PANEL);
         g.fill(6,7,8,16,SAND);
-        String back=sos!=null && sos.nested()?"sos.calls":blocks?"profile":chat!=null?chat.backLabel(inbox):"title";
+        String back=money!=null?"profile":sos!=null && sos.nested()?"sos.calls":blocks?"profile":chat!=null?chat.backLabel(inbox):"title";
         label(g,selected==null && !inbox && sos==null?tr("title"):"< "+tr(back),13,7,79,MINT);
         button(g,313,3,65,17,tr("map")+" >",false);
         if (!notice.isEmpty() || pending!=0) {
@@ -318,6 +341,7 @@ public final class PeoplePanel {
             return;
         }
         refresh(h);
+        if (money!=null) { money.draw(g,h); return; }
         if (sos!=null) { sos.draw(g,h); return; }
         if (chat!=null) { chat.draw(g,h); return; }
         if (inbox) { drawInbox(g,h); return; }
@@ -389,7 +413,8 @@ public final class PeoplePanel {
             label(g,tr(labels[i]),12,y+6,194,PAPER);
             button(g,213,y,165,21,tr(values[i])+" >",false);
         }
-        button(g,6,200,372,22,tr("blocks",settings.blocks().size())+" >",false);
+        button(g,6,200,181,22,tr("blocks",settings.blocks().size())+" >",false);
+        button(g,191,200,187,22,tr("money.title",MoneyPanel.count())+" >",MoneyPanel.count()>0);
     }
 
     private void drawBlocks(GuiGraphics g,int h) {
@@ -418,6 +443,10 @@ public final class PeoplePanel {
         button(g,6,109,372,23,tr("open_chat",PeopleMail.unread(selected)),true);
         if (!stopped) button(g,6,137,372,21,tr("share_pin"),false);
         if (!PeopleMail.cards(selected).isEmpty()) label(g,tr("pin_waiting"),12,168,355,SAND);
+        if (!stopped) {
+            button(g,6,188,183,25,tr("money.send"),true);
+            button(g,193,188,185,25,tr("money.ask"),false);
+        }
     }
 
     private void drawInbox(GuiGraphics g,int h) {
@@ -452,6 +481,7 @@ public final class PeoplePanel {
         }
         if (waiting || settings==null) return;
         refresh(h);
+        if (money!=null) { if (pending==0) money.click(this,x,y,h); return; }
         if (sos!=null) { sos.click(this,x,y,h); return; }
         if (chat!=null) { chat.click(this,x,y,h); return; }
         if (inbox) {
@@ -491,6 +521,12 @@ public final class PeoplePanel {
         var r=roster.get(selected);
         if (x<6 || x>=378) return;
         if (r==null || !self(r)) {
+            if (r!=null && !blocked(selected) && y>=188 && y<213 && pending==0) {
+                money=new MoneyPanel(selected,x>=193);
+                request(People.Action.MONEY_VIEW,Minecraft.getInstance().player.getUUID());
+                revision++;
+                return;
+            }
             boolean share=r!=null && !blocked(selected) && y>=137 && y<158;
             if (share || y>=109 && y<132) {
                 chat=new PeopleChat(selected);
@@ -513,8 +549,13 @@ public final class PeoplePanel {
                     default -> People.Action.INVITES;
                 },selected);
             } else if (y>=200 && y<222) {
-                blocks=true;
-                blockScroll=0;
+                if (x>=191) {
+                    money=new MoneyPanel(null,false);
+                    request(People.Action.MONEY_VIEW,selected);
+                } else {
+                    blocks=true;
+                    blockScroll=0;
+                }
                 revision++;
             }
         } else if (y>=83 && y<103) {
@@ -528,7 +569,10 @@ public final class PeoplePanel {
 
     private void refilter() { source=-1; scroll=0; revision++; }
     private void back() {
-        if (sos!=null) {
+        if (money!=null) {
+            if (!money.back()) money=null;
+            revision++;
+        } else if (sos!=null) {
             if (!sos.back()) sos=null;
             revision++;
         } else if (chat!=null) {
@@ -544,7 +588,8 @@ public final class PeoplePanel {
     }
     void scroll(double delta) {
         int step=delta>0?1:-1;
-        if (sos!=null) sos.scroll(step);
+        if (money!=null) money.scroll(step);
+        else if (sos!=null) sos.scroll(step);
         else if (chat!=null) chat.scroll(step);
         else if (inbox) inboxScroll=Math.max(0,inboxScroll-step);
         else if (blocks) blockScroll=Math.max(0,blockScroll-step);
@@ -555,6 +600,7 @@ public final class PeoplePanel {
     boolean key(int key) {
         if (key==GLFW.GLFW_KEY_ESCAPE) back();
         else if (key==GLFW.GLFW_KEY_TAB) return false;
+        else if (money!=null) { if (pending==0) money.key(key); }
         else if (sos!=null) sos.key(key);
         else if (chat!=null) chat.key(this,key);
         else if (key==GLFW.GLFW_KEY_BACKSPACE && selected==null && !inbox && !query.isEmpty()) {
@@ -565,7 +611,8 @@ public final class PeoplePanel {
     }
     void type(char c) {
         if (!net.minecraft.SharedConstants.isAllowedChatCharacter(c)) return;
-        if (sos!=null) sos.type(c);
+        if (money!=null) { if (pending==0) money.type(c); }
+        else if (sos!=null) sos.type(c);
         else if (chat!=null) chat.type(c);
         else if (selected==null && !inbox && query.length()<32) {
             query+=c;

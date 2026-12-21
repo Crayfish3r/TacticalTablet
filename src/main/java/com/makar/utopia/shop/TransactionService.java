@@ -22,6 +22,13 @@ final class TransactionService {
         boolean ok() { return this==COMMITTED; }
     }
 
+    static Result payment(ServerPlayer payer,ServerPlayer payee,java.util.UUID tx,long fromRevision,long toRevision,
+                          long cents,String comment,long now) {
+        if(!PlayerWallet.jsonActive() || !Shop.PEOPLE_TRANSFERS.get() || payer==payee)return Result.WALLET_UNAVAILABLE;
+        return Market.guardedPair(payer,payee,()->NamedPlayerTransactions.payment(
+                payer,payee,tx,fromRevision,toRevision,cents,comment,now));
+    }
+
     private TransactionService() {}
 
     static CompoundTag journal(ServerPlayer player) {

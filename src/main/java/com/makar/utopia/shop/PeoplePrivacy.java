@@ -13,7 +13,7 @@ import java.util.UUID;
 /** Server-thread policy for a single journal snapshot. Never send this object to the client. */
 record PeoplePrivacy(String owner, CompoundTag contacts, CompoundTag blocks,
                      boolean balance, boolean coordinates, People.Audience messages, boolean requests,
-                     People.Audience calls) {
+                     People.Audience calls,People.Audience payments) {
     static final String BLOCKS="peopleBlocks", OPTIONS="peoplePrivacy";
 
     static PeoplePrivacy read(ServerPlayer player,CompoundTag journal) {
@@ -22,7 +22,9 @@ record PeoplePrivacy(String owner, CompoundTag contacts, CompoundTag blocks,
         int calls=options.contains("calls")?options.getInt("calls"):mode;
         return new PeoplePrivacy(PlayerOwners.key(player),journal.getCompound("contacts"),journal.getCompound(BLOCKS),
                 options.getBoolean("balance"),!options.getBoolean("hideCoordinates"),
-                audience(mode),!options.getBoolean("noRequests"),audience(calls));
+                audience(mode),!options.getBoolean("noRequests"),audience(calls),
+                options.contains("payments") && !options.contains("payments",net.minecraft.nbt.Tag.TAG_INT)
+                        ?People.Audience.NONE:audience(options.getInt("payments")));
     }
 
     private static People.Audience audience(int mode) {
@@ -37,6 +39,9 @@ record PeoplePrivacy(String owner, CompoundTag contacts, CompoundTag blocks,
     boolean acceptsMessage(PeoplePrivacy sender) {
         return !blocked(sender) && (messages==People.Audience.ALL || messages==People.Audience.FRIENDS && friendsWith(sender));
     }
+    boolean acceptsPayment(PeoplePrivacy sender) {
+        return !blocked(sender) && (payments==People.Audience.ALL || payments==People.Audience.FRIENDS && friendsWith(sender));
+    }
     boolean acceptsRequest(PeoplePrivacy sender) {
         // Accepting an existing invitation isn't a new incoming invitation.
         return !blocked(sender) && (requests || wants(sender));
@@ -49,6 +54,7 @@ record PeoplePrivacy(String owner, CompoundTag contacts, CompoundTag blocks,
             case COORDINATES -> settings.putBoolean("hideCoordinates",!settings.getBoolean("hideCoordinates"));
             case MESSAGES -> settings.putInt("messages",Math.floorMod(settings.getInt("messages")+1,People.Audience.values().length));
             case INVITES -> settings.putBoolean("noRequests",!settings.getBoolean("noRequests"));
+            case MONEY_INCOMING -> settings.putInt("payments",(audience(settings.getInt("payments")).ordinal()+1)%People.Audience.values().length);
             case SOS_INCOMING -> {
                 int current=settings.getInt(settings.contains("calls")?"calls":"messages");
                 settings.putInt("calls",(audience(current).ordinal()+1)%People.Audience.values().length);

@@ -9,7 +9,7 @@ import java.security.MessageDigest;
 import java.util.*;
 
 /** Stage 02, detached single-writer protocol. No Forge registration or automatic activation.
- * The exact vanilla image with a new receipt is the only commit point. Never replay slots. */
+ * Single-player commits select by vanilla receipt. Global and pair intents select redo. */
 public final class TransactionCoordinator implements AutoCloseable {
     public enum Durability { REQUIRE_DIRECTORY_FORCE, PROCESS_CRASH_ONLY }
     public enum Outcome { NONE, ABORTED, COMMITTED }
@@ -31,10 +31,11 @@ public final class TransactionCoordinator implements AutoCloseable {
     private final Durability durability;
     private final Failpoint failpoint;
     private final Thread owner=Thread.currentThread();
-    private boolean closed, blocked, cacheReadable;
+    private boolean closed, blocked, cacheReadable, strictPair;
     private record Entry(FileKind kind,String before,byte[] after) {}
+    private sealed interface Intent permits Pending,PairIntent {}
     private record Pending(UUID tx,Nickname username,UUID vanillaId,UUID prior,String beforeVanilla,
-                           String afterVanilla,long oldRevision,List<Entry> entries) {}
+                           String afterVanilla,long oldRevision,List<Entry> entries) implements Intent {}
 
     /** Only the explicit, verified migration/bootstrap procedure may request bootstrap=true.
      * Missing or damaged WAL on an existing transaction directory is never a new world. */
@@ -71,6 +72,7 @@ public final class TransactionCoordinator implements AutoCloseable {
         dir(p);
         try(var f=FileChannel.open(p,StandardOpenOption.READ)) { f.force(true); }
         catch(IOException|RuntimeException ex) {
+            if(strictPair)throw new PairDurabilityException(p,ex);
             if(durability==Durability.REQUIRE_DIRECTORY_FORCE) throw new IOException("Cannot force directory: "+p,ex);
             // Explicit opt-in; guarantees limited to process crash, not power loss.
         }
@@ -108,7 +110,7 @@ public final class TransactionCoordinator implements AutoCloseable {
         return found;
     }
     private Path vanillaFile(UUID id) { return vanilla.resolve(id+".dat"); }
-    private Pending readWal() throws IOException { return decode(read(wal,WAL_LIMIT)); }
+    private Intent readWal() throws IOException { return decode(read(wal,WAL_LIMIT)); }
     private void idle() throws IOException {
         if(Thread.currentThread()==owner)cacheReadable=false;
         check();require(readWal()==null,"Pending transaction: recovery required before access");cacheReadable=true;
@@ -159,6 +161,9 @@ public final class TransactionCoordinator implements AutoCloseable {
         try(var files=Files.newDirectoryStream(players)) {
             for(Path file:files) {
                 String n=file.getFileName().toString();
+                // An interrupted atomic replace may leave the writer's uncommitted sibling.
+                // Never promote, delete or parse one as a player. Unknown entries still fail closed.
+                if(n.matches("\\.utopia-txn-[0-9]{1,20}\\.tmp") && Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS))continue;
                 require(n.endsWith(".json"),"Unexpected profile directory entry: "+n);
                 Nickname name;
                 try {name=new Nickname(n.substring(0,n.length()-5));} catch(IllegalArgumentException ex){throw new IOException("Invalid profile filename",ex);}
@@ -257,6 +262,208 @@ public final class TransactionCoordinator implements AutoCloseable {
         blocked=false;cacheReadable=true;
         return result;
     }
+    public static final class PairDurabilityException extends IOException {
+        private PairDurabilityException(Path path,Throwable cause) {
+            super("Directory sync required for payments: "+path,cause);
+        }
+    }
+
+    // UTX2 v1 discriminator 3. The common writer owns the entire interval, including RAM publication.
+    private record Side(Pending profile,byte[] vanillaImage) {}
+    private record PairIntent(UUID tx,Side payer,Side payee) implements Intent {}
+
+    private Side prepareSide(UUID tx,PlayerWalletBackend.Participant participant)throws IOException {
+        var old=participant.expected();
+        var name=old.username();
+        var id=participant.session().vanillaId();
+        byte[] current=read(target(name,FileKind.PROFILE),StrictJson.LIMIT);
+        require(PlayerProfile.decode(current).equals(old),"Pair disk profile differs from confirmed session");
+        byte[] vanillaBefore=read(vanillaFile(id),TypedNbt.MAX_BYTES);
+        var prior=InventoryReceipt.read(vanillaBefore,id);
+        require(Objects.equals(prior,participant.prior()) && !tx.equals(prior),"Stale pair inventory receipt");
+        byte[] image=participant.image().clone();
+        require(tx.equals(InventoryReceipt.read(image,id)),"Invalid new pair inventory receipt");
+        var entry=new Entry(FileKind.PROFILE,hash(current),participant.next().encode());
+        return new Side(new Pending(tx,name,id,prior,hash(vanillaBefore),hash(image),old.revision(),List.of(entry)),image);
+    }
+
+    private static void writeImage(DataOutputStream out,byte[] bytes)throws IOException {
+        out.writeUTF(hash(bytes));out.writeInt(bytes.length);out.write(bytes);
+    }
+    private static byte[] readImage(DataInputStream in,int limit)throws IOException {
+        String digest=readHash(in);
+        int size=in.readInt();
+        require(size>0 && size<=limit && size<=in.available(),"Invalid pair image size");
+        byte[] image=in.readNBytes(size);
+        require(image.length==size && digest.equals(hash(image)),"Pair image hash mismatch");
+        return image;
+    }
+    private static byte[] encodePair(PairIntent pair)throws IOException {
+        long size=0;
+        for(var side:List.of(pair.payer,pair.payee))
+            size+=(long)side.profile.entries.get(0).after.length+side.vanillaImage.length;
+        require(size<=WAL_LIMIT-2048,"Pair exceeds WAL limit");
+        var bytes=new ByteArrayOutputStream();
+        try(var out=new DataOutputStream(bytes)) {
+            out.writeInt(MAGIC);out.writeInt(VERSION);out.writeByte(3);uuid(out,pair.tx);
+            for(var side:List.of(pair.payer,pair.payee)) {
+                Pending p=side.profile;
+                out.writeUTF(p.username.spelling());uuid(out,p.vanillaId);out.writeLong(p.oldRevision);
+                out.writeBoolean(p.prior!=null);
+                if(p.prior!=null)uuid(out,p.prior);
+                out.writeUTF(p.entries.get(0).before);out.writeUTF(p.beforeVanilla);
+                writeImage(out,p.entries.get(0).after);
+                writeImage(out,side.vanillaImage);
+            }
+        }
+        require(bytes.size()<=WAL_LIMIT-64,"Oversized pair WAL");
+        bytes.write(digestBytes(bytes.toByteArray()));
+        return bytes.toByteArray();
+    }
+    private static Side readSide(UUID tx,DataInputStream in)throws IOException {
+        var name=new Nickname(in.readUTF());
+        var id=uuid(in);
+        long revision=in.readLong();
+        int flag=in.readUnsignedByte();
+        UUID prior=flag==1?uuid(in):null;
+        require(flag<=1 && !ZERO.equals(id) && !ZERO.equals(prior) && !tx.equals(prior)
+                && revision>=0 && revision<Long.MAX_VALUE,"Invalid pair metadata");
+        String profileBefore=readHash(in),vanillaBefore=readHash(in);
+        byte[] profile=readImage(in,StrictJson.LIMIT),image=readImage(in,TypedNbt.MAX_BYTES);
+        PlayerProfile next=PlayerProfile.decode(profile);
+        require(!profileBefore.equals(hash(profile)) && !vanillaBefore.equals(hash(image))
+                && name.equals(next.username()) && next.revision()==revision+1
+                && tx.equals(InventoryReceipt.read(image,id)),"Invalid pair participant");
+        NamedOwnership.validateProfile(next);
+        var entry=new Entry(FileKind.PROFILE,profileBefore,profile);
+        return new Side(new Pending(tx,name,id,prior,vanillaBefore,hash(image),revision,List.of(entry)),image);
+    }
+    private static PairIntent readPair(DataInputStream in)throws IOException {
+        var tx=uuid(in);
+        var a=readSide(tx,in);
+        var b=readSide(tx,in);
+        require(in.read()==-1 && !ZERO.equals(tx) && !a.profile.vanillaId.equals(b.profile.vanillaId)
+                && !a.profile.username.key().equals(b.profile.username.key()),"Invalid pair identities or trailing data");
+        return new PairIntent(tx,a,b);
+    }
+
+    private PlayerProfile backupSide(Side side,boolean create)throws IOException {
+        var p=side.profile;
+        var entry=p.entries.get(0);
+        if(create) {
+            var current=read(target(p.username,FileKind.PROFILE),StrictJson.LIMIT);
+            require(hash(current).equals(entry.before),"Stale pair backup source");
+            backup(p,entry,current,true);
+        }
+        var file=checkBackupTarget(p,entry);
+        byte[] bytes=read(file,StrictJson.LIMIT);
+        var old=PlayerProfile.decode(bytes);
+        require(hash(bytes).equals(entry.before) && old.username().equals(p.username) && old.revision()==p.oldRevision,
+                "Invalid required pair backup");
+        forceDirectory(file.getParent());
+        return old;
+    }
+
+    private void verifyPlan(PairIntent pair,boolean create)throws IOException {
+        var a=backupSide(pair.payer,create);
+        var b=backupSide(pair.payee,create);
+        var debit=PlayerProfile.decode(pair.payer.profile.entries.get(0).after);
+        var credit=PlayerProfile.decode(pair.payee.profile.entries.get(0).after);
+        var payments=PaymentHistory.read(debit);
+        require(!payments.isEmpty(),"Missing pair history");
+        var p=payments.get(0);
+        // Recreate both complete profiles from the verified old generations. This also protects
+        // every unrelated journal field, boundary and market/safe/antenna receipt during redo.
+        var expected=PaymentHistory.plan(a,b,pair.tx,p.time(),p.cents(),p.comment());
+        require(debit.equals(expected.debit()) && credit.equals(expected.credit()),"Unbalanced or unrelated pair transition");
+    }
+
+    private record Generation(Path path,int limit,String before,String after,byte[] bytes) {
+        boolean isNew()throws IOException {
+            String actual=hash(read(path,limit));
+            require(actual.equals(before) || actual.equals(after),"Unknown pair generation: "+path);
+            return actual.equals(after);
+        }
+    }
+    private List<Generation> generations(PairIntent pair)throws IOException {
+        var files=new ArrayList<Generation>();
+        for(var side:List.of(pair.payer,pair.payee)) {
+            var p=side.profile;
+            var e=p.entries.get(0);
+            files.add(new Generation(target(p.username,FileKind.PROFILE),StrictJson.LIMIT,e.before,hash(e.after),e.after));
+            files.add(new Generation(vanillaFile(p.vanillaId),TypedNbt.MAX_BYTES,p.beforeVanilla,p.afterVanilla,side.vanillaImage));
+        }
+        return files;
+    }
+
+    private void preflightPair(List<Generation> files)throws IOException {
+        for(var dir:List.of(world,root,players,backups,vanilla,transactions))forceDirectory(dir);
+        for(var f:files)require(Files.isWritable(f.path) && !f.isNew(),"Pair participant not writable or changed");
+        require(Files.isWritable(wal),"WAL not writable");
+        // Exercise the same filesystem primitives before selecting redo, without touching participants.
+        for(var dir:List.of(players,vanilla,transactions)) {
+            Path temp=Files.createTempFile(dir,".utopia-txn-",".tmp");
+            try { write(temp,new byte[]{1},true); }
+            finally { Files.deleteIfExists(temp); }
+        }
+    }
+
+    Outcome commitPair(UUID tx,PlayerWalletBackend.Participant payer,PlayerWalletBackend.Participant payee,
+                       LivePublication publish)throws IOException {
+        idle();
+        Objects.requireNonNull(publish);
+        require(tx!=null && !ZERO.equals(tx),"Invalid pair id");
+        var candidate=new PairIntent(tx,prepareSide(tx,payer),prepareSide(tx,payee));
+        byte[] intent=encodePair(candidate);
+        var pair=(PairIntent)decode(intent);
+        // Never silently downgrade payment durability, even on a process-crash-only installation.
+        strictPair=true;
+        try {
+            preflightPair(generations(pair));
+            verifyPlan(pair,true);
+            verifyBefore(pair.payer.profile);
+            verifyBefore(pair.payee.profile);
+            idle();
+            blocked=true;cacheReadable=false;
+            write(wal,intent,true); // Sole commit point. Every later failure requires fail-stop and redo.
+            require(Arrays.equals(intent,read(wal,WAL_LIMIT)),"Pair WAL readback mismatch");
+            var result=resolvePair(pair,publish);
+            blocked=false;cacheReadable=true;
+            return result;
+        } finally { strictPair=false; }
+    }
+
+    private Outcome resolvePair(PairIntent pair,LivePublication publish)throws IOException {
+        forceDirectory(transactions);
+        var files=generations(pair);
+        // No participant may be touched until BOTH backups and all four generations are known.
+        for(var file:files)file.isNew();
+        verifyPlan(pair,false);
+        for(var side:List.of(pair.payer,pair.payee)) {
+            var p=side.profile;
+            byte[] image=read(vanillaFile(p.vanillaId),TypedNbt.MAX_BYTES);
+            UUID expected=hash(image).equals(p.beforeVanilla)?p.prior:pair.tx;
+            require(Objects.equals(expected,InventoryReceipt.read(image,p.vanillaId)),"Pair receipt mismatch");
+        }
+        for(var file:files) {
+            if(!file.isNew())write(file.path,file.bytes,true);
+            else forceDirectory(file.path.getParent());
+        }
+        for(var file:files)require(file.isNew(),"Incomplete pair publication");
+        profiles.unload(pair.payer.profile.username);
+        profiles.unload(pair.payee.profile.username);
+        publish.publish();
+        for(var file:files)require(file.isNew(),"Pair changed during publication");
+        clear();
+        return Outcome.COMMITTED;
+    }
+
+    public String pendingKind()throws IOException {
+        check();
+        var intent=readWal();
+        return intent==null?"EMPTY":intent instanceof PairIntent?"PAIR":((Pending)intent).username==null?"GLOBAL":"SINGLE";
+    }
+
     /** Standalone domain checkpoint in named mode. The durable WAL intent itself is the
      * commit point: no player inventory or profile participates, and receipts cannot change.
      * An exception after prepare must not be reported as a normal rejected operation. */
@@ -330,8 +537,23 @@ public final class TransactionCoordinator implements AutoCloseable {
      * Never invoke on the failed live instance. Missing playerdata while pending blocks recovery. */
     public Outcome recover() throws IOException {
         if(Thread.currentThread()==owner)cacheReadable=false;
-        check(); Pending p=readWal(); if(p==null) { cacheReadable=true;return Outcome.NONE; }
-        blocked=true; Outcome out=p.username==null?resolveGlobal(p,()->{}):resolve(p,()->{}); blocked=false;cacheReadable=true;return out;
+        check(); Intent intent=readWal(); if(intent==null) { cacheReadable=true;return Outcome.NONE; }
+        blocked=true;
+        Outcome out;
+        if(intent instanceof PairIntent pair) {
+            // Registration changes share our writer, so there can be no pending enrollment here.
+            var manifest=ActivationManifest.read(world);
+            require(manifest.durability()==durability,"Pair durability mismatch");
+            for(var side:List.of(pair.payer,pair.payee))
+                manifest.identities().verifySession(side.profile.vanillaId,side.profile.username.spelling());
+            strictPair=true;
+            try { out=resolvePair(pair,()->{}); }
+            finally { strictPair=false; }
+        } else {
+            var p=(Pending)intent;
+            out=p.username==null?resolveGlobal(p,()->{}):resolve(p,()->{});
+        }
+        blocked=false;cacheReadable=true;return out;
     }
     private Outcome resolve(Pending p,LivePublication publication) throws IOException {
         byte[] inventory=read(vanillaFile(p.vanillaId),TypedNbt.MAX_BYTES);
@@ -406,13 +628,14 @@ public final class TransactionCoordinator implements AutoCloseable {
         byte[] body=b.toByteArray(); require(body.length<=WAL_LIMIT-64,"WAL size limit");
         b.write(digestBytes(body)); return b.toByteArray();
     }
-    private static Pending decode(byte[] bytes) throws IOException {
+    private static Intent decode(byte[] bytes) throws IOException {
         require(bytes.length>=73&&bytes.length<=WAL_LIMIT,"WAL size invalid");
         byte[] body=Arrays.copyOf(bytes,bytes.length-64);
         require(MessageDigest.isEqual(Arrays.copyOfRange(bytes,body.length,bytes.length),digestBytes(body)),"WAL checksum mismatch");
         try(var in=new DataInputStream(new ByteArrayInputStream(body))) {
             require(in.readInt()==MAGIC&&in.readInt()==VERSION,"Unsupported WAL format");
             int phase=in.readUnsignedByte(); if(phase==0) { require(in.read()==-1,"Trailing empty WAL data"); return null; }
+            if(phase==3)return readPair(in);
             if(phase==2){
                 UUID tx=uuid(in);int n=in.readInt();require(!ZERO.equals(tx)&&n>=1&&n<=3,"Invalid standalone WAL metadata");
                 var entries=new ArrayList<Entry>();int last=0;

@@ -125,5 +125,48 @@ final class Stage03Wallet {
         if(result==TransactionCoordinator.Outcome.COMMITTED){decoded.put(session,new Decoded(next.revision(),nextJournal));savedBoundaries.put(session,boundary);}
         return result;
     }
+    private record Prepared(ServerPlayer player,PlayerWalletBackend.Participant participant,
+                            Decoded decoded,CompoundTag persisted,CompoundTag publication) {}
+
+    private Prepared prepare(ServerPlayer p,PlayerProfile old,PlayerProfile next,UUID tx)throws IOException {
+        var s=session(p);
+        if(!backend.snapshot(s).equals(old))throw new IOException("Stale payment profile");
+        var journal=new Decoded(next.revision(),decode(next));
+        var before=persisted(p).copy();
+        var image=Stage02InventoryImage.build(p,s.nickname(),tx,Map.of());
+        if(!Objects.equals(receipt(before),image.priorReceipt()))throw new IOException("Stale live pair receipt");
+        var after=before.copy();
+        after.putUUID(InventoryReceipt.KEY,tx);
+        var participant=new PlayerWalletBackend.Participant(s,old,next,image.priorReceipt(),image.image());
+        return new Prepared(p,participant,journal,before,after);
+    }
+
+    private void verify(Prepared side)throws IOException {
+        if(session(side.player)!=side.participant.session() || !side.persisted.equals(persisted(side.player)))
+            throw new IOException("Pair session or live receipt changed");
+    }
+    private void install(Prepared side) {
+        side.player.getPersistentData().put(Player.PERSISTED_NBT_TAG,side.publication);
+        decoded.put(side.participant.session(),side.decoded);
+    }
+
+    TransactionCoordinator.Outcome commitPair(ServerPlayer payer,PlayerProfile from,ServerPlayer payee,PlayerProfile to,
+                                               UUID tx,long now,long cents,String comment)throws IOException {
+        var plan=PaymentHistory.plan(from,to,tx,now,cents,comment);
+        var a=prepare(payer,from,plan.debit(),tx);
+        var b=prepare(payee,to,plan.credit(),tx);
+        verify(a);
+        verify(b);
+        if(!MoneyTransfers.available(payer) || !MoneyTransfers.available(payee))
+            throw new IOException("Payment session unavailable");
+        // Preserve the saved boundary and any independently dirty live boundary. No slot mutation.
+        return backend.commitPair(tx,a.participant,b.participant,()->{
+            verify(a);
+            verify(b);
+            install(a);
+            install(b);
+        });
+    }
+
     void close()throws IOException{backend.close();sessions.clear();decoded.clear();boundaries.clear();savedBoundaries.clear();}
 }

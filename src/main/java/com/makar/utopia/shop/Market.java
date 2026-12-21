@@ -54,6 +54,11 @@ public final class Market {
         }
     }
 
+    // Share the reentrancy guard without entering finish(), InfoStats or any market checkpoint.
+    static Result guardedPair(ServerPlayer payer,ServerPlayer payee,java.util.function.Supplier<Result> operation) {
+        return guarded(payer,()->PlayerWallet.ready(payee) && consistent(payee)?operation.get():Result.WALLET_UNAVAILABLE);
+    }
+
     static SaleDraft saleDraft() { return state==null || committing?null:new SaleDraft(); }
     static boolean acceptsExact() { return state!=null && UsedStock.room(state.used); }
     static boolean fitsExact(String nbt) { return acceptsExact() && UsedStock.bytes(state.used)+nbt.length()<=UsedStock.MAX_ENCODED; }

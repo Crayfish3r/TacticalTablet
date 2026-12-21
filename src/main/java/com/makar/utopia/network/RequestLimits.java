@@ -22,7 +22,8 @@ public final class RequestLimits {
         ROSTER_OPEN(6,3), ROSTER_CLOSE(2,4), RESYNC(20,1), BOARD_OPEN(6,3),
         MESSAGE(6,1), FRIEND(6,1), WAYPOINT(3,1), SAFE(5,1), ECONOMY(20,1), TUTORIAL(20,2), STORY(5,2),
         PEOPLE_PROFILE(6,2), PIN_SHARE(40,2), PIN_DECISION(6,2),
-        SOS_SEND(40,1), SOS_DECISION(6,2), SOS_LIST(15,2);
+        SOS_SEND(40,1), SOS_DECISION(6,2), SOS_LIST(15,2),
+        MONEY_ASK(40,1), MONEY_PREVIEW(10,2), MONEY_CONFIRM(10,1), MONEY_VIEW(8,2);
 
         private final int period,capacity;
         Action(int period,int burst) { this.period=period; capacity=period*burst; }

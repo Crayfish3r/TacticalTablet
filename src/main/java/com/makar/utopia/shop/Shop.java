@@ -39,10 +39,13 @@ public final class Shop {
     static final double REACH = 6;
     private static final ForgeConfigSpec CONFIG;
     static final ForgeConfigSpec.LongValue STARTING_CENTS;
+    static final ForgeConfigSpec.BooleanValue PEOPLE_TRANSFERS;
     static {
         var builder = new ForgeConfigSpec.Builder();
         STARTING_CENTS = builder.comment("Initial balance for a new wallet, in cents.")
                 .defineInRange("startingCents", 1000L, 0L, Long.MAX_VALUE);
+        PEOPLE_TRANSFERS = builder.comment("Experimental online transfers for NAME_JSON. Leave off until pair recovery acceptance.")
+                .define("peopleTransfers",false);
         CONFIG = builder.build();
     }
     private static final DeferredRegister<EntityType<?>> ENTITIES =

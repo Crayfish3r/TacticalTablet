@@ -10,7 +10,7 @@ public final class ActivationTool {
     private static void require(boolean b,String why)throws IOException{if(!b)throw new IOException(why);}
     private static void verify(Path world)throws IOException{
         var m=ActivationManifest.read(world);try(var c=new TransactionCoordinator(world,m.durability(),false)){
-            require(c.usableOnOwnerThread(),"Pending WAL: recover with matching server on a copy first");
+            if(!c.usableOnOwnerThread())throw new IOException("Pending "+c.pendingKind()+" WAL: recover with matching server on a copy first");
             var admitted=m.validate(c);for(var e:admitted.entrySet()){
                 var p=c.load(new Nickname(e.getValue()));
                 ActivationManifest.requireBaseline(world,p,e.getKey());

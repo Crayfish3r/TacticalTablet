@@ -121,8 +121,14 @@ final class PlayerWallet {
         return json.snapshot(player);
     }
 
-    /** Entry point for the future unified domain transaction. Never route a legacy
-     * Market/Antennas/Safes prepared write through this method or swallow its exception. */
+    /** Both named sessions share one writer. The caller must enforce fail-stop on an uncertain outcome. */
+    static TransactionCoordinator.Outcome commitPair(ServerPlayer payer,PlayerProfile from,ServerPlayer payee,
+            PlayerProfile to,UUID tx,long now,long cents,String comment)throws IOException {
+        if(!namedUsable() || !Shop.PEOPLE_TRANSFERS.get())throw new IOException("Payments unavailable");
+        return json.commitPair(payer,from,payee,to,tx,now,cents,comment);
+    }
+
+    /** Never route a legacy Market/Antennas/Safes prepared write through this method. */
     static TransactionCoordinator.Outcome commitJson(ServerPlayer player,PlayerProfile expected,
             Map<Integer,ItemStack> changes,long cents,CompoundTag journal,UUID txn,
             Map<TransactionCoordinator.Store,byte[]> globals,

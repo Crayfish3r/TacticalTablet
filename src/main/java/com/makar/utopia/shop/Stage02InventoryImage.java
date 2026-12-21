@@ -33,7 +33,7 @@ final class Stage02InventoryImage {
         // Serialize once on the server thread, without touching live slots or persistent data.
         CompoundTag root;
         long started=Performance.Time.PLAYER_SERIALIZE.start();
-        try { root=NbtUtils.addCurrentDataVersion(player.saveWithoutId(new CompoundTag())); }
+        try { root=NbtUtils.addCurrentDataVersion(player.saveWithoutId(new CompoundTag())).copy(); }
         finally { Performance.Time.PLAYER_SERIALIZE.end(started); }
         if(!root.hasUUID("UUID") || !player.getUUID().equals(root.getUUID("UUID")) || !root.contains("Inventory",Tag.TAG_LIST))
             throw new IOException("Invalid vanilla player image");
@@ -56,7 +56,9 @@ final class Stage02InventoryImage {
                 saved.putByte("Slot",(byte)slot); slots.put(slot,saved);
             }
         }
-        var next=new ListTag(); slots.values().forEach(next::add); root.put("Inventory",next);
+        if(!changes.isEmpty()) {
+            var next=new ListTag(); slots.values().forEach(next::add); root.put("Inventory",next);
+        }
         if(root.contains("ForgeData")&&!root.contains("ForgeData",Tag.TAG_COMPOUND)) throw new IOException("Malformed ForgeData");
         var forge=root.getCompound("ForgeData");
         if(forge.contains(Player.PERSISTED_NBT_TAG)&&!forge.contains(Player.PERSISTED_NBT_TAG,Tag.TAG_COMPOUND)) throw new IOException("Malformed PlayerPersisted");

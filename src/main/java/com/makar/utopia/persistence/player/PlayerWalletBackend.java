@@ -79,6 +79,36 @@ public final class PlayerWalletBackend {
         if(result==TransactionCoordinator.Outcome.COMMITTED)session.current=frozen;
         return result;
     }
+    /** Pair candidates use two active bindings under the same coordinator lock. */
+    public record Participant(Session session,PlayerProfile expected,PlayerProfile next,UUID prior,byte[] image) {}
+
+    private Participant freeze(Participant part)throws IOException {
+        var s=part.session;
+        if(!snapshot(s).equals(part.expected) || !s.nickname().equals(part.expected.username())
+                || !identities.verifySession(s.vanillaId(),s.nickname().spelling()).equals(s.binding))
+            throw new IOException("Wrong or stale pair session");
+        var next=validated(s.nickname(),PlayerProfile.decode(part.next.encode()));
+        for(var row:PaymentHistory.read(part.expected))
+            if(!identities.byName(row.peer()).nickname().equals(row.peer()))
+                throw new IOException("Unverified payment history identity");
+        return new Participant(s,part.expected,next,part.prior,part.image.clone());
+    }
+
+    public TransactionCoordinator.Outcome commitPair(UUID tx,Participant payer,Participant payee,
+                                                       TransactionCoordinator.LivePublication install)throws IOException {
+        var a=freeze(payer);
+        var b=freeze(payee);
+        if(a.session==b.session || a.session.vanillaId().equals(b.session.vanillaId()))
+            throw new IOException("Pair requires distinct owners");
+        Objects.requireNonNull(install);
+        return coordinator.commitPair(tx,a,b,()->{
+            // The coordinator still blocks all wallet reads and saves until both caches are installed.
+            install.publish();
+            a.session.current=a.next;
+            b.session.current=b.next;
+        });
+    }
+
     TransactionCoordinator.Outcome commitBound(VerifiedIdentities.Binding binding,UUID txn,UUID prior,PlayerProfile expected,PlayerProfile next,byte[] vanilla,Map<TransactionCoordinator.Store,byte[]> globals,TransactionCoordinator.LivePublication publish)throws IOException{
         thread();if(online(binding.nickname()))throw new IOException("Online profile requires live session commit");
         return commitCandidate(binding,txn,prior,expected,next,vanilla,globals,publish);
