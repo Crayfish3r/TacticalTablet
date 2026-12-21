@@ -26,6 +26,7 @@ import net.minecraft.world.phys.Vec3;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 
 /** The terrain texture and all overlays share one world X/Z to display transform. */
 final class TabletMapView implements AutoCloseable {
@@ -58,7 +59,7 @@ final class TabletMapView implements AutoCloseable {
 
     private final TabletTerrain terrain;
     final MapMarkers markers=new MapMarkers();
-    private record Contact(int x,int z,int color,String title) {}
+    private record Contact(int x,int z,int color,String title,UUID player) {}
     private List<Contact> contacts=List.of();
     private Projection displayed;
     final PeoplePanel people=new PeoplePanel();
@@ -179,6 +180,12 @@ final class TabletMapView implements AutoCloseable {
                 (int)Math.floor(displayed.worldZ(cursor.y())),height);
     }
 
+    void invalidatePlayer(UUID id) {
+        if (contacts.stream().anyMatch(c->id.equals(c.player)))
+            contacts=contacts.stream().filter(c->!id.equals(c.player)).toList();
+        markers.invalidatePlayer(id);
+    }
+
     void tick(ClientLevel level, LocalPlayer player) {
         if (player.tickCount%5==0 && panel.isMap() && !people.shown) {
             var next=new ArrayList<Contact>();
@@ -186,8 +193,8 @@ final class TabletMapView implements AutoCloseable {
                 if (entity==player || !entity.isAlive() || entity.isInvisibleTo(player)
                         || Math.hypot(entity.getX()-player.getX(),entity.getZ()-player.getZ())>128) continue;
                 if (entity instanceof net.minecraft.world.entity.player.Player other && !other.isSpectator()) {
-                    if (PeoplePanel.rows().stream().noneMatch(r->r.visible() && r.id().equals(other.getUUID())))
-                        next.add(new Contact(other.getBlockX(),other.getBlockZ(),0xff8fc7ff,other.getGameProfile().getName()));
+                    if (PeoplePanel.nearby(other.getUUID()))
+                        next.add(new Contact(other.getBlockX(),other.getBlockZ(),0xff8fc7ff,other.getGameProfile().getName(),other.getUUID()));
                 } else if (entity instanceof net.minecraft.world.entity.LivingEntity
                         && !(entity instanceof com.makar.utopia.shop.ShopTrader)) {
                     var type=net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getKey(entity.getType());
@@ -195,7 +202,7 @@ final class TabletMapView implements AutoCloseable {
                             && "Художник".equals(entity.getCustomName().getString())) continue;
                     if (entity instanceof net.minecraft.world.entity.monster.Enemy
                             || type!=null && (type.getNamespace().contains("npc") || type.getPath().contains("npc")))
-                        next.add(new Contact(entity.getBlockX(),entity.getBlockZ(),0xffff674e,"NPC"));
+                        next.add(new Contact(entity.getBlockX(),entity.getBlockZ(),0xffff674e,"NPC",null));
                 }
                 if (next.size()>=96) break;
             }
@@ -293,7 +300,7 @@ final class TabletMapView implements AutoCloseable {
                 for (var friend:PeoplePanel.rows()) if (friend.visible()
                         && Math.hypot(friend.x()-frame.marker.x,friend.z()-frame.marker.z)<=128) {
                     int x=Math.round(projection.x(friend.x()+0.5)),y=Math.round(projection.y(friend.z()+0.5));
-                    markers.hit(x,y,friend.x(),friend.z(),friend.name(),0xff57faca,false);
+                    markers.playerHit(x,y,friend.x(),friend.z(),friend.name(),0xff57faca,friend.id());
                     graphics.fill(x-3,y-3,x+4,y+4,0xff0d2026);
                     graphics.fill(x-2,y-2,x+3,y+3,0xff57faca);
                     graphics.drawCenteredString(Minecraft.getInstance().font,friend.name(),x,y-14,0xff57faca);
@@ -303,7 +310,8 @@ final class TabletMapView implements AutoCloseable {
                 int x=Math.round(projection.x(contact.x+.5)),y=Math.round(projection.y(contact.z+.5));
                 graphics.fill(x-2,y-2,x+3,y+3,0xff071214);
                 graphics.fill(x-1,y-1,x+2,y+2,contact.color);
-                markers.hit(x,y,contact.x,contact.z,contact.title,contact.color,false);
+                if (contact.player==null) markers.hit(x,y,contact.x,contact.z,contact.title,contact.color,false);
+                else markers.playerHit(x,y,contact.x,contact.z,contact.title,contact.color,contact.player);
             }
             graphics.flush();
         } finally {
@@ -445,7 +453,7 @@ final class TabletMapView implements AutoCloseable {
             graphics.drawCenteredString(font,"Бодян • груз "+PeoplePanel.loads+"/3",312,height-56,0xffffce7e);
         }
         graphics.fill(316,height-41,380,height-23,0xee1b424a);
-        graphics.drawCenteredString(font,"Игроки",348,height-36,0xff9cf3dd);
+        graphics.drawCenteredString(font,Component.translatable("people.utopia.title"),348,height-36,0xff9cf3dd);
         panel.tablet(graphics,height);
         markers.draw(graphics);
     }

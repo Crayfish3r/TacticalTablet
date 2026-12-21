@@ -27,6 +27,7 @@ public final class ShopClient {
     @Mod.EventBusSubscriber(modid = Utopia.MOD_ID, value = Dist.CLIENT)
     public static final class LocalWorld {
         static volatile String scope;
+        public static String scope() { return scope; }
 
         @SubscribeEvent
         public static void start(net.minecraftforge.event.server.ServerStartingEvent event) {

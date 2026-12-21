@@ -33,8 +33,12 @@ public final class PlayerWalletBackend {
     public boolean online(Nickname name)throws IOException{thread();return sessions.containsKey(name.key());}
     private PlayerProfile validated(Nickname name,PlayerProfile p)throws IOException{
         if(!p.username().equals(name))throw new IOException("Canonical profile differs");
-        NamedOwnership.validateProfile(p);var contacts=TypedNbt.get(p.journal(),"contacts");
-        if(contacts!=null)for(String key:TypedNbt.children(contacts).keySet())if(!identities.keys().contains(key))throw new IOException("Unresolved contact identity: "+key);
+        NamedOwnership.validateProfile(p);
+        for(String field:List.of("contacts","peopleBlocks")){
+            var links=TypedNbt.get(p.journal(),field);
+            if(links!=null)for(String key:TypedNbt.children(links).keySet())
+                if(!identities.keys().contains(key))throw new IOException("Unresolved contact identity: "+key);
+        }
         return p;
     }
     public PlayerProfile load(Nickname name)throws IOException{

@@ -57,6 +57,7 @@ public final class TabletPrototypeClient {
         if (event.phase != TickEvent.Phase.END) return;
         Minecraft mc = Minecraft.getInstance();
         TabletMapState.discardStale(mc.level);
+        PeopleMail.flush(false);
         if (!mc.isWindowActive() || !InputConstants.isKeyDown(mc.getWindow().getWindow(),GLFW.GLFW_KEY_TAB))
             MOTION.releaseUse();
         if (!(mc.screen instanceof TabletPrototypeScreen)) return;
@@ -90,6 +91,11 @@ public final class TabletPrototypeClient {
     }
 
     @SubscribeEvent
+    public static void login(ClientPlayerNetworkEvent.LoggingIn event) {
+        PeopleMail.login(event.getPlayer());
+    }
+
+    @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
         TabletMapState.clear();
         ContractPanel.clear();
@@ -101,6 +107,8 @@ public final class TabletPrototypeClient {
     @SubscribeEvent
     public static void shutdown(GameShuttingDownEvent event) {
         reset();
+        PeopleMail.flush(true);
+        ChatHistory.awaitClose();
     }
 
     static void resetState() {

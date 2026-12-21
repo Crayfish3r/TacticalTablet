@@ -91,6 +91,19 @@ public final class NamedOwnership {
         if(old!=null){var result=new TreeMap<String,TypedNbt.Tag>();for(var e:TypedNbt.children(old).entrySet()){
             long flag=TypedNbt.number(e.getValue(),1);require(flag==0||flag==1,"Invalid contact flag");String k=key(convert.apply(e.getKey()));require(!k.equals(target.key())&&result.putIfAbsent(k,e.getValue())==null,"Contact self-link/collision");
         }j.put("contacts",TypedNbt.compound(result));}
+        var blocks=j.get("peopleBlocks");
+        if(blocks!=null){
+            var entries=TypedNbt.children(blocks);
+            require(entries.size()<=128,"Too many blocked players");
+            var converted=new TreeMap<String,TypedNbt.Tag>();
+            for(var entry:entries.entrySet()){
+                String name=text(entry.getValue());
+                require(!name.isBlank() && name.length()<=32,"Invalid blocked player label");
+                String k=key(convert.apply(entry.getKey()));
+                require(!k.equals(target.key()) && converted.putIfAbsent(k,entry.getValue())==null,"Block self-link/collision");
+            }
+            j.put("peopleBlocks",TypedNbt.compound(converted));
+        }
         var candidate=new PlayerProfile(target,revision,profile.balanceCents(),TypedNbt.compound(j),profile.marketReceipt(),profile.boundary());return PlayerProfile.decode(candidate.encode());
     }
     public static PlayerProfile profileFromLegacy(PlayerProfile p,VerifiedIdentities ids)throws IOException{

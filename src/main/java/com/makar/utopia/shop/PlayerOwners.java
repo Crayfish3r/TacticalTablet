@@ -15,6 +15,15 @@ public final class PlayerOwners {
         try{return PlayerWallet.identities().verifySession(player.getUUID(),player.getGameProfile().getName()).nickname().key();}
         catch(IOException ex){throw new IllegalStateException("Unverified owner identity",ex);}
     }
+    /** Resolve an existing, owner-only block entry even while the target is offline. */
+    static String blockKey(UUID locator) {
+        if (!PlayerWallet.jsonActive()) return locator.toString();
+        try { return NamedStoreProjection.key(PlayerWallet.identities(),locator,false); }
+        catch (IOException ex) {
+            PlayerWallet.reportFailure("Cannot resolve blocked player identity",ex);
+            return null;
+        }
+    }
     public static boolean matches(UUID owner,ServerPlayer player){
         if(owner==null)return false;
         if(!PlayerWallet.jsonActive())return owner.equals(player.getUUID());

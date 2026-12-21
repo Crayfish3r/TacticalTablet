@@ -3,11 +3,14 @@ package com.makar.utopia.shop;
 import com.makar.utopia.client.MapMarkers;
 import com.makar.utopia.Performance;
 import com.makar.utopia.network.RequestLimits;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.DistExecutor;
@@ -15,9 +18,11 @@ import net.minecraftforge.network.NetworkDirection;
 import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /** Private, dimension-scoped map coordinates. A request never loads or queries a remote chunk. */
 public final class Waypoints {
@@ -53,14 +58,76 @@ public final class Waypoints {
                         ()->()->MapMarkers.receive(v.dimension,v.pins))).add();
     }
 
-    private static void write(Pin pin,FriendlyByteBuf b) {
+    static void write(Pin pin,FriendlyByteBuf b) {
         b.writeInt(pin.x).writeInt(pin.y).writeInt(pin.z).writeInt(pin.color);
         b.writeUtf(pin.title,32).writeBoolean(pin.visible);
     }
-    private static Pin read(FriendlyByteBuf b) {
+    static Pin read(FriendlyByteBuf b) {
         return new Pin(b.readInt(),b.readInt(),b.readInt(),b.readInt(),b.readUtf(32),b.readBoolean());
     }
     public static void edit(String dim,Pin pin,boolean delete) { channel.sendToServer(new Edit(dim,pin,delete)); }
+
+    // Lookup hint only. The server resolves it against the sender's live journal.
+    public static UUID shareKey(String dimension,Pin pin) {
+        String key=dimension+"|"+pin.x+"|"+pin.y+"|"+pin.z+"|"+pin.color+"|"+pin.title;
+        return UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static boolean allowed(ServerPlayer player,String dimension,Pin pin) {
+        var id=ResourceLocation.tryParse(dimension);
+        if (id==null || dimension.length()>128 || !id.toString().equals(dimension)
+                || Math.abs((long)pin.x)>29999984 || Math.abs((long)pin.z)>29999984
+                || pin.title.isBlank() || pin.title.length()>32
+                || pin.title.chars().anyMatch(c->Character.isISOControl(c) || c==167)) return false;
+        var level=player.server.getLevel(ResourceKey.create(Registries.DIMENSION,id));
+        return level!=null && !level.isOutsideBuildHeight(pin.y)
+                && level.getWorldBorder().isWithinBounds(pin.x+0.5,pin.z+0.5);
+    }
+
+    static Pin resolve(ServerPlayer player,String dimension,UUID key) {
+        if (!dimension.equals(player.level().dimension().location().toString())) return null;
+        var list=PlayerWallet.journal(player).getList(KEY,Tag.TAG_COMPOUND);
+        if (list.size()>LIMIT) return null;
+        for (int i=0;i<list.size();i++) {
+            var n=list.getCompound(i);
+            // Old entries receive an authoritative height via sync before becoming selectable.
+            if (!dimension.equals(n.getString("dim")) || !n.contains("x",Tag.TAG_INT)
+                    || !n.contains("y",Tag.TAG_INT) || !n.contains("z",Tag.TAG_INT)) continue;
+            var pin=new Pin(n.getInt("x"),n.getInt("y"),n.getInt("z"),n.getInt("rgb"),n.getString("title"),false);
+            if (allowed(player,dimension,pin) && shareKey(dimension,pin).equals(key)) return pin;
+        }
+        return null;
+    }
+
+    static People.Result addCopy(ServerPlayer player,String dimension,Pin pin) {
+        if (!allowed(player,dimension,pin)) return People.Result.PIN_INVALID;
+        if (!PlayerWallet.initialize(player)) return People.Result.SAVE;
+        var journal=TransactionService.journal(player);
+        if (journal.contains(KEY) && (!(journal.get(KEY) instanceof ListTag saved)
+                || !saved.isEmpty() && saved.getElementType()!=Tag.TAG_COMPOUND)) return People.Result.SAVE;
+        var list=journal.getList(KEY,Tag.TAG_COMPOUND);
+        if (list.size()>=LIMIT) return People.Result.PIN_FULL;
+        for (int i=0;i<list.size();i++) {
+            var n=list.getCompound(i);
+            if (dimension.equals(n.getString("dim")) && pin.x==n.getInt("x") && pin.z==n.getInt("z"))
+                return People.Result.PIN_EXISTS;
+        }
+        list.add(entry(dimension,pin,pin.y));
+        journal.put(KEY,list);
+        if (!PlayerWallet.commit(player,Map.of(),PlayerWallet.balance(player),journal)) return People.Result.SAVE;
+        sync(player);
+        return People.Result.OK;
+    }
+
+    private static CompoundTag entry(String dimension,Pin pin,int y) {
+        var n=new CompoundTag();
+        n.putString("dim",dimension);
+        n.putInt("x",pin.x); n.putInt("z",pin.z); n.putInt("y",y);
+        n.putInt("rgb",pin.color|0xff000000);
+        n.putString("title",pin.title.strip());
+        n.putBoolean("visible",pin.visible);
+        return n;
+    }
 
     // Resolve Y once, on the server. Editing a title or receiving another snapshot never moves the pin.
     private static int height(ServerPlayer p,int x,int z) {
@@ -168,14 +235,8 @@ public final class Waypoints {
                 p.displayClientMessage(Component.literal("Лимит меток — 32"),true);
                 return;
             }
-            var n=new CompoundTag();
-            n.putString("dim",request.dimension);
-            n.putInt("x",pin.x); n.putInt("z",pin.z);
-            n.putInt("y",previous!=null && previous.contains("y",Tag.TAG_INT)?previous.getInt("y"):height(p,pin.x,pin.z));
-            n.putInt("rgb",pin.color|0xff000000);
-            n.putString("title",pin.title.strip());
-            n.putBoolean("visible",pin.visible);
-            list.add(n);
+            int y=previous!=null && previous.contains("y",Tag.TAG_INT)?previous.getInt("y"):height(p,pin.x,pin.z);
+            list.add(entry(request.dimension,pin,y));
         }
         journal.put(KEY,list);
         boolean learned=previous==null && !request.delete && TutorialService.available(p)

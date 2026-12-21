@@ -15,6 +15,7 @@ import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 @Mod.EventBusSubscriber(modid=Utopia.MOD_ID,value=Dist.CLIENT)
 public final class MapMarkers {
@@ -30,7 +31,8 @@ public final class MapMarkers {
     private static String pingDimension="";
     private record Label(float u,float v,Pin pin,int distance) {}
     private static final List<Label> labels=new ArrayList<>();
-    private record Hit(int x,int y,Pin pin,boolean own) {}
+    private record Hit(int x,int y,Pin pin,boolean own,UUID player) {}
+    private UUID selectedPlayer;
     private final List<Hit> hits=new ArrayList<>();
     private Pin current;
     private boolean own,editing;
@@ -65,6 +67,7 @@ public final class MapMarkers {
         var level=Minecraft.getInstance().level;
         return level!=null && dimension.equals(level.dimension().location().toString());
     }
+    static List<Pin> ownPins() { return sameLevel()?saved:List.of(); }
     static List<Pin> pins() {
         if (!sameLevel()) return List.of();
         if (ping==null || !dimension.equals(pingDimension) || net.minecraft.Util.getMillis()>=pingUntil) return saved;
@@ -73,12 +76,19 @@ public final class MapMarkers {
         return pins;
     }
     boolean open() { return current!=null; }
-    void close() { current=null; revision++; }
+    void close() { current=null; selectedPlayer=null; revision++; }
     void resetHits() { hits.clear(); }
     void hit(int x,int y,int wx,int wz,String title,int rgb,boolean mine) {
+        playerHit(x,y,wx,wz,title,rgb,null);
+    }
+    void invalidatePlayer(UUID id) {
+        hits.removeIf(hit->id.equals(hit.player));
+        if (id.equals(selectedPlayer)) close();
+    }
+    void playerHit(int x,int y,int wx,int wz,String title,int rgb,UUID player) {
         if (title.isBlank()) return;
         var pin=saved.stream().filter(p->p.x()==wx && p.z()==wz).findFirst().orElse(null);
-        hits.add(new Hit(x,y,pin==null?new Pin(wx,wz,rgb,title.substring(0,Math.min(title.length(),32)),false):pin,pin!=null));
+        hits.add(new Hit(x,y,pin==null?new Pin(wx,wz,rgb,title.substring(0,Math.min(title.length(),32)),false):pin,pin!=null,pin!=null?null:player));
     }
 
     void menu(int x,int y,int wx,int wz,int height) {
@@ -90,6 +100,7 @@ public final class MapMarkers {
             double d=Math.hypot(x-hit.x,y-hit.y);
             if (d<=distance) { best=hit; distance=d; }
         }
+        selectedPlayer=best==null?null:best.player;
         own=best!=null && best.own;
         current=best==null?new Pin(wx,wz,COLORS[0],"",true):best.pin;
         color=current.color();

@@ -42,7 +42,11 @@ public final class MigrationDryRun {
         try{antennas(data,mappings,profiles,issues);}catch(IOException|RuntimeException ex){issues.add("Antennas: "+ex.getMessage());}
         try{safes(data,mappings,profiles,issues);}catch(IOException|RuntimeException ex){issues.add("Safes: "+ex.getMessage());}
         for(var e:profiles.entrySet())try{
-            var contacts=TypedNbt.get(e.getValue().journal(),"contacts");if(contacts!=null)for(String id:TypedNbt.children(contacts).keySet())owner(PlayerProfile.canonicalUuid(id),"contact",mappings,profiles,issues);
+            for(String field:List.of("contacts","peopleBlocks")){
+                var links=TypedNbt.get(e.getValue().journal(),field);
+                if(links!=null)for(String id:TypedNbt.children(links).keySet())
+                    owner(PlayerProfile.canonicalUuid(id),field.equals("contacts")?"contact":"blocked player",mappings,profiles,issues);
+            }
         }catch(IOException ex){issues.add("Contacts "+e.getKey()+": "+ex.getMessage());}
         Path utopia=root.resolve("utopia");if(Files.exists(utopia,LinkOption.NOFOLLOW_LINKS)){
             if(!Files.isDirectory(utopia,LinkOption.NOFOLLOW_LINKS)||!utopia.toRealPath().equals(utopia))issues.add("Unsafe target directory");else for(String child:List.of("players","backups","transactions","migration")){
