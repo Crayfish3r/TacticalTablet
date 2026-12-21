@@ -7,6 +7,13 @@ final class PlateStock {
     private static final String PREFIX="platePair/";
     private PlateStock() {}
 
+    static long clear(Map<String,Long> orders,String station) {
+        String prefix=PREFIX+station+"/";
+        long count=orders.keySet().stream().filter(k->k.startsWith(prefix)).count();
+        orders.keySet().removeIf(k->k.startsWith(prefix));
+        return count;
+    }
+
     static int remainder(Map<String,Long> orders,String sku) {
         long value=orders.getOrDefault(PREFIX+sku,0L);
         if (value!=0 && value!=1) throw new IllegalArgumentException("Invalid plate remainder");

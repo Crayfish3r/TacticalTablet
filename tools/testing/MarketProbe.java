@@ -2,8 +2,6 @@ package com.makar.utopia.shop;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashSet;
-import java.util.Random;
 
 import static com.makar.utopia.shop.MarketRules.*;
 
@@ -26,10 +24,31 @@ public class MarketProbe {
         check(available(normal,new Stock(20,0),PERIOD)==19,"surplus");
         int remaining=adjust(1,-1,normal);
         check(remaining==0 && adjust(remaining,-1,normal)==-1 && adjust(remaining,4,normal)==4,"last lot race");
-        var random=new Random(45);
-        var initial=new HashSet<Integer>();
-        for (int i=0;i<64;i++) initial.add(normal.initial(random));
-        check(initial.size()>1 && initial.stream().allMatch(n->n<=normal.normal()),"varied starting quantities");
+        check(opening(policy("HILL","AMMO","357mag",20),"357mag","AMMO",20)==20,"basic ammo pack");
+        check(opening(policy("MARKET","WEAPONS","m4a1",1),"m4a1","WEAPONS",1)==0,"uncommon");
+        check(opening(new Policy(1,1,0,false),"m870","WEAPONS",1)==0,"no minimum for guns");
+        check(opening(new Policy(2,1,0,false),"hardtack","FOOD",2)==2,"one complete ration");
+        check(opening(new Policy(10,1,0,false),"hardtack","FOOD",2)==2,"round by display bundle");
+        var metadata=new java.util.HashMap<String,Long>();
+        String sku="HILL/packengine:fracturepoint_kevlar_plate_level_iiia";
+        metadata.putAll(java.util.Map.of(LogisticsLedger.VERSION,1L,"HILLBlocked",99L,"HILLSkip",1L,
+                "info04/cash/in",200L,"incidentHi",77L,"shipmentTaken",3L,"MARKET",5L));
+        var retained=java.util.Map.copyOf(metadata);
+        metadata.put("HILL",4L);
+        metadata.put("HILLTime",60L);
+        LogisticsLedger.accept(metadata,sku,1,50,100);
+        LogisticsLedger.next(metadata,"HILL",500);
+        LogisticsLedger.plan(metadata,sku,1);
+        PlateStock.recycle(metadata,sku,1);
+        check(PlateStock.clear(metadata,"HILL")==1,"remove paid half pair");
+        LogisticsLedger.resetStock(metadata,"HILL");
+        check(metadata.equals(retained),"reset only stock metadata");
+        for (String id:java.util.List.of("svd","m95")) {
+            int required=id.equals("svd")?2:4;
+            var rule=policy("MARKET","WEAPONS",id,1);
+            check(rule.orders()==required && !rule.passive() && opening(rule,id,"WEAPONS",1)==0
+                    && !unlock(1,rule) && unlock(required,rule),"gated "+id);
+        }
         var gauze=policy("MEDICAL","GEAR","sterile_gauze",6);
         long start=10*PERIOD;
         var empty=at(2,start);
@@ -40,7 +59,7 @@ public class MarketProbe {
         check(afterMissedContract(gauze,8)==2 && afterMissedContract(gauze,2)==2,"one lot lost, never negative");
         check(ContractBook.SALVAGE.stream().allMatch(id->book.find(id).step(0).kind()==ContractBook.Kind.ITEM),"salvage");
         var scarce=policy("MARKET","ATTACHMENTS","scope_standard_8x",1);
-        check(scarce.initial(random)==0 && !unlock(3,scarce) && unlock(4,scarce),"market threshold");
+        check(opening(scarce,"scope_standard_8x","ATTACHMENTS",1)==0 && !unlock(3,scarce) && unlock(4,scarce),"market threshold");
         check(available(scarce,new Stock(0,0),100*PERIOD)==0,"rare out of stock");
         check(ask(500,1,8,0)>ask(500,8,8,0) && bid(300,16,8)<bid(300,8,8),"pressure");
         for(int i=0;i<33;i++) for(int rep:new int[]{0,100,250,500,1000}) {
@@ -51,13 +70,13 @@ public class MarketProbe {
         check(afterLoss("HILL",true,10)==6 && afterLoss("HILL",false,8)==6,"north losses");
         check(afterLoss("MARKET",false,8)==4 && afterLoss("MEDICAL",false,3)==1,"market and medic");
         check(medicalBid(400,0,3,800,1)==560,"shortage payout");
-        check(policy("MARKET","FOOD","jack_daniels",1).initial(random)==0,"limited import");
+        check(opening(policy("MARKET","FOOD","jack_daniels",1),"jack_daniels","FOOD",1)==0,"limited import");
         for (var row:SupplyPrices.MEDICINE)
             check(medicalBid(row.buyback(),0,3,row.price(),row.quantity())*row.quantity()
                     < ContractBook.price(row.price(),1000),"medic arbitrage "+row.id());
         for (String id:java.util.List.of("monster_white","monster_original","monster_vr45","snikers","jack_daniels")) {
             var food=policy("MARKET","FOOD",id,1);
-            check(food.orders()>=2 && food.initial(random)==0,"scarce "+id);
+            check(food.orders()>=2 && opening(food,id,"FOOD",1)==0,"scarce "+id);
         }
         check(policy("HILL","FOOD","baltyca_9",1).orders()==0,"regular beer");
         System.out.println("MARKET_PROBE PASSED");

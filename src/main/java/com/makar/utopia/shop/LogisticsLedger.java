@@ -20,11 +20,14 @@ final class LogisticsLedger {
     }
     record Movement(Reason reason,int units,long time) {}
     record Receipt(int units,long due) {}
-    record Candidate(String id,int stock,int normal,int pack,boolean essential) {
+    record Candidate(String id,int stock,int normal,int pack,boolean essential,boolean uncommon) {
+        Candidate(String id,int stock,int normal,int pack,boolean essential) {
+            this(id,stock,normal,pack,essential,false);
+        }
         Candidate {
             if (stock<0 || normal<=0 || pack<=0 || pack>normal) throw new IllegalArgumentException("Invalid candidate");
         }
-        int weight() { return 1+(int)(100L*Math.max(0,normal-stock)/normal); }
+        int weight() { return 1+(int)((uncommon?50L:100L)*Math.max(0,normal-stock)/normal); }
     }
     /** Select without replacement. Essential lines are guaranteed; other lines weighted by shortage.
      * Even full shelves may have a future order, since stock can be sold before the scheduled arrival. */
@@ -66,6 +69,17 @@ final class LogisticsLedger {
         String p=key("import",station+"/");
         m.keySet().removeIf(k->k.startsWith(p));
     }
+    static void resetStock(Map<String,Long> orders,String station) {
+        if (!STATIONS.contains(station)) throw new IllegalArgumentException("Invalid route");
+        orders.remove(station);
+        orders.remove(station+"Time");
+        orders.remove(key("next",station));
+        for (String field:List.of("pending","due","import","reason","units","time")) {
+            String prefix=key(field,station+"/");
+            orders.keySet().removeIf(k->k.startsWith(prefix));
+        }
+    }
+
     static int owned(int available,Map<String,Long> m,String id) { return Math.addExact(available,pending(m,id)); }
     static int incomingRoom(int available,Map<String,Long> m,String id,int capacity) {
         return Math.max(0,capacity-owned(available,m,id));

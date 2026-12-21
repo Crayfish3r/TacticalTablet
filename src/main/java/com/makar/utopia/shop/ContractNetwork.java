@@ -18,13 +18,22 @@ import java.util.List;
 
 public final class ContractNetwork {
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
-            ResourceLocation.fromNamespaceAndPath("utopia","contracts"), () -> "2", "2"::equals, "2"::equals);
+            ResourceLocation.fromNamespaceAndPath("utopia","contracts"), () -> "3", "3"::equals, "3"::equals);
 
     public enum Action { OPEN, TAKE, CANCEL, CLAIM, TRACK }
     public enum Status { OFFER, ACTIVE, READY, DONE }
     public record Request(Action action, String id, long revision) {}
     public record Card(String id, int trader, String title, String brief, int chapter, Status status, int step,
-                       List<String> lines, String reward, long expires, boolean tracked, int x, int z, int radius) {}
+                       List<String> lines, String reward, long expires, boolean tracked, int x, int z, int radius,
+                       long attempt,String cancellation) {
+        public Card(String id,int trader,String title,String brief,int chapter,Status status,int step,
+                    List<String> lines,String reward,long expires,boolean tracked,int x,int z,int radius) {
+            this(id,trader,title,brief,chapter,status,step,lines,reward,expires,tracked,x,z,radius,0,"");
+        }
+        Card withAttempt(long token,String preview) {
+            return new Card(id,trader,title,brief,chapter,status,step,lines,reward,expires,tracked,x,z,radius,token,preview);
+        }
+    }
     public record Board(long revision, List<Integer> reps, List<Card> cards, String notice, long now) {}
 
     private ContractNetwork() {}
@@ -73,6 +82,8 @@ public final class ContractNetwork {
             b.writeUtf(c.reward,160).writeLong(c.expires);
             b.writeBoolean(c.tracked);
             b.writeInt(c.x).writeInt(c.z).writeInt(c.radius);
+            b.writeLong(c.attempt);
+            b.writeUtf(c.cancellation,256);
         }
         b.writeUtf(data.notice,160).writeLong(data.now);
     }
@@ -96,7 +107,7 @@ public final class ContractNetwork {
             var lines = new ArrayList<String>();
             for (int j=0; j<size; j++) lines.add(b.readUtf(128));
             cards.add(new Card(id,trader,title,brief,chapter,status,step,List.copyOf(lines),b.readUtf(160),
-                    b.readLong(),b.readBoolean(),b.readInt(),b.readInt(),b.readInt()));
+                    b.readLong(),b.readBoolean(),b.readInt(),b.readInt(),b.readInt(),b.readLong(),b.readUtf(256)));
         }
         return new Board(version,reps,List.copyOf(cards),b.readUtf(160),b.readLong());
     }

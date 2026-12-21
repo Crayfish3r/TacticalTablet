@@ -15,7 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.*;
 
-/** Read-only market inspection. Export writes a derived report, never a ledger or player save. */
+/** Market inspection and a separately authorized two-step global stock reset. */
 @Mod.EventBusSubscriber(modid=Utopia.MOD_ID)
 public final class EconomyAdmin {
     private static final List<Shop.Station> STATIONS=List.of(Shop.Station.HILL,Shop.Station.MEDICAL,Shop.Station.MARKET);
@@ -32,9 +32,46 @@ public final class EconomyAdmin {
             history.then(Commands.literal(t.name()).then(Commands.argument("sku",StringArgumentType.greedyString())
                     .executes(c->history(c.getSource(),t,StringArgumentType.getString(c,"sku")))));
         }
+        root.then(Commands.literal("wipe").requires(s->s.hasPermission(4))
+                .then(Commands.literal("preview").executes(c->wipe(c.getSource(),null)))
+                .then(Commands.literal("confirm").then(Commands.argument("token",StringArgumentType.word())
+                        .executes(c->wipe(c.getSource(),StringArgumentType.getString(c,"token"))))));
         root.then(stock).then(history).then(top);
         event.getDispatcher().register(Commands.literal("utopia").then(root));
     }
+    private static int wipe(CommandSourceStack source,String token) {
+        var server=source.getServer();
+        var player=source.getPlayer();
+        if (!server.isSameThread() || !source.hasPermission(4) ||
+                player==null && (source.getEntity()!=null || !source.getTextName().equals(server.createCommandSourceStack().getTextName())))
+            return 0;
+        var actor=player==null?null:player.getUUID();
+        try {
+            if (token==null) {
+                var lines=Market.previewWipe(server,actor);
+                if (lines.isEmpty()) {
+                    source.sendFailure(Component.literal("Рынок не готов к сбросу"));
+                    return 0;
+                }
+                lines.forEach(text->line(source,text));
+                return 1;
+            }
+            var backup=Market.confirmWipe(server,actor,token);
+            if (backup==null) {
+                source.sendFailure(Component.literal("Подтверждение недействительно или рынок изменился. Повторите preview."));
+                return 0;
+            }
+            Utopia.LOGGER.info("Economy stock reset by {}, backup {}",source.getTextName(),backup);
+            line(source,"Склад сброшен. Резервная копия • "+backup.getFileName());
+            return 1;
+        } catch (java.io.IOException|RuntimeException failure) {
+            PlayerWallet.requireKnownOutcome(failure);
+            Utopia.LOGGER.error("Economy reset failed",failure);
+            source.sendFailure(Component.literal("Сброс не подтверждён. Проверьте журнал сервера."));
+            return 0;
+        }
+    }
+
     private static boolean ready(CommandSourceStack s) {
         if (Market.infoSince()>0) return true;
         s.sendFailure(Component.literal("Экономическая статистика недоступна")); return false;

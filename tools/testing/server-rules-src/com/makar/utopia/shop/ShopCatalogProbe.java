@@ -19,7 +19,7 @@ public final class ShopCatalogProbe {
         boolean tacz = ModList.get().isLoaded("tacz");
         boolean fracturePoint = ModList.get().isLoaded("fracturepoint");
         List<ShopCatalog.Product> purchases = ShopCatalog.purchases();
-        check(purchases.size() < 64, "catalog fits network limit");
+        check(purchases.size() <= UsedStock.FIRST_ID, "catalog fits network limit");
         var medicines = ShopCatalog.purchases(Shop.Station.MEDICAL);
         if (ModList.get().isLoaded("moderndamage")) {
             check(medicines.stream().map(ShopCatalog.Product::quantity).toList()
@@ -84,7 +84,14 @@ public final class ShopCatalogProbe {
                     && scarTag.getCompound("AttachmentGRIP").getCompound("tag").getBoolean("VirtualOemAttachment"),
                     "SCAR retains the supplied loaded state and stock attachments");
             checkSale(scar, 10800);
-            check(market.stream().filter(p -> p.category() == ShopMenu.Category.AMMO).count() == 4,
+            for (var product:java.util.stream.Stream.concat(purchases.stream(),market.stream()).toList()) {
+                if (product.category()!=ShopMenu.Category.WEAPONS || !product.addition()) continue;
+                var gun=product.newStack();
+                var tag=gun.getTag();
+                check(tag!=null && tag.getInt("GunCurrentAmmoCount")==0 && !tag.getBoolean("HasBulletInBarrel")
+                        && ShopCatalog.quote(gun).restriction()==ShopMenu.Result.NONE,"empty and factory-only "+product.variant());
+            }
+            check(market.stream().filter(p -> p.category() == ShopMenu.Category.AMMO).count() == 11,
                     "market ammo has its own tab");
         } else {
             check(purchases.stream().noneMatch(p -> p.category() == ShopMenu.Category.AMMO), "no unloaded TaCZ offers");

@@ -55,7 +55,7 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs, int format
 
     public static int level(int rep) {
         int n = 0;
-        while (n < 4 && rep >= THRESHOLDS.get(n + 1)) n++;
+        while (n+1 < THRESHOLDS.size() && rep >= THRESHOLDS.get(n + 1)) n++;
         return n;
     }
 

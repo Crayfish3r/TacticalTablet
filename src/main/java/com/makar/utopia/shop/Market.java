@@ -178,7 +178,14 @@ public final class Market {
             if (all.size()>256) throw new IllegalStateException("Economy catalogue exceeds protocol limit: "+t);
             catalogs.put(t,List.copyOf(all));
         }
-        config.validateKeys(offersByKey.keySet());
+        var known=new HashSet<>(offersByKey.keySet());
+        // Keep overrides for optional content dormant until the item or variant returns.
+        for (var t:Shop.Station.values()) for (var product:ShopCatalog.accepted(t)) {
+            if (!tag(product) && !product.buybackOnly() && !Safes.product(product)
+                    && !offersByKey.containsKey(key(t,product)) && product.newStack().isEmpty())
+                known.add(key(t,product));
+        }
+        config.validateKeys(known);
         for (var t:Shop.Station.values()) for (var p:catalog(t)) {
             if (Safes.product(p)) continue;
             String k=key(t,p);
@@ -194,6 +201,91 @@ public final class Market {
     private static boolean committing;
     private static Ledger state;
     private static final Map<Shop.Station,List<ShopCatalog.Product>> products=new EnumMap<>(Shop.Station.class);
+
+    // A replacement ledger is published for every durable mutation. Reference equality therefore
+    // also rejects a preview invalidated by an unrelated trade, delivery or global checkpoint.
+    private record Wipe(UUID token,UUID player,MinecraftServer server,Ledger snapshot,long until) {}
+    private static Wipe wipe;
+    private static long shopEpoch;
+    static long shopEpoch() { return shopEpoch; }
+
+    private static int opening(Shop.Station station,ShopCatalog.Product item) {
+        return MarketRules.opening(policy(station,item),name(item),item.category().name(),item.quantity());
+    }
+
+    private static boolean wipeReady() {
+        return !committing && state!=null && store!=null && LogisticsLedger.active(state.orders)
+                && InfoStats.active(state.orders) && (!PlayerWallet.jsonActive() || PlayerWallet.namedUsable());
+    }
+
+    private static long count(Map<String,Long> orders,String prefix) {
+        return orders.entrySet().stream().filter(e->e.getKey().startsWith(prefix)).mapToLong(Map.Entry::getValue).sum();
+    }
+
+    private static List<String> resetShelves(Ledger next,long now,boolean schedule) {
+        var lines=new ArrayList<String>();
+        for (var t:List.of(Shop.Station.HILL,Shop.Station.MEDICAL,Shop.Station.MARKET)) {
+            String prefix=t.name()+"/";
+            long shelf=next.goods.entrySet().stream().filter(e->e.getKey().startsWith(prefix))
+                    .mapToLong(e->e.getValue().count()).sum();
+            long pending=count(next.orders,"logistics/pending/"+prefix);
+            long imports=count(next.orders,"logistics/import/"+prefix);
+            var lots=next.used.values().stream().filter(l->l.sku().startsWith(prefix)).toList();
+            long tail=PlateStock.clear(next.orders,t.name());
+            LogisticsLedger.resetStock(next.orders,t.name());
+            next.used.values().removeIf(l->l.sku().startsWith(prefix));
+            next.goods.replaceAll((sku,previous)->sku.startsWith(prefix)?at(0,now):previous);
+            int after=0,positions=0;
+            for (var product:uniqueProducts(t)) {
+                int n=opening(t,product);
+                next.goods.put(key(t,product),at(n,now));
+                after=Math.addExact(after,n);
+                if (n>0) positions++;
+            }
+            if (schedule) planImport(next,t,now);
+            lines.add(t+" • полки "+shelf+", на приёмке "+pending+", с рук "+lots.size()+" лот. ("
+                    +lots.stream().mapToInt(UsedStock.Lot::units).sum()+" ед. в этих остатках), непарные пластины "
+                    +tail+", старый план "+imports+" ед. После сброса "+after+" ед. / "+positions+" поз.");
+        }
+        return lines;
+    }
+
+    static List<String> previewWipe(MinecraftServer server,UUID player) {
+        if (!wipeReady()) return List.of();
+        var lines=resetShelves(state.copy(),System.currentTimeMillis(),false);
+        wipe=new Wipe(UUID.randomUUID(),player,server,state,net.minecraft.Util.getMillis()+60_000);
+        lines.add("Будут потеряны и ранее принятые от игроков товары. Деньги и задания сохраняются.");
+        lines.add("Подтверждение в течение 60 сек. /utopia economy wipe confirm "+wipe.token);
+        return lines;
+    }
+
+    static java.nio.file.Path confirmWipe(MinecraftServer server,UUID player,String token) throws IOException {
+        var request=wipe;
+        if (request==null || request.server!=server || !Objects.equals(request.player,player)
+                || !request.token.toString().equals(token)) return null;
+        wipe=null;
+        if (!wipeReady() || state!=request.snapshot || net.minecraft.Util.getMillis()>=request.until) return null;
+        committing=true;
+        try {
+            var next=state.copy();
+            resetShelves(next,System.currentTimeMillis(),true);
+            validateLogistics(next);
+            InfoStats.validate(next.orders);
+            var backup=store.archiveBeforeWipe(state);
+            store.write(new Prepared(null,next,null,null),null);
+            state=next;
+            shopEpoch++;
+            UsedItems.clear();
+            infoCache.clear();
+            infoCacheState=null;
+            retryLogisticsAt=0;
+            rearm();
+            return backup;
+        } catch (IOException|RuntimeException failure) {
+            PlayerWallet.requireKnownOutcome(failure);
+            throw failure;
+        } finally { committing=false; }
+    }
 
     static void start(MinecraftServer server) {
         var data=server.getWorldPath(LevelResource.ROOT).resolve("data");
@@ -214,15 +306,18 @@ public final class Market {
                 state=state.withPort(new PortLease(port.id(),port.until(),port.spare(),port.bonus(),port.stocked(),0));
                 changed=true;
             }
-            var random=ThreadLocalRandom.current();
+            boolean expanded=false;
             for (var t:Shop.Station.values()) {
-                products.put(t,ShopCatalog.special(t).stream().filter(p->!Safes.product(p)).toList());
                 for (var item:products.get(t)) {
-                    if (state.goods.containsKey(key(t,item))) continue;
-                    state.goods.put(key(t,item),at(policy(t,item).initial(random),now));
+                    String sku=key(t,item);
+                    if (state.goods.containsKey(sku)) continue;
+                    int units=LogisticsLedger.pending(state.orders,sku)>0?0:opening(t,item);
+                    state.goods.put(sku,at(units,now));
+                    expanded=true;
                     changed=true;
                 }
             }
+            if (expanded && recovered!=null) store.archiveBeforeExpansion(recovered);
             LogisticsLedger.validate(state.orders);
             if (!LogisticsLedger.active(state.orders)) {
                 // Freeze the effective stage-01 balance once, rather than replaying its virtual decay/refills forever.
@@ -418,7 +513,8 @@ public final class Market {
         for (var p:uniqueProducts(t)) {
             var rule=policy(t,p);
             if (rule.orders()>0) continue;
-            candidates.add(new LogisticsLedger.Candidate(key(t,p),owned(ledger,t,p,now),rule.normal(),rule.pack(),rule.passive()));
+            candidates.add(new LogisticsLedger.Candidate(key(t,p),owned(ledger,t,p,now),rule.normal(),rule.pack(),
+                    rule.passive(),uncommon(name(p))));
         }
         var manifest=LogisticsLedger.manifest(candidates,route.lines(),route.minPacks(),route.maxPacks(),random);
         manifest.forEach((k,n)->LogisticsLedger.plan(ledger.orders,k,n));
@@ -488,7 +584,7 @@ public final class Market {
     private static List<ShopCatalog.Product> infoProducts(Shop.Station station) {
         var result=new ArrayList<ShopCatalog.Product>(); var seen=new HashSet<String>();
         for (var item:catalog(station)) {
-            if (Safes.product(item) || !permitted(station,item,false) || !seen.add(key(station,item))) continue;
+            if (Safes.product(item) || !permitted(station,item,false) || !item.available() || !seen.add(key(station,item))) continue;
             result.add(item);
         }
         return result;
@@ -1014,6 +1110,7 @@ public final class Market {
     }
 
     static void stop() {
+        wipe=null;
         // Both durable copies already identify the committed ledger. Keep its recovery evidence.
         state=null;
         store=null;

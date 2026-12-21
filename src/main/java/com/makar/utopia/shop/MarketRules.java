@@ -1,7 +1,6 @@
 package com.makar.utopia.shop;
 
 import java.util.Set;
-import java.util.random.RandomGenerator;
 
 final class MarketRules {
     static final long PERIOD=1_800_000L;
@@ -9,17 +8,103 @@ final class MarketRules {
     static final Set<String> RARE=Set.of("cz75","tec_9","taurus943","glock_17","m1866","ak47","m700","22wmr",
             "762x39","30_06","scope_reap_ir","scope_standard_8x","scope_mk5hd","mrad");
     static final Set<String> MEDICAL=Set.of("israeli_bandage","nar_mfak_kit","pfizer_ibuprofen","cast_tape","skin_stapler","meclizine");
-    record Policy(int normal,int pack,int orders,boolean passive) {
-        int initial(RandomGenerator random) {
-            if (orders>1) return 0;
-            int lots=normal/pack;
-            return Math.min(normal,random.nextInt(Math.max(1,(lots+1)/2),lots+1)*pack);
-        }
-    }
+    record Policy(int normal,int pack,int orders,boolean passive) {}
     record Stock(int count,long tick,long passiveTick) {
         Stock(int count,long tick) { this(count,tick,0); }
     }
+    private static final Set<String> COMMON=Set.of(
+            "springfield1873",
+            "m1911",
+            "m9a4",
+            "p320",
+            "357mag",
+            "762x25",
+            "laser_compact",
+            "fracturepoint_insurgency_shturmovik_backpack",
+            "fracturepoint_soviet_boots");
+    private static final Set<String> UNCOMMON=Set.of(
+            "m4a1",
+            "qbz_95",
+            "g36k",
+            "aug",
+            "b93r",
+            "hk_mk23",
+            "ump45",
+            "rpk",
+            "spas_12",
+            "m1014",
+            "50ae",
+            "45_70",
+            "762x54",
+            "58x42",
+            "laser_peq6",
+            "laser_nightstick",
+            "laser_lopro",
+            "ammo_mod_slug",
+            "ammo_mod_fmj",
+            "fracturepoint_iz_leggings_urban",
+            "fracturepoint_iz_uniform_urban",
+            "fracturepoint_iz_backpack_urban",
+            "fracturepoint_ghillie_leggings_spruce",
+            "fracturepoint_ghillie_uniform_spruce",
+            "fracturepoint_ghillie_helmet_spruce",
+            "fracturepoint_ghillie_boots_spruce",
+            "fracturepoint_insurgency_commander_shoulderpads",
+            "fracturepoint_insurgency_commander_boots",
+            "fracturepoint_insurgency_shturmovik_helmet",
+            "fracturepoint_insurgency_shturmovik_chestplate");
+    private static final Set<String> ORDER_TWO=Set.of(
+            "svd",
+            "hcar",
+            "scar_h",
+            "ak12",
+            "urgi",
+            "hk_mp7a1",
+            "p90",
+            "pkm",
+            "m249",
+            "500mag",
+            "57x28",
+            "46x30",
+            "laser_ngal",
+            "light_extended_mag_3",
+            "ammo_mod_overpressure_recoil",
+            "ammo_mod_i",
+            "fracturepoint_iz_machine_gunner_helmet_urban",
+            "fracturepoint_iz_chestplate_urban",
+            "fracturepoint_ghillie_chestplate_spruce",
+            "fracturepoint_insurgency_commander_helmet",
+            "fracturepoint_insurgency_commander_chestplate",
+            "digital_goggles");
+    private static final Set<String> ORDER_FOUR=Set.of(
+            "hm50b",
+            "m95",
+            "fn_evolys",
+            "50bmg",
+            "extended_mag_3",
+            "shotgun_extended_mag_3",
+            "sniper_extended_mag_3",
+            "fracturepoint_iz_machine_gunner_chestplate_urban",
+            "thermal_goggles",
+            "thermal_white_goggles");
+
+    static boolean uncommon(String name) { return UNCOMMON.contains(name); }
+
+    static int opening(Policy rule,String name,String category,int bundle) {
+        if (rule.orders()>=2 || uncommon(name)) return 0;
+        int packs=rule.normal()/bundle;
+        boolean essential=category.equals("FOOD") || category.equals("AMMO") || rule.passive() || MEDICAL.contains(name);
+        if (packs<3 && !essential) return 0;
+        int start=Math.max(essential?1:0,(packs+2)/4);
+        return Math.min(packs,start)*bundle;
+    }
+
     static Policy policy(String owner,String category,String name,int unit) {
+        boolean ammo=category.equals("AMMO");
+        if (COMMON.contains(name)) return new Policy(unit*(ammo?5:4),unit,0,false);
+        if (UNCOMMON.contains(name)) return new Policy(unit*(ammo?2:1),unit,0,false);
+        if (ORDER_TWO.contains(name)) return new Policy(unit*(ammo?2:1),unit,2,false);
+        if (ORDER_FOUR.contains(name)) return new Policy(unit,unit,4,false);
         if (name.equals("trainer_token")) return new Policy(unit,unit,4,false);
         if (Set.of("monster_white","monster_original","snikers").contains(name))
             return new Policy(unit*2,unit,2,false);

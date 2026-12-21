@@ -114,6 +114,7 @@ public final class ShopMenu extends AbstractContainerMenu {
     }
 
     private final UUID session;
+    private final long shopEpoch;
     private final ShopTrader trader;
     private final ServerPlayer owner;
     private final long order;
@@ -144,6 +145,7 @@ public final class ShopMenu extends AbstractContainerMenu {
     ShopMenu(int id, Inventory inventory, ShopTrader trader, UUID session, long order) {
         super(Shop.MENU.get(), id);
         this.owner = inventory.player instanceof ServerPlayer player ? player : null;
+        this.shopEpoch = owner==null ? 0 : Market.shopEpoch();
         this.catalog = owner == null || trader == null ? List.of() : Market.catalog(trader.shop());
         this.trader = trader;
         this.session = session;
@@ -206,7 +208,7 @@ public final class ShopMenu extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
-        return owner == null || (player == owner && trader != null && trader.allows(owner)
+        return owner == null || (shopEpoch==Market.shopEpoch() && player == owner && trader != null && trader.allows(owner)
                 && (trader.shop()!=Shop.Station.HILL || !PortStore.blocked(owner)));
     }
 
@@ -402,6 +404,7 @@ public final class ShopMenu extends AbstractContainerMenu {
     }
 
     private Result buyStatus(ShopCatalog.Product product, long cents,Market.Offer offer) {
+        if (!product.available()) return Result.CHANGED;
         if (Safes.product(product) && !Safes.canBuy(owner,trader.shop())) return Result.OUT_OF_STOCK;
         if (offer.lots()==0) return Result.OUT_OF_STOCK;
         if (cents < offer.cents()) return Result.NO_MONEY;
@@ -477,7 +480,7 @@ public final class ShopMenu extends AbstractContainerMenu {
         for (int id = 0; id < catalog.size(); id++) {
             var price=prices.get(id);
             var product = catalog.get(id);
-            if (!Market.visible(trader.shop(),product,special,price)) continue;
+            if (lastBuy.get(id)==Result.CHANGED || !Market.visible(trader.shop(),product,special,price)) continue;
             boolean limited=Safes.product(product) && lastBuy.get(id)==Result.OUT_OF_STOCK;
             purchases.add(new Purchase(id, product.category(), product.newStack().copyWithCount(1),
                     product.quantity(),price.cents(),limited?0:price.lots(),lastBuy.get(id),

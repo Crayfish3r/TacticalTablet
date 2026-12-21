@@ -88,7 +88,20 @@ public final class ProductDescription {
         var id=ForgeRegistries.ITEMS.getKey(stack.getItem());
         if (id==null) return fallback("goods");
         if (id.getNamespace().equals("tacz")) {
-            try { return TaCZ.describe(stack); }
+            try {
+                var details=TaCZ.describe(stack);
+                var tag=stack.getTag();
+                if (tag==null) return details;
+                String field=switch (id.getPath()) {
+                    case "ammo" -> "AmmoId";
+                    case "attachment" -> "AttachmentId";
+                    default -> "GunId";
+                };
+                var variant=ResourceLocation.tryParse(tag.getString(field));
+                if (variant==null || !variant.getNamespace().equals("tacz")) return details;
+                var intro=translated("shop.utopia.info.variant."+variant.getPath());
+                return intro==null?details:intro.copy().append(" ").append(details);
+            }
             catch (RuntimeException | LinkageError unavailable) { return fallback(id.getPath()); }
         }
         String key=switch(id.getNamespace()) {

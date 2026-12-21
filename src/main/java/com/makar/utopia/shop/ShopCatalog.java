@@ -43,8 +43,17 @@ final class ShopCatalog {
             return new Product(category,itemId,variant,gun,quantity,price,sellCents);
         }
 
+        boolean addition() { return ADDITIONS.contains(this); }
+
+        boolean available() {
+            if (variant.isEmpty()) return true;
+            try { return Variants.present(this); }
+            catch (RuntimeException | LinkageError unavailable) { return false; }
+        }
+
         ItemStack newStack() {
-            var supplied=FieldLoot.preset(this);
+            if (!available()) return ItemStack.EMPTY;
+            var supplied=addition()?ItemStack.EMPTY:FieldLoot.preset(this);
             if (!supplied.isEmpty()) return supplied;
             var item = ForgeRegistries.ITEMS.getValue(itemId);
             if (item == null || item == Items.AIR) return ItemStack.EMPTY;
@@ -76,6 +85,22 @@ final class ShopCatalog {
             }
             if (plate() && !FracturePointKevlar.full(stack)) return ItemStack.EMPTY;
             return stack;
+        }
+    }
+
+    // Resolve the optional TaCZ API only when inspecting a variant on the server.
+    private static final class Variants {
+        static boolean present(Product product) {
+            var id=ResourceLocation.tryParse(product.variant);
+            if (id==null) return false;
+            return switch (product.category) {
+                case WEAPONS -> com.tacz.guns.api.TimelessAPI.getCommonGunIndex(id).isPresent()
+                        && product.gun.oem.values().stream().allMatch(part ->
+                                com.tacz.guns.api.TimelessAPI.getCommonAttachmentIndex(ResourceLocation.tryParse(part)).isPresent());
+                case AMMO -> com.tacz.guns.api.TimelessAPI.getCommonAmmoIndex(id).isPresent();
+                case ATTACHMENTS -> com.tacz.guns.api.TimelessAPI.getCommonAttachmentIndex(id).isPresent();
+                default -> false;
+            };
         }
     }
 
@@ -189,7 +214,83 @@ final class ShopCatalog {
             attachment("grip_magpul_afg", 2500, 1350),
             attachment("grip_rk6", 2600, 1450));
 
-    private static final List<Product> SELLABLE = Stream.of(PRODUCTS, BLACK_MARKET, MARKET_FOOD, List.of(
+    private static final List<Product> HILL_ADDITIONS = List.of(
+            gun("springfield1873", new GunSetup("SEMI",0,false,Map.of(),List.of()), 7200, 4200),
+            gun("m1911", new GunSetup("SEMI",0,false,Map.of(),List.of()), 5200, 3000),
+            gun("b93r", new GunSetup("BURST",0,false,Map.of(),List.of()), 7200, 3900),
+            gun("hk_mk23", new GunSetup("SEMI",0,false,Map.of(),List.of()), 6800, 3700),
+            gun("m9a4", new GunSetup("SEMI",0,false,Map.of(),List.of()), 6500, 3600),
+            gun("p320", new GunSetup("SEMI",0,false,Map.of(),List.of()), 6300, 3500),
+            gun("ump45", new GunSetup("AUTO",0,false,Map.of(),List.of()), 9200, 5200),
+            gun("spas_12", new GunSetup("SEMI",0,false,Map.of(),List.of("STOCK")), 9000, 5000),
+            ammo("45_70", 12, 1000, 45),
+            ammo("357mag", 20, 800, 22),
+            ammo("762x25", 30, 800, 15),
+            attachment("laser_peq6", 1800, 950),
+            attachment("laser_compact", 1400, 750),
+            attachment("laser_nightstick", 1600, 850),
+            attachment("ammo_mod_slug", 2800, 1400),
+            gear("packengine:fracturepoint_insurgency_shturmovik_helmet", 5800, 2900),
+            gear("packengine:fracturepoint_insurgency_shturmovik_chestplate", 8600, 4300),
+            gear("packengine:fracturepoint_insurgency_shturmovik_backpack", 5200, 2600),
+            gear("packengine:fracturepoint_soviet_boots", 2500, 1250));
+    private static final List<Product> MARKET_ADDITIONS = List.of(
+            gun("svd", new GunSetup("SEMI",0,false,Map.of("SCOPE","tacz:scope_pso_1"),List.of()), 19000, 10500),
+            gun("hm50b", new GunSetup("SEMI",0,false,Map.of("STOCK","tacz:stock_psg"),List.of()), 34000, 17000),
+            gun("m95", new GunSetup("SEMI",0,false,Map.of(),List.of()), 42000, 21000),
+            gun("m4a1", new GunSetup("AUTO",0,false,Map.of("STOCK","tacz:oem_stock_tactical"),List.of("SCOPE","LASER","GRIP")), 16500, 9200),
+            gun("qbz_95", new GunSetup("AUTO",0,false,Map.of(),List.of()), 15000, 8200),
+            gun("hcar", new GunSetup("AUTO",0,false,Map.of("STOCK","tacz:stock_heavy_ctr"),List.of()), 23500, 12500),
+            gun("g36k", new GunSetup("AUTO",0,false,Map.of(),List.of()), 15800, 8700),
+            gun("aug", new GunSetup("AUTO",0,false,Map.of(),List.of("SCOPE")), 17000, 9400),
+            gun("scar_h", new GunSetup("SEMI",0,false,Map.of("LASER","tacz:oem_side_cover","GRIP","tacz:oem_grip_cover"),List.of()), 24500, 13000),
+            gun("ak12", new GunSetup("AUTO",0,false,Map.of(),List.of()), 18500, 10000),
+            gun("urgi", new GunSetup("AUTO",0,false,Map.of("STOCK","tacz:oem_stock_tactical"),List.of()), 22000, 11800),
+            gun("hk_mp7a1", new GunSetup("AUTO",0,false,Map.of("STOCK","tacz:oem_stock_unfolded"),List.of()), 14500, 8000),
+            gun("p90", new GunSetup("AUTO",0,false,Map.of("SCOPE","tacz:sight_p90"),List.of()), 15500, 8500),
+            gun("pkm", new GunSetup("AUTO",0,false,Map.of(),List.of()), 29000, 15000),
+            gun("fn_evolys", new GunSetup("AUTO",0,false,Map.of(),List.of()), 37000, 18500),
+            gun("m249", new GunSetup("AUTO",0,false,Map.of(),List.of()), 30000, 15500),
+            gun("rpk", new GunSetup("AUTO",0,false,Map.of("STOCK","tacz:oem_stock_heavy"),List.of()), 19500, 10500),
+            gun("m1014", new GunSetup("SEMI",0,false,Map.of(),List.of()), 12000, 6700),
+            ammo("500mag", 12, 1500, 65),
+            ammo("50ae", 12, 1200, 50),
+            ammo("762x54", 20, 1800, 60),
+            ammo("50bmg", 10, 3500, 150),
+            ammo("57x28", 40, 2400, 38),
+            ammo("46x30", 40, 2200, 40),
+            ammo("58x42", 40, 2500, 42),
+            attachment("laser_ngal", 3200, 1700),
+            attachment("laser_lopro", 2700, 1400),
+            attachment("extended_mag_3", 8500, 4400),
+            attachment("light_extended_mag_3", 6800, 3500),
+            attachment("shotgun_extended_mag_3", 8800, 4500),
+            attachment("sniper_extended_mag_3", 9500, 4800),
+            attachment("ammo_mod_overpressure_recoil", 4800, 2500),
+            attachment("ammo_mod_fmj", 4500, 2300),
+            attachment("ammo_mod_i", 6500, 3200),
+            gear("packengine:fracturepoint_iz_leggings_urban", 4800, 2400),
+            gear("packengine:fracturepoint_iz_uniform_urban", 6800, 3400),
+            gear("packengine:fracturepoint_iz_machine_gunner_helmet_urban", 9500, 4700),
+            gear("packengine:fracturepoint_iz_backpack_urban", 7200, 3600),
+            gear("packengine:fracturepoint_iz_chestplate_urban", 11500, 5700),
+            gear("packengine:fracturepoint_iz_machine_gunner_chestplate_urban", 14500, 7200),
+            gear("packengine:fracturepoint_ghillie_leggings_spruce", 5000, 2500),
+            gear("packengine:fracturepoint_ghillie_uniform_spruce", 7000, 3500),
+            gear("packengine:fracturepoint_ghillie_chestplate_spruce", 9200, 4600),
+            gear("packengine:fracturepoint_ghillie_helmet_spruce", 4600, 2300),
+            gear("packengine:fracturepoint_ghillie_boots_spruce", 4000, 2000),
+            gear("packengine:fracturepoint_insurgency_commander_helmet", 8200, 4100),
+            gear("packengine:fracturepoint_insurgency_commander_chestplate", 12500, 6200),
+            gear("packengine:fracturepoint_insurgency_commander_shoulderpads", 4500, 2200),
+            gear("packengine:fracturepoint_insurgency_commander_boots", 4900, 2400),
+            gear("fracturepoint:digital_goggles", 15000, 7500),
+            gear("fracturepoint:thermal_goggles", 35000, 17500),
+            gear("fracturepoint:thermal_white_goggles", 39000, 19500));
+    private static final java.util.Set<Product> ADDITIONS = Stream.concat(HILL_ADDITIONS.stream(),MARKET_ADDITIONS.stream())
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
+
+    private static final List<Product> SELLABLE = Stream.of(PRODUCTS, BLACK_MARKET, MARKET_FOOD, HILL_ADDITIONS, MARKET_ADDITIONS, List.of(
             gun("m16a4", "BURST", false, 0, 6500))).flatMap(List::stream).toList();
 
     private static List<Product> withTag(List<Product> products, String tag, long cents) {
@@ -234,6 +335,8 @@ final class ShopCatalog {
                     Stream.of(gear("utopia:trainer_token",5500,0)));
             case EDIK -> Stream.empty();
         };
+        if (station==Shop.Station.HILL) stock=Stream.concat(stock,HILL_ADDITIONS.stream());
+        if (station==Shop.Station.MARKET) stock=Stream.concat(stock,MARKET_ADDITIONS.stream());
         return stock.filter(product -> !product.buybackOnly() && product.buyCents > 0 && !product.newStack().isEmpty()).toList();
     }
 
@@ -269,6 +372,7 @@ final class ShopCatalog {
         ResourceLocation item = ForgeRegistries.ITEMS.getKey(stack.getItem());
         for (Product product : accepted(station,item)) {
             if (!product.matches(stack, item)) continue;
+            if (!product.available()) return null;
             long cents = product.sellCents;
             boolean gun = product.category == ShopMenu.Category.WEAPONS;
             ShopMenu.Result restriction = ShopMenu.Result.NONE;
@@ -280,7 +384,8 @@ final class ShopCatalog {
             if (gun && hasInstalledAttachment(stack.getTag(), product.gun().oem())) {
                 restriction = ShopMenu.Result.REMOVE_ATTACHMENTS;
             } else if ((product.category == ShopMenu.Category.GEAR || product.plate())
-                    && product.itemId.getNamespace().equals("packengine") && hasGearContents(stack)) {
+                    && (product.itemId.getNamespace().equals("packengine") || product.itemId.getNamespace().equals("fracturepoint"))
+                    && hasGearContents(stack)) {
                 restriction = ShopMenu.Result.EMPTY_GEAR;
             } else if (cents <= 0) restriction = ShopMenu.Result.NO_VALUE;
             return new Quote(cents, gun, restriction);
@@ -317,8 +422,14 @@ final class ShopCatalog {
 
     private static boolean hasGearContents(ItemStack stack) {
         var tag = stack.getTag();
-        if (tag != null && (!tag.getList("Items", Tag.TAG_COMPOUND).isEmpty() || !tag.getCompound("PlateData").isEmpty())) {
+        if (tag != null && (!tag.getList("Items", Tag.TAG_COMPOUND).isEmpty() || !tag.getCompound("PlateData").isEmpty()
+                || !tag.getCompound("InsertedGoggles").isEmpty() || !tag.getCompound("InsertedNVGBattery").isEmpty())) {
             return true;
+        }
+        if (tag!=null) {
+            if (!tag.getCompound("fp_patches").isEmpty()) return true;
+            for (String key:tag.getAllKeys())
+                if (key.startsWith("fp_accessory_") && !tag.getCompound(key).isEmpty()) return true;
         }
         return !stack.serializeNBT().getCompound("ForgeCaps").getCompound("fracturepoint:storage").isEmpty();
     }

@@ -33,7 +33,7 @@ public final class ContractPanel {
     void marketAccept(com.makar.utopia.shop.EconomyNetwork.Brief packet) { if (tab==3) market.acceptView(packet); }
     void marketTick() { if (tab==3) market.tick(); }
     private String selected="", confirm="";
-    private long confirmUntil;
+    private long confirmUntil,confirmRevision;
     private int width, height;
 
     public ContractPanel(int trader) {
@@ -42,7 +42,72 @@ public final class ContractPanel {
                 c.trader()==trader && c.status()==Status.READY) ? 0 : 1;
     }
 
+    private record RunKey(String id,long attempt) {}
+    private static final java.util.Map<RunKey,Integer> warnings=new java.util.HashMap<>();
+    private static final java.util.Deque<String> hints=new java.util.ArrayDeque<>();
+    private static long nextCheck;
+
+    private static RunKey key(Card c) {
+        return new RunKey(c.id(),c.attempt()>0?c.attempt():-c.expires());
+    }
+
+    private static void hint(String value) {
+        if (hints.size()<16) hints.add(value);
+    }
+
+    private static void transitions(Board data) {
+        for (int i=0;i<3;i++) {
+            int rep=data.reps().get(i);
+            if (ContractBook.level(rep)>ContractBook.level(board.reps().get(i)))
+                hint(NAMES[i]+" • "+ContractBook.LEVELS.get(ContractBook.level(rep))+
+                        ". Скидка на покупки "+ContractBook.discount(rep)+"%.");
+        }
+        var old=tracked();
+        if (old==null || data.cards().stream().anyMatch(c->active(c) && (c.tracked() || c.id().equals(old.id()))))
+            return; // A manual unpin leaves the same active card in place.
+        data.cards().stream().filter(c->active(c) && !c.id().equals("broadcast")
+                        && (c.expires()==0 || c.expires()>data.now()))
+                .min(java.util.Comparator.comparingLong(c->c.expires()==0?Long.MAX_VALUE:c.expires()))
+                .ifPresent(c->hint("Можно отслеживать «"+c.title()+"» в активных контрактах."));
+    }
+
+    @SubscribeEvent
+    public static void deadlines(net.minecraftforge.event.TickEvent.ClientTickEvent event) {
+        if (event.phase!=net.minecraftforge.event.TickEvent.Phase.END || board==null) return;
+        long time=Util.getMillis();
+        if (time<nextCheck) return;
+        nextCheck=time+1000;
+        long elapsed=Math.max(0,time-received);
+        var due=new java.util.ArrayList<String>();
+        for (var c:board.cards()) {
+            if (!active(c) || c.expires()<=0) continue;
+            long left=c.expires()-board.now()-elapsed;
+            if (left<=0 || left>300_000) continue;
+            int stage=left<=60_000?2:1;
+            var key=key(c);
+            if (warnings.getOrDefault(key,0)>=stage) continue;
+            warnings.put(key,stage);
+            due.add(c.title()+(stage==2?" • до 1 мин":" • до 5 мин"));
+        }
+        if (!due.isEmpty()) {
+            notice=String.join("\n",due);
+            noticeColor=GOLD;
+        } else if (time>=timeout && !hints.isEmpty()) {
+            notice=hints.removeFirst();
+            noticeColor=GREEN;
+        } else return;
+        timeout=time+5000;
+        revision++;
+    }
+
     public static void receive(Board data) {
+        if (board!=null) {
+            if (data.revision()<=board.revision()) return;
+            transitions(data);
+        }
+        var activeKeys=new java.util.HashSet<RunKey>();
+        for (var c:data.cards()) if (active(c)) activeKeys.add(key(c));
+        warnings.keySet().retainAll(activeKeys);
         board=data;
         received=Util.getMillis();
         revision++;
@@ -58,7 +123,7 @@ public final class ContractPanel {
         }
     }
 
-    static void clear() { board=null; timeout=0; revision++; }
+    static void clear() { board=null; timeout=nextCheck=0; hints.clear(); warnings.clear(); revision++; }
     long frameKey() { return revision + Util.getMillis()/1000 + (tab==3?market.revision():0); }
     boolean isMap() { return tab==0; }
     static boolean tutorialStage(String id,int step) {
@@ -170,17 +235,20 @@ public final class ContractPanel {
         for (int i=0;i<3;i++) {
             int y=24+49*i;
             int rep=board.reps().get(i),lvl=ContractBook.level(rep);
-            int next=ContractBook.THRESHOLDS.get(Math.min(4,lvl+1));
+            var thresholds=ContractBook.THRESHOLDS;
+            boolean max=lvl+1>=thresholds.size();
+            int base=thresholds.get(lvl),next=max?base:thresholds.get(lvl+1);
+            int filled=max?354:(int)(354L*Math.max(0,rep-base)/Math.max(1,next-base));
             g.fill(7,y,377,y+45,TILE);
             text(g,NAMES[i],15,y+6,115,PAPER);
             text(g,ContractBook.LEVELS.get(lvl),135,y+6,110,GREEN);
-            text(g,rank(i),15,y+20,215,MUTED);
-            text(g,lvl==4 ? "Максимум" : "До уровня "+(lvl+2)+" ещё "+(next-rep),244,y+20,130,GOLD);
+            text(g,rank(i),15,y+20,202,MUTED);
+            text(g,max?"Максимум":"Ещё "+(next-rep)+" реп. • −"+ContractBook.discount(next)+"%",220,y+20,150,GOLD);
             g.fill(15,y+34,369,y+38,BG);
-            g.fill(15,y+34,15+(int)(354L*Math.min(rep,next)/next),y+38,GREEN);
+            g.fill(15,y+34,15+filled,y+38,GREEN);
         }
-        text(g,"Пороги       0     /     100     /     250     /     500     /     1000",10,176,364,MUTED);
-        text(g,"Скидки       0%   /      3%     /      5%     /      8%     /      12%",10,190,364,GOLD);
+        text(g,"Скидка снижает цену покупок у этого торговца.",10,176,364,MUTED);
+        text(g,"На стоимость выкупа репутация не влияет.",10,190,364,GOLD);
     }
 
     private int rows() { return Math.max(1,(height-36)/22); }
@@ -252,6 +320,10 @@ public final class ContractPanel {
             lines.addAll(font().split(line,w-5));
         }
         if (c.status()!=Status.OFFER) lines.addAll(font().split(brief,w-5));
+        if (confirming(c)) {
+            lines.clear();
+            lines.addAll(font().split(Component.literal(c.cancellation()).withStyle(net.minecraft.ChatFormatting.GOLD),w-5));
+        }
         int visible=Math.max(1,(height-85)/10);
         detail=Math.min(detail,Math.max(0,lines.size()-visible));
         for (int i=0;i<visible && i+detail<lines.size();i++)
@@ -272,14 +344,17 @@ public final class ContractPanel {
         for (int i=0;i<n;i++) button(g,x+i*w/n,y,w/n,buttons(c).get(i),i==0);
     }
 
+    private boolean confirming(Card c) {
+        return confirm.equals(c.id()) && confirmRevision==board.revision() && Util.getMillis()<confirmUntil;
+    }
+
     private List<String> buttons(Card c) {
         var titles=new java.util.ArrayList<String>();
         if (trader>=0 && c.status()==Status.READY) titles.add("Сдать");
         else titles.add(c.tracked()?"Снять":"Следить");
         if (trader<0 && c.radius()>0) titles.add("Карта");
         if (trader>=0 && c.chapter()==0 && (QuestType.of(c.id())!=QuestType.EVENT || c.status()==Status.READY))
-            titles.add(c.id().equals(confirm) && Util.getMillis()<confirmUntil
-                    ? (c.id().equals("stocks") || c.id().equals("doc_last_signal")?"Отказаться?":"−2 реп.?"):"Отказ");
+            titles.add(confirming(c)?"Отказаться?":"Отказ");
         return titles;
     }
 
@@ -335,9 +410,11 @@ public final class ContractPanel {
             else if (i==1 && trader<0 && c.radius()>0) {
                 if (!c.tracked()) send(c,Action.TRACK);
                 return c;
-            } else if (confirm.equals(c.id()) && Util.getMillis()<confirmUntil) {
+            } else if (confirming(c)) {
                 send(c,Action.CANCEL); confirm="";
-            } else { confirm=c.id(); confirmUntil=Util.getMillis()+3500; }
+            } else if (!c.cancellation().isEmpty()) {
+                confirm=c.id(); confirmRevision=board.revision(); confirmUntil=Util.getMillis()+15000; detail=0;
+            }
         }
         return null;
     }

@@ -45,7 +45,8 @@ public final class Contracts {
 
     private static final class Session {
         final DocJobs doc=new DocJobs();
-        long revision;
+        long revision,attemptNumber;
+        Map<String,Attempt> attempts=Map.of();
         long period = Long.MIN_VALUE;
         long retryExpiryAt;
         long retryPenaltyAt;
@@ -228,6 +229,75 @@ public final class Contracts {
         if (id.equals(journal.getString("track"))) journal.remove("track");
     }
 
+    private static boolean validTarget(CompoundTag journal,long now) {
+        var id=journal.getString("track");
+        if (id.isEmpty()) return false;
+        if (Delivery.trackable(journal,id)) return !Delivery.expired(journal,now);
+        if (TrustTasks.trackable(journal,id)) return !TrustStory.expired(journal,now);
+        if (RefugeeQuest.trackable(journal,id)) return now<RefugeeQuest.run(journal).getLong("until");
+        if (FieldWork.canTrack(journal,id,now)) return true;
+        var active=journal.getCompound("active");
+        return active.contains(id) && !expired(book.find(id),active.getCompound(id),now);
+    }
+
+    private record Attempt(UUID identity,long number) {}
+
+    private static CompoundTag attemptRun(CompoundTag journal,String id) {
+        return RefugeeQuest.ID.equals(id)?RefugeeQuest.run(journal):journal.getCompound("active").getCompound(id);
+    }
+
+    private static int cancellationCost(String id,CompoundTag run) {
+        return id.equals(FieldWork.EVENT) && run.getInt("step")<2 ? 0 : CANCEL_REPUTATION;
+    }
+
+    // Same removal plan as CANCEL. Preview never applies the plan or mutates a live journal.
+    private static void cancellationItems(ServerPlayer p,Job job,CompoundTag journal,CompoundTag run,InventoryPlan plan) {
+        if (portJob(job)) PortStore.returned(p,journal,plan,false);
+        Pressure.takeNote(p,run,plan);
+        consumeCargo(p,run,plan);
+        DocJobs.cancel(p,run,plan);
+    }
+
+    private static String cancellation(ServerPlayer p,CompoundTag journal,String id) {
+        if (RefugeeQuest.ID.equals(id))
+            return "Без выплаты и штрафа. Повтор через "+RefugeeQuest.COOLDOWN/MINUTE+" мин.";
+        var job=book.find(id);
+        if (job==null || job.story()) return "";
+        var run=attemptRun(journal,id);
+        if (id.equals("stocks")) {
+            var status=StockBatch.state(p.serverLevel(),run);
+            if (status==StockBatch.State.VERIFYING) return "Партия проверяется. Пока отменить нельзя.";
+            if (status==StockBatch.State.INTERRUPTED) return "Партия недоступна. Закрытие без выплаты и штрафа.";
+        }
+        int rep=journal.getInt("rep_"+job.trader());
+        int loss=rep-DeliveryRules.reputation(rep,-cancellationCost(id,run));
+        String text=loss>0?"Без выплаты. −"+loss+" реп.":"Без выплаты и штрафа.";
+        if (fee(id)>0) text+=" Плата за частоту не возвращается.";
+        if (run.hasUUID(PortStore.KEY) || run.hasUUID(Pressure.KEY) || run.hasUUID(CARGO) || run.hasUUID(DocRules.KEY)) {
+            var plan=new InventoryPlan(p.getInventory());
+            var copy=portJob(job)?journal.copy():journal;
+            cancellationItems(p,job,copy,run,plan);
+            var changes=plan.changes();
+            if (!changes.isEmpty()) {
+                String items=run.hasUUID(PortStore.KEY)?"карту Порта":run.hasUUID(Pressure.KEY)?"записку":
+                        run.hasUUID(DocRules.KEY)?"предметы заказа":"груз";
+                text+=" Заберут "+items+" (слотов: "+changes.size()+").";
+            }
+            if (portJob(job) && copy.getBoolean(PortStore.DEBT)) text+=" Долг за карту Порта.";
+        }
+        if (id.equals(AMBULANCE)) text+=" Повтор через "+AmbulanceQuest.COOLDOWN/MINUTE+" мин.";
+        return text;
+    }
+
+    private static boolean cancellationCurrent(ServerPlayer p,Session s,Request request,CompoundTag journal) {
+        var attempt=s.attempts.get(request.id());
+        if (attempt==null || request.revision()!=s.revision
+                || !ContractAttempt.matches(attemptRun(journal,request.id()),attempt.identity())) return false;
+        for (var card:s.last) if (card.id().equals(request.id()) && card.attempt()==attempt.number())
+            return !card.cancellation().isEmpty() && card.cancellation().equals(cancellation(p,journal,card.id()));
+        return false;
+    }
+
     static boolean accept(ServerPlayer p,CompoundTag journal, Job job, long now) {
         if (!NewPlayerExperience.canStart(journal)) return false;
         var active = journal.getCompound("active");
@@ -250,7 +320,7 @@ public final class Contracts {
         DocJobs.start(journal,job,run);
         active.put(job.id(),run);
         journal.put("active",active);
-        journal.putString("track",job.id());
+        if (!validTarget(journal,now)) journal.putString("track",job.id());
         return true;
     }
 
@@ -347,6 +417,10 @@ public final class Contracts {
             else sync(p,"");
             return;
         }
+        if (request.action()==Action.CANCEL && !cancellationCurrent(p,s,request,journal)) {
+            sync(p,"Условия изменились. Проверьте отмену ещё раз.");
+            return;
+        }
         if (RefugeeQuest.request(p,request,s.revision,station)) return;
         if (request.action()==Action.TRACK && request.revision()==s.revision &&
                 (Delivery.trackable(journal,request.id()) || FieldWork.canTrack(journal,request.id(),now)
@@ -396,13 +470,10 @@ public final class Contracts {
                     if (state==StockBatch.State.VERIFYING) { error(p,"Партия ещё проверяется"); return; }
                     if (state==StockBatch.State.INTERRUPTED) { ContractSettlement.closeStocks(p,journal,now); return; }
                 }
-                if (portJob(job)) PortStore.returned(p,journal,plan,false);
-                Pressure.takeNote(p,run,plan);
-                consumeCargo(p,run,plan);
-                DocJobs.cancel(p,run,plan);
+                cancellationItems(p,job,journal,run,plan);
                 ContractOutcome.CANCELLED.apply(journal,job.id(),now);
-                var loss=job.id().equals(FieldWork.EVENT) && run.getInt("step")<2 ? ""
-                        : penalty(journal,Shop.Station.valueOf(job.trader()),CANCEL_REPUTATION);
+                int cost=cancellationCost(job.id(),run);
+                var loss=cost==0?"":penalty(journal,Shop.Station.valueOf(job.trader()),cost);
                 commit(p,journal,plan,"Контракт отменён"+loss);
             }
             case TRACK -> {
@@ -897,6 +968,19 @@ public final class Contracts {
             if (running || done || unlocked && offered(journal,job,session))
                 cards.add(ContractCards.card(p,journal,job,done,running,now));
         }
+        var attempts=new HashMap<String,Attempt>();
+        for (int i=0;i<cards.size();i++) {
+            var card=cards.get(i);
+            if (card.status()!=Status.ACTIVE && card.status()!=Status.READY) continue;
+            var run=attemptRun(journal,card.id());
+            if (!run.hasUUID(ContractAttempt.KEY)) continue;
+            var identity=run.getUUID(ContractAttempt.KEY);
+            var attempt=session.attempts.get(card.id());
+            if (attempt==null || !identity.equals(attempt.identity())) attempt=new Attempt(identity,++session.attemptNumber);
+            attempts.put(card.id(),attempt);
+            cards.set(i,card.withAttempt(attempt.number(),cancellation(p,journal,card.id())));
+        }
+        session.attempts=attempts;
         Performance.Snapshot.CONTRACTS.built();
         var reps = ContractBook.TRADERS.stream().map(t -> journal.getInt("rep_"+t)).toList();
         if (!force && cards.equals(session.last) && reps.equals(session.lastReps)) return;

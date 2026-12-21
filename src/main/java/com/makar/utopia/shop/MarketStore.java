@@ -166,6 +166,23 @@ final class MarketStore {
 
     /** Archive only the resolved checkpoint. Never rewrite the two sides of a prepared trade. */
     void archiveBeforePolish(Ledger resolved) throws IOException {
+        archiveResolved(resolved,"polish01");
+    }
+
+    void archiveBeforeExpansion(Ledger resolved) throws IOException {
+        archiveResolved(resolved,"catalog04");
+    }
+
+    Path archiveBeforeWipe(Ledger resolved) throws IOException {
+        if (!PlayerWallet.jsonActive()) {
+            require(unmirrored==null && Files.size(head)==64);
+            String expected=Files.readString(head,StandardCharsets.US_ASCII);
+            require(matches(file,expected) && matches(backup,expected));
+        }
+        return archiveResolved(resolved,"wipe");
+    }
+
+    private Path archiveResolved(Ledger resolved,String operation) throws IOException {
         byte[] bytes;
         if (PlayerWallet.jsonActive()) bytes=PlayerWallet.namedImage(Store.MARKET);
         else {
@@ -177,10 +194,11 @@ final class MarketStore {
             bytes=JSON.toJson(root).getBytes(StandardCharsets.UTF_8);
         }
         String hash=digest(bytes);
-        Path path=file.resolveSibling("utopia-market.before-polish01-"+hash+".json");
+        Path path=file.resolveSibling("utopia-market.before-"+operation+"-"+hash+".json");
         if (Files.notExists(path)) DurableFiles.write(path,bytes);
         require(matches(path,hash));
         Utopia.LOGGER.info("Archived resolved market checkpoint {}",path);
+        return path;
     }
 
     void archiveBeforeLogistics() throws IOException {
