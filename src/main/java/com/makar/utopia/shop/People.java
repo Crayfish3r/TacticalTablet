@@ -25,7 +25,7 @@ import java.util.*;
 
 @Mod.EventBusSubscriber(modid=Utopia.MOD_ID)
 public final class People {
-    private static final String VERSION="5";
+    private static final String VERSION="6";
     private static final net.minecraftforge.network.simple.SimpleChannel CHANNEL=NetworkRegistry.newSimpleChannel(
             ResourceLocation.fromNamespaceAndPath("utopia","people"),()->VERSION,VERSION::equals,VERSION::equals);
     private static final Map<UUID,Watch> watching=new HashMap<>();
@@ -35,13 +35,15 @@ public final class People {
     public enum Action {
         OPEN, CLOSE, REQUEST, REMOVE, MESSAGE, RESYNC,
         DECLINE, STATUS, GOAL, BALANCE, COORDINATES, MESSAGES, INVITES, BLOCK, UNBLOCK,
-        SHARE_PIN, ACCEPT_PIN, DECLINE_PIN
+        SHARE_PIN, ACCEPT_PIN, DECLINE_PIN,
+        SOS_LIST, SOS_SEND, SOS_RESPOND, SOS_DECLINE, SOS_END, SOS_INCOMING
     }
     public enum Status { FREE, LOOKING, TRADING, BUSY, SILENT }
     public enum Goal { ANY, LOOT, CONTRACTS, EVENT }
     public enum Audience { ALL, FRIENDS, NONE }
     public enum Result { OK, DENIED, STALE, LIMIT, SAVE, SLOW, OFFLINE, INVALID,
-        PIN_INVALID, PIN_FULL, PIN_EXISTS, PIN_QUEUE, PIN_PENDING, PIN_EXPIRED }
+        PIN_INVALID, PIN_FULL, PIN_EXISTS, PIN_QUEUE, PIN_PENDING, PIN_EXPIRED,
+        SOS_ZONE, SOS_TRAINING, SOS_ACTIVE, SOS_WAIT, SOS_BUSY, SOS_GONE, SOS_FULL }
     public record Presence(Status status,Goal goal) {
         private static final Presence DEFAULT=new Presence(Status.FREE,Goal.ANY);
         public Presence {
@@ -51,7 +53,12 @@ public final class People {
     }
     public record Blocked(UUID id,String name) {}
     public record Settings(boolean balance,boolean coordinates,Audience messages,boolean requests,List<Blocked> blocks) {}
-    public record Request(Action action,UUID target,String text,UUID stream,long revision,long serial,UUID reference) {}
+    public record Request(Action action,UUID target,String text,UUID stream,long revision,long serial,UUID reference,
+                          SosNetwork.Draft sos) {
+        public Request(Action action,UUID target,String text,UUID stream,long revision,long serial,UUID reference) {
+            this(action,target,text,stream,revision,serial,reference,null);
+        }
+    }
     public record Reply(UUID stream,long serial,Result result,long revision) {}
     public record Row(UUID id,String name,int completed,OptionalLong cents,int ping,boolean sent,boolean received,
                       Presence presence,boolean nearby,boolean visible,int x,int z) {
@@ -77,16 +84,21 @@ public final class People {
         }
     }
     public record Roster(UUID stream,long revision,boolean full,int loads,List<Change> changes,List<UUID> removed,
-                         Optional<Settings> settings) {}
+                         Optional<Settings> settings,Optional<SosNetwork.Update> calls) {}
     public record Position(UUID id,boolean visible,int x,int z) {}
     public record Positions(UUID stream,long revision,List<Position> changes) {}
     public record Message(UUID id,long time,UUID from,UUID to,String name,String text,boolean notifyRecipient) {}
-    private static boolean pinAction(Action action) {
-        return action==Action.SHARE_PIN || action==Action.ACCEPT_PIN || action==Action.DECLINE_PIN;
+    private static boolean hasReference(Action action) {
+        return action==Action.SHARE_PIN || action==Action.ACCEPT_PIN || action==Action.DECLINE_PIN
+                || action==Action.SOS_RESPOND || action==Action.SOS_DECLINE || action==Action.SOS_END;
     }
 
     private static int textLimit(Action action) {
-        return action==Action.MESSAGE?180:action==Action.SHARE_PIN?80:0;
+        return switch (action) {
+            case MESSAGE -> 180;
+            case SHARE_PIN, SOS_SEND -> 80;
+            default -> 0;
+        };
     }
     private People() {}
 
@@ -96,7 +108,8 @@ public final class People {
         CHANNEL.messageBuilder(Request.class,0,NetworkDirection.PLAY_TO_SERVER)
                 .encoder((r,b)->{b.writeEnum(r.action); b.writeUUID(r.target); b.writeUtf(r.text,textLimit(r.action));
                     b.writeUUID(r.stream).writeVarLong(r.revision).writeVarLong(r.serial);
-                    if (pinAction(r.action)) b.writeUUID(r.reference);})
+                    if (hasReference(r.action)) b.writeUUID(r.reference);
+                    if (r.action==Action.SOS_SEND) b.writeEnum(r.sos.reason()).writeBoolean(r.sos.everyone());})
                 .decoder(People::request)
                 .consumerMainThread((r,c)->handle(c.get().getSender(),r)).add();
         CHANNEL.messageBuilder(Roster.class,1,NetworkDirection.PLAY_TO_CLIENT)
@@ -133,7 +146,8 @@ public final class People {
     private static Request request(FriendlyByteBuf b) {
         var action=b.readEnum(Action.class);
         var request=new Request(action,b.readUUID(),b.readUtf(textLimit(action)),b.readUUID(),
-                b.readVarLong(),b.readVarLong(),pinAction(action)?b.readUUID():null);
+                b.readVarLong(),b.readVarLong(),hasReference(action)?b.readUUID():null,
+                action==Action.SOS_SEND?new SosNetwork.Draft(b.readEnum(SosNetwork.Reason.class),b.readBoolean()):null);
         boolean control=action==Action.OPEN || action==Action.CLOSE || action==Action.RESYNC;
         if (b.isReadable() || (control ? request.revision!=0 || request.serial!=0 || !request.target.equals(request.stream)
                 : request.revision<=0 || request.serial<=0)) throw new IllegalArgumentException("Invalid people request");
@@ -164,6 +178,8 @@ public final class People {
         b.writeUUID(packet.stream).writeVarLong(packet.revision).writeBoolean(packet.full).writeByte(packet.loads);
         b.writeBoolean(packet.settings.isPresent());
         packet.settings.ifPresent(s->writeSettings(b,s));
+        b.writeBoolean(packet.calls.isPresent());
+        packet.calls.ifPresent(update->SosNetwork.write(update,b));
         b.writeVarInt(packet.removed.size());
         for (var id:packet.removed) b.writeUUID(id);
         b.writeVarInt(packet.changes.size());
@@ -203,7 +219,8 @@ public final class People {
         int loads=b.readByte();
         if (revision<=0 || loads<(full?0:-1) || loads>3) throw new IllegalArgumentException("Invalid roster header");
         Optional<Settings> settings=b.readBoolean()?Optional.of(readSettings(b)):Optional.empty();
-        if (full && settings.isEmpty()) throw new IllegalArgumentException("Missing private settings");
+        Optional<SosNetwork.Update> calls=b.readBoolean()?Optional.of(SosNetwork.read(b)):Optional.empty();
+        if (full && (settings.isEmpty() || calls.isEmpty())) throw new IllegalArgumentException("Incomplete roster");
         var removed=new ArrayList<UUID>();
         for (int n=size(b);n>0;n--) removed.add(b.readUUID());
         var changes=new ArrayList<Change>();
@@ -223,7 +240,7 @@ public final class People {
             changes.add(new Change(mask,new Row(id,name,quests,money,ping,sent,received,presence,nearby,visible,
                     visible?b.readInt():0,visible?b.readInt():0)));
         }
-        return new Roster(stream,revision,full,loads,List.copyOf(changes),List.copyOf(removed),settings);
+        return new Roster(stream,revision,full,loads,List.copyOf(changes),List.copyOf(removed),settings,calls);
     }
 
     public static void send(Action action,UUID stream,String text) {
@@ -233,7 +250,10 @@ public final class People {
         send(action,target,text,stream,revision,serial,null);
     }
     public static void send(Action action,UUID target,String text,UUID stream,long revision,long serial,UUID reference) {
-        CHANNEL.sendToServer(new Request(action,target,text,stream,revision,serial,reference));
+        send(action,target,text,stream,revision,serial,reference,null);
+    }
+    public static void send(Action action,UUID target,String text,UUID stream,long revision,long serial,UUID reference,SosNetwork.Draft draft) {
+        CHANNEL.sendToServer(new Request(action,target,text,stream,revision,serial,reference,draft));
     }
 
     private static boolean wants(ServerPlayer p,ServerPlayer other) {
@@ -245,6 +265,8 @@ public final class People {
     }
 
     private static Presence presence(ServerPlayer p) { return online.getOrDefault(p.getUUID(),Presence.DEFAULT); }
+
+    static boolean silent(ServerPlayer p) { return presence(p).silent(); }
 
     private static void reply(ServerPlayer p,Request r,Result result) {
         var watch=watching.get(p.getUUID());
@@ -259,6 +281,9 @@ public final class People {
             case CLOSE -> RequestLimits.Action.ROSTER_CLOSE;
             case RESYNC -> RequestLimits.Action.RESYNC;
             case MESSAGE -> RequestLimits.Action.MESSAGE;
+            case SOS_LIST -> RequestLimits.Action.SOS_LIST;
+            case SOS_SEND -> RequestLimits.Action.SOS_SEND;
+            case SOS_RESPOND, SOS_DECLINE, SOS_END -> RequestLimits.Action.SOS_DECISION;
             case SHARE_PIN -> RequestLimits.Action.PIN_SHARE;
             case ACCEPT_PIN, DECLINE_PIN -> RequestLimits.Action.PIN_DECISION;
             case REQUEST, REMOVE, DECLINE -> RequestLimits.Action.FRIEND;
@@ -300,6 +325,20 @@ public final class People {
     private static Result act(ServerPlayer p,Request r,Watch watch) {
         boolean self=p.getUUID().equals(r.target);
         switch (r.action) {
+            case SOS_LIST -> {
+                if (!self) return Result.INVALID;
+                watch.calls(p,new EmergencySos.Sources(p.server));
+                return Result.OK;
+            }
+            case SOS_SEND -> {
+                if (!self) return Result.INVALID;
+                var result=EmergencySos.send(p,r.sos,r.text);
+                if (result!=Result.OK) watch.calls(p,new EmergencySos.Sources(p.server));
+                return result;
+            }
+            case SOS_RESPOND, SOS_DECLINE, SOS_END -> {
+                return EmergencySos.decide(p,r,watch.sos);
+            }
             case STATUS, GOAL -> {
                 if (!self) return Result.INVALID;
                 var old=presence(p);
@@ -311,8 +350,9 @@ public final class People {
                 changed(p,false);
                 return Result.OK;
             }
-            case BALANCE, COORDINATES, MESSAGES, INVITES, UNBLOCK -> {
+            case BALANCE, COORDINATES, MESSAGES, INVITES, UNBLOCK, SOS_INCOMING -> {
                 if (r.action==Action.UNBLOCK && self || r.action!=Action.UNBLOCK && !self) return Result.INVALID;
+                if (r.action==Action.SOS_INCOMING && !EmergencySos.eligible(p)) return Result.SOS_ZONE;
                 var journal=TransactionService.journal(p);
                 if (r.action==Action.UNBLOCK) {
                     var blocks=journal.getCompound(PeoplePrivacy.BLOCKS);
@@ -321,7 +361,10 @@ public final class People {
                     if (key==null || !blocks.contains(key)) return Result.INVALID;
                     blocks.remove(key);
                 } else PeoplePrivacy.cycle(journal,r.action);
-                return save(p,journal);
+                var result=save(p,journal);
+                if (result==Result.OK && (r.action==Action.SOS_INCOMING || r.action==Action.MESSAGES))
+                    watch.calls(p,new EmergencySos.Sources(p.server));
+                return result;
             }
             case ACCEPT_PIN, DECLINE_PIN -> {
                 return PinInvites.decide(p,r.target,r.reference,r.action==Action.ACCEPT_PIN);
@@ -381,6 +424,7 @@ public final class People {
     private static Result save(ServerPlayer p,CompoundTag journal) {
         if (!PlayerWallet.initialize(p) || !PlayerWallet.commit(p,Map.of(),PlayerWallet.balance(p),journal)) return Result.SAVE;
         PinInvites.changed(p,false);
+        EmergencySos.changed(p);
         changed(p,true);
         return Result.OK;
     }
@@ -426,6 +470,7 @@ public final class People {
 
     private static final class Watch {
         final UUID stream;
+        final EmergencySos.Feed sos=new EmergencySos.Feed();
         final Map<UUID,Row> rows=new HashMap<>();
         final Set<UUID> mutual=new HashSet<>();
         long revision,nextWarning,lastSerial;
@@ -495,10 +540,21 @@ public final class People {
         }
 
         void send(ServerPlayer viewer,boolean full,List<Change> changes,List<UUID> removed,Settings preferences) {
+            send(viewer,full,changes,removed,preferences,
+                    full?sos.update(viewer,new EmergencySos.Sources(viewer.server),true):null);
+        }
+
+        void calls(ServerPlayer viewer,EmergencySos.Sources sources) {
+            var update=sos.update(viewer,sources,false);
+            if (update!=null) send(viewer,false,List.of(),List.of(),null,update);
+        }
+
+        private void send(ServerPlayer viewer,boolean full,List<Change> changes,List<UUID> removed,
+                          Settings preferences,SosNetwork.Update calls) {
             int carried=Shipment.carried(viewer);
-            if (!full && carried==loads && changes.isEmpty() && removed.isEmpty() && preferences==null) return;
+            if (!full && carried==loads && changes.isEmpty() && removed.isEmpty() && preferences==null && calls==null) return;
             var packet=new Roster(stream,++revision,full,full || carried!=loads?carried:-1,
-                    List.copyOf(changes),List.copyOf(removed),Optional.ofNullable(preferences));
+                    List.copyOf(changes),List.copyOf(removed),Optional.ofNullable(preferences),Optional.ofNullable(calls));
             if (preferences!=null) settings=preferences;
             loads=carried;
             var metric=full?Performance.Snapshot.PEOPLE_FULL:Performance.Snapshot.PEOPLE_DELTA;
@@ -551,6 +607,13 @@ public final class People {
         // Revocations have already been sent via LINKS. New grants use the normal position cadence.
     }
 
+    static void syncSos(EmergencySos.Sources sources) {
+        for (var entry:watching.entrySet()) {
+            var viewer=sources.server.getPlayerList().getPlayer(entry.getKey());
+            if (viewer!=null && valid(viewer)) entry.getValue().calls(viewer,sources);
+        }
+    }
+
     private static boolean valid(ServerPlayer player) {
         return PlayerWallet.ready(player) && player.isAlive() && !player.isSpectator() && player.containerMenu==player.inventoryMenu;
     }
@@ -559,7 +622,10 @@ public final class People {
         if (event.phase!=TickEvent.Phase.END) return;
         var server=event.getServer();
         int tick=server.getTickCount();
-        if (tick%20==0) PinInvites.expire(server);
+        if (tick%20==0) {
+            PinInvites.expire(server);
+            EmergencySos.sweep(server);
+        }
         if (watching.isEmpty()) return;
         if (!rosterDirty && !positionsDirty && tick%20!=0) return;
         long started=Performance.Time.PEOPLE_TICK.start();
@@ -584,8 +650,13 @@ public final class People {
     @SubscribeEvent public static void login(PlayerEvent.PlayerLoggedInEvent e) {
         if (e.getEntity() instanceof ServerPlayer) rosterDirty=true;
     }
+    @SubscribeEvent(priority=net.minecraftforge.eventbus.api.EventPriority.LOWEST)
+    public static void death(net.minecraftforge.event.entity.living.LivingDeathEvent e) {
+        if (e.getEntity() instanceof ServerPlayer p) EmergencySos.leave(p);
+    }
     @SubscribeEvent public static void dimension(PlayerEvent.PlayerChangedDimensionEvent e) {
         if (e.getEntity() instanceof ServerPlayer p) {
+            EmergencySos.leave(p);
             positionsDirty=true;
             Waypoints.sync(p);
         }
@@ -595,6 +666,7 @@ public final class People {
             watching.remove(p.getUUID());
             online.remove(p.getUUID());
             PinInvites.changed(p,true);
+            EmergencySos.leave(p);
             rosterDirty=true;
         }
     }
@@ -602,6 +674,7 @@ public final class People {
         watching.clear();
         online.clear();
         PinInvites.clear();
+        EmergencySos.clear();
         rosterDirty=positionsDirty=false;
     }
 }

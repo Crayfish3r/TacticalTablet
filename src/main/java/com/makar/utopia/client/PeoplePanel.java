@@ -2,6 +2,7 @@ package com.makar.utopia.client;
 
 import com.makar.utopia.shop.People;
 import com.makar.utopia.shop.Shop;
+import com.makar.utopia.shop.SosNetwork;
 import com.makar.utopia.shop.PinInvites;
 import net.minecraft.network.Connection;
 import net.minecraft.client.Minecraft;
@@ -35,6 +36,7 @@ public final class PeoplePanel {
     private String query="";
     private boolean inbox;
     private PeopleChat chat;
+    private SosPanel sos;
     private static long listVersion;
     private long source=-1;
     private List<UUID> filtered=List.of();
@@ -79,6 +81,7 @@ public final class PeoplePanel {
     }
 
     static void retryRoster() {
+        SosPanel.tick(Minecraft.getInstance().screen instanceof TabletPrototypeScreen screen && screen.map().people.sos!=null);
         long now=net.minecraft.Util.getMillis();
         if (!notice.isEmpty() && now>=noticeUntil) { notice=""; revision++; }
         if (stream==null) return;
@@ -104,7 +107,12 @@ public final class PeoplePanel {
         } else if (submitted!=null && Minecraft.getInstance().screen instanceof TabletPrototypeScreen screen) {
             var panel=screen.map().people;
             if (panel.chat!=null && submittedPeer.equals(panel.selected)) panel.chat.confirmed(submitted,submittedRef);
+            if (panel.sos!=null) panel.sos.confirmed(submitted,submittedRef);
             switch (submitted) {
+                case SOS_SEND -> notice("sos.sent");
+                case SOS_END -> notice("sos.ended");
+                case SOS_RESPOND -> notice("sos.responding");
+                case SOS_DECLINE -> notice("sos.declined");
                 case SHARE_PIN -> notice("pin_sent");
                 case ACCEPT_PIN -> notice("pin_added");
                 case DECLINE_PIN -> notice("pin_declined");
@@ -116,7 +124,15 @@ public final class PeoplePanel {
 
     private void request(People.Action action,UUID target) { request(action,target,"",null); }
 
+    void sendSos(SosNetwork.Draft draft,String comment) {
+        request(People.Action.SOS_SEND,Minecraft.getInstance().player.getUUID(),comment,null,draft);
+    }
+
     void request(People.Action action,UUID target,String text,UUID reference) {
+        request(action,target,text,reference,null);
+    }
+
+    private void request(People.Action action,UUID target,String text,UUID reference,SosNetwork.Draft draft) {
         if (waiting || stream==null || pending!=0 || Minecraft.getInstance().getConnection()==null) return;
         submitted=action;
         submittedPeer=target;
@@ -126,7 +142,7 @@ public final class PeoplePanel {
         notice="";
         revision++;
         if (action==People.Action.MESSAGE) PeopleMail.submitting(target);
-        People.send(action,target,text,stream,sequence,pending,reference);
+        People.send(action,target,text,stream,sequence,pending,reference,draft);
     }
 
     private static void resync() {
@@ -134,6 +150,7 @@ public final class PeoplePanel {
         // Never keep showing old coordinates after a missing revocation or dimension change.
         roster.clear();
         settings=null;
+        SosPanel.clear();
         update(List.of(),0);
         notice("resync");
         requestFull(People.Action.RESYNC);
@@ -157,6 +174,7 @@ public final class PeoplePanel {
             if (row==null || old==null && roster.size()>=People.LIMIT) { resync(); return; }
             roster.put(id,row);
         }
+        if (!SosPanel.accept(packet.calls().orElse(null),packet.full())) { resync(); return; }
         sequence=packet.revision();
         waiting=false;
         packet.settings().ifPresent(s->settings=s);
@@ -185,6 +203,7 @@ public final class PeoplePanel {
         stream=null;
         pending=serial=0;
         settings=null;
+        SosPanel.clear();
         notice="";
         sequence=0;
         waiting=false;
@@ -253,11 +272,13 @@ public final class PeoplePanel {
         return tr(link)+(blocked(row.id())?" / "+tr("blocked"):"");
     }
     private static String status(People.Row row) {
+        if (SosPanel.active(row.id())) return tr("sos.help");
         var presence=row.presence();
         return tr("status."+key(presence.status()))+(presence.goal()==People.Goal.ANY?"":" / "+tr("goal."+key(presence.goal())));
     }
     private void select(UUID id) {
         selected=id;
+        sos=null;
         chat=null;
         blocks=false;
         revision++;
@@ -282,8 +303,8 @@ public final class PeoplePanel {
         g.fill(0,0,384,h,BG);
         g.fill(0,0,384,23,PANEL);
         g.fill(6,7,8,16,SAND);
-        String back=blocks?"profile":chat!=null?chat.backLabel(inbox):"title";
-        label(g,selected==null && !inbox?tr("title"):"< "+tr(back),13,7,79,MINT);
+        String back=sos!=null && sos.nested()?"sos.calls":blocks?"profile":chat!=null?chat.backLabel(inbox):"title";
+        label(g,selected==null && !inbox && sos==null?tr("title"):"< "+tr(back),13,7,79,MINT);
         button(g,313,3,65,17,tr("map")+" >",false);
         if (!notice.isEmpty() || pending!=0) {
             label(g,tr(notice.isEmpty()?"pending":notice),101,7,206,SAND);
@@ -297,6 +318,7 @@ public final class PeoplePanel {
             return;
         }
         refresh(h);
+        if (sos!=null) { sos.draw(g,h); return; }
         if (chat!=null) { chat.draw(g,h); return; }
         if (inbox) { drawInbox(g,h); return; }
         if (blocks) { drawBlocks(g,h); return; }
@@ -313,12 +335,14 @@ public final class PeoplePanel {
     }
 
     private void drawList(GuiGraphics g,int h) {
-        g.fill(6,27,178,47,FIELD);
-        g.fill(6,46,178,47,MINT);
+        g.fill(6,27,120,47,FIELD);
+        g.fill(6,46,120,47,MINT);
         var font=Minecraft.getInstance().font;
-        label(g,query.isEmpty()?tr("search"):font.plainSubstrByWidth(query,137,true)+"_",12,33,145,query.isEmpty()?MUTED:PAPER);
-        if (!query.isEmpty()) label(g,"×",163,33,12,SAND);
-        for (int i=0;i<FILTERS.length;i++) button(g,183+i*66,27,63,20,tr(FILTERS[i]),filter==i);
+        label(g,query.isEmpty()?tr("search"):font.plainSubstrByWidth(query,77,true)+"_",12,33,90,query.isEmpty()?MUTED:PAPER);
+        if (!query.isEmpty()) label(g,"×",106,33,12,SAND);
+        for (int i=0;i<FILTERS.length;i++) button(g,124+i*60,27,57,20,tr(FILTERS[i]),filter==i);
+        g.fill(304,27,378,47,0xff65392d);
+        label(g,tr("sos.short")+"  /  "+SosPanel.count(),314,33,61,0xffffcea6);
         if (filtered.isEmpty()) label(g,tr(rows.isEmpty()?"empty":"no_matches"),12,64,355,MUTED);
         int count=(h-LIST_TOP)/ROW;
         for (int i=0;i<count && scroll+i<filtered.size();i++) {
@@ -419,7 +443,7 @@ public final class PeoplePanel {
     void click(int x,int y,int h) {
         if (y<23) {
             if (x>=313) toggle();
-            else if (x<94 && (selected!=null || inbox)) back();
+            else if (x<94 && (selected!=null || inbox || sos!=null)) back();
             else if (notice.isEmpty() && pending==0 && !waiting) {
                 if (x>=160 && x<236) { inbox=true; select(null); }
                 else if (x>=239 && x<309) { inbox=false; select(Minecraft.getInstance().player.getUUID()); }
@@ -428,6 +452,7 @@ public final class PeoplePanel {
         }
         if (waiting || settings==null) return;
         refresh(h);
+        if (sos!=null) { sos.click(this,x,y,h); return; }
         if (chat!=null) { chat.click(this,x,y,h); return; }
         if (inbox) {
             var ids=PeopleMail.peers();
@@ -447,8 +472,14 @@ public final class PeoplePanel {
         }
         if (selected==null) {
             if (y>=27 && y<47) {
-                if (x>=156 && x<178) query="";
-                else if (x>=183 && x<378) filter=(x-183)/66;
+                if (x>=304 && x<378) {
+                    sos=new SosPanel();
+                    request(People.Action.SOS_LIST,Minecraft.getInstance().player.getUUID());
+                    revision++;
+                    return;
+                }
+                if (x>=101 && x<120) query="";
+                else if (x>=124 && x<301) filter=(x-124)/60;
                 else return;
                 refilter();
             }
@@ -497,7 +528,10 @@ public final class PeoplePanel {
 
     private void refilter() { source=-1; scroll=0; revision++; }
     private void back() {
-        if (chat!=null) {
+        if (sos!=null) {
+            if (!sos.back()) sos=null;
+            revision++;
+        } else if (chat!=null) {
             if (!chat.back()) {
                 chat=null;
                 if (inbox) selected=null;
@@ -510,7 +544,8 @@ public final class PeoplePanel {
     }
     void scroll(double delta) {
         int step=delta>0?1:-1;
-        if (chat!=null) chat.scroll(step);
+        if (sos!=null) sos.scroll(step);
+        else if (chat!=null) chat.scroll(step);
         else if (inbox) inboxScroll=Math.max(0,inboxScroll-step);
         else if (blocks) blockScroll=Math.max(0,blockScroll-step);
         else if (selected==null) scroll=Math.max(0,scroll-step);
@@ -520,6 +555,7 @@ public final class PeoplePanel {
     boolean key(int key) {
         if (key==GLFW.GLFW_KEY_ESCAPE) back();
         else if (key==GLFW.GLFW_KEY_TAB) return false;
+        else if (sos!=null) sos.key(key);
         else if (chat!=null) chat.key(this,key);
         else if (key==GLFW.GLFW_KEY_BACKSPACE && selected==null && !inbox && !query.isEmpty()) {
             query=query.substring(0,query.offsetByCodePoints(query.length(),-1));
@@ -529,7 +565,8 @@ public final class PeoplePanel {
     }
     void type(char c) {
         if (!net.minecraft.SharedConstants.isAllowedChatCharacter(c)) return;
-        if (chat!=null) chat.type(c);
+        if (sos!=null) sos.type(c);
+        else if (chat!=null) chat.type(c);
         else if (selected==null && !inbox && query.length()<32) {
             query+=c;
             refilter();

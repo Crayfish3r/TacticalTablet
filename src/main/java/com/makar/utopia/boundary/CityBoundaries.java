@@ -103,6 +103,10 @@ public final class CityBoundaries {
         return level.dimension().equals(cityDimension);
     }
 
+    public static boolean inLesetsk(ServerPlayer player) {
+        return config!=null && isLesetsk(player.serverLevel()) && insideCity(player.position());
+    }
+
     @SubscribeEvent
     public static void start(ServerStartingEvent event) {
         LesetskConfig loaded = LesetskConfig.load(event.getServer().getWorldPath(SERVER_CONFIG_DIRECTORY));

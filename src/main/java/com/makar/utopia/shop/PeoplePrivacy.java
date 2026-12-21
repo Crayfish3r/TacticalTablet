@@ -12,16 +12,22 @@ import java.util.UUID;
 
 /** Server-thread policy for a single journal snapshot. Never send this object to the client. */
 record PeoplePrivacy(String owner, CompoundTag contacts, CompoundTag blocks,
-                     boolean balance, boolean coordinates, People.Audience messages, boolean requests) {
+                     boolean balance, boolean coordinates, People.Audience messages, boolean requests,
+                     People.Audience calls) {
     static final String BLOCKS="peopleBlocks", OPTIONS="peoplePrivacy";
 
     static PeoplePrivacy read(ServerPlayer player,CompoundTag journal) {
         var options=journal.getCompound(OPTIONS);
         int mode=options.getInt("messages");
-        var audiences=People.Audience.values();
+        int calls=options.contains("calls")?options.getInt("calls"):mode;
         return new PeoplePrivacy(PlayerOwners.key(player),journal.getCompound("contacts"),journal.getCompound(BLOCKS),
                 options.getBoolean("balance"),!options.getBoolean("hideCoordinates"),
-                mode>=0 && mode<audiences.length?audiences[mode]:People.Audience.NONE,!options.getBoolean("noRequests"));
+                audience(mode),!options.getBoolean("noRequests"),audience(calls));
+    }
+
+    private static People.Audience audience(int mode) {
+        var values=People.Audience.values();
+        return mode>=0 && mode<values.length?values[mode]:People.Audience.NONE;
     }
 
     boolean wants(PeoplePrivacy other) { return contacts.getBoolean(other.owner); }
@@ -43,6 +49,10 @@ record PeoplePrivacy(String owner, CompoundTag contacts, CompoundTag blocks,
             case COORDINATES -> settings.putBoolean("hideCoordinates",!settings.getBoolean("hideCoordinates"));
             case MESSAGES -> settings.putInt("messages",Math.floorMod(settings.getInt("messages")+1,People.Audience.values().length));
             case INVITES -> settings.putBoolean("noRequests",!settings.getBoolean("noRequests"));
+            case SOS_INCOMING -> {
+                int current=settings.getInt(settings.contains("calls")?"calls":"messages");
+                settings.putInt("calls",(audience(current).ordinal()+1)%People.Audience.values().length);
+            }
             default -> throw new IllegalArgumentException("Invalid preference");
         }
         journal.put(OPTIONS,settings);

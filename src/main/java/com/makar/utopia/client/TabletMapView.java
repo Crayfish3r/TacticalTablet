@@ -6,6 +6,7 @@ import com.makar.utopia.boundary.MapDistrict;
 import com.makar.utopia.boundary.Polygon;
 import com.makar.utopia.network.MapNetwork;
 import com.makar.utopia.shop.Shop;
+import com.makar.utopia.shop.SosNetwork;
 import com.makar.utopia.shop.DocRules;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
@@ -69,6 +70,8 @@ final class TabletMapView implements AutoCloseable {
     private double centerX;
     private double centerZ;
     private boolean followPlayer = true;
+    private UUID focusedCall;
+    private boolean focusedPoint;
 
     TabletMapView(boolean useLesetsk) {
         terrain = useLesetsk ? null : new TabletTerrain();
@@ -132,6 +135,7 @@ final class TabletMapView implements AutoCloseable {
     }
 
     void recenter() {
+        focusedCall=null;
         followPlayer = true;
         TutorialClient.observe(com.makar.utopia.tutorial.TutorialRules.Step.RECENTER);
     }
@@ -141,7 +145,15 @@ final class TabletMapView implements AutoCloseable {
         scale=1.5;
     }
 
+    void focusSos(SosNetwork.Card card) {
+        focus(card.x(),card.z());
+        focusedCall=card.token();
+        focusedPoint=card.exact();
+        if (!focusedPoint) scale=1;
+    }
+
     private void setCenter(double x, double z) {
+        focusedCall=null;
         followPlayer = false;
         centerX = Math.max(-MAX_CENTER, Math.min(MAX_CENTER, x));
         centerZ = Math.max(-MAX_CENTER, Math.min(MAX_CENTER, z));
@@ -221,6 +233,10 @@ final class TabletMapView implements AutoCloseable {
         if (geometry != null && !geometry.dimension().equals(minecraft.level.dimension().location())) geometry = null;
         TabletMapState.Sample status = geometry == null ? null : TabletMapState.status(minecraft.level);
         Vec3 marker = player.getPosition(partialTick);
+        if (focusedCall!=null && !SosPanel.hasMarker(focusedCall,focusedPoint)) {
+            focusedCall=null;
+            followPlayer=true;
+        }
         if (followPlayer) {
             centerX = marker.x;
             centerZ = marker.z;
@@ -405,6 +421,7 @@ final class TabletMapView implements AutoCloseable {
                     markers.hit(x,y,safe.x(),safe.z(),label,color,false);
                     markers.hit(x,y-12,safe.x(),safe.z(),label,color,false);
                 }
+                drawSos(graphics,projection,bottom);
                 if (frame.hoveredShop != null) drawShopName(graphics, frame.hoveredShop, bottom);
             }
             var face=Minecraft.getInstance().font;
@@ -456,6 +473,36 @@ final class TabletMapView implements AutoCloseable {
         graphics.drawCenteredString(font,Component.translatable("people.utopia.title"),348,height-36,0xff9cf3dd);
         panel.tablet(graphics,height);
         markers.draw(graphics);
+    }
+
+    // Transient overlay only. No marker hit targets, pin menu, terrain reveals or saved coordinates.
+    private static void drawSos(GuiGraphics g,Projection projection,int bottom) {
+        var font=Minecraft.getInstance().font;
+        for (var call:SosPanel.markers()) {
+            if (!call.responding()) continue;
+            double offset=call.exact()?0.5:0;
+            int x=Math.round(projection.x(call.x()+offset));
+            int y=Math.round(projection.y(call.z()+offset));
+            int color=call.exact()?0xffff987c:0xfff3c784;
+            if (!call.exact()) {
+                int half=SosNetwork.CELL/2;
+                int left=Math.round(projection.x(call.x()-half)),right=Math.round(projection.x(call.x()+half));
+                int top=Math.round(projection.y(call.z()-half)),end=Math.round(projection.y(call.z()+half));
+                if (right<0 || left>WIDTH || top>bottom || end<MAP_TOP) continue;
+                g.fill(left,top,right,end,0x24ffb44c);
+                g.renderOutline(left,top,right-left,end-top,color);
+            }
+            if (x<0 || x>WIDTH || y<MAP_TOP || y>bottom) continue;
+            g.fill(x-6,y-6,x+7,y+7,MARKER_OUTLINE);
+            if (call.exact()) {
+                g.fill(x-4,y-1,x+5,y+2,color);
+                g.fill(x-1,y-4,x+2,y+5,color);
+            } else g.renderOutline(x-4,y-4,9,9,color);
+            String label=font.plainSubstrByWidth(PeoplePanel.tr(call.exact()?"sos.map_point":"sos.map_area",call.name()),122);
+            int half=font.width(label)/2+4;
+            g.fill(x-half,y-21,x+half,y-8,0xee161b1f);
+            g.drawCenteredString(font,label,x,y-19,color);
+        }
     }
 
     private void bearing(GuiGraphics g,int x,int y,int height,int color,String title,int wx,int wz) {
