@@ -10,12 +10,14 @@
     "IncidentDropMergeMixin",
     "PlayerDataSaveMixin",
     "NamedLoginMixin",
-    "NamedWorldSaveMixin"
+    "NamedWorldSaveMixin",
+    "environment.ServerClockMixin"
   ],
   "client": [
     "RecipeBookMixin",
     "AdvancementToastMixin",
-    "darkness.LightTextureMixin"
+    "darkness.LightTextureMixin",
+    "environment.ClientClockMixin"
   ],
   "injectors": {
     "defaultRequire": 1

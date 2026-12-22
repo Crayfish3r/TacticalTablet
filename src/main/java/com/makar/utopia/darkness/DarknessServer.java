@@ -5,6 +5,8 @@ import com.electronwill.nightconfig.core.file.CommentedFileConfig;
 import com.electronwill.nightconfig.toml.TomlParser;
 import com.electronwill.nightconfig.toml.TomlWriter;
 import com.makar.utopia.Utopia;
+import com.makar.utopia.environment.EnvironmentSettings;
+import com.makar.utopia.environment.WorldClock;
 import com.makar.utopia.network.MapNetwork;
 import com.makar.utopia.persistence.DurableFiles;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
@@ -34,7 +36,7 @@ import static com.makar.utopia.darkness.DarknessSettings.DEFAULTS;
 public final class DarknessServer {
     private final ForgeConfigSpec spec;
     private CommentedFileConfig file;
-    private DarknessSettings current;
+    private EnvironmentSettings current;
     private volatile Runnable queueReload;
 
     private DarknessServer(ForgeConfigSpec spec) {
@@ -51,6 +53,7 @@ public final class DarknessServer {
         builder.comment("Keep vanilla Night Vision and underwater Conduit Power lighting.")
                 .define("respectNightVision", DEFAULTS.respectNightVision());
         builder.pop();
+        EnvironmentSettings.define(builder);
     }
 
     public static void register(IEventBus modBus, ForgeConfigSpec spec) {
@@ -72,7 +75,7 @@ public final class DarknessServer {
             enqueue.run();
     }
 
-    private static DarknessSettings read(CommentedConfig data) {
+    private static DarknessSettings readDarkness(CommentedConfig data) {
         Number strength = data.get("darkness.darkness");
         Number threshold = data.get("darkness.fullLight");
         return new DarknessSettings(data.get("darkness.enabled"), strength.doubleValue(), threshold.doubleValue(),
@@ -83,18 +86,19 @@ public final class DarknessServer {
     public void start(ServerStartingEvent event) {
         var server = event.getServer();
         try {
-            current = read(file);
+            current = EnvironmentSettings.read(file, readDarkness(file));
         } catch (RuntimeException failure) {
-            Utopia.LOGGER.error("Cannot read Darkness settings, using server defaults", failure);
-            current = DEFAULTS;
+            Utopia.LOGGER.error("Cannot read environment settings, using server defaults", failure);
+            current = EnvironmentSettings.DEFAULTS;
         }
+        WorldClock.serverSettings(current.cycle());
         queueReload = () -> server.execute(() -> {
             if (file == null) return;
-            DarknessSettings updated;
+            EnvironmentSettings updated;
             try {
-                updated = read(file);
+                updated = EnvironmentSettings.read(file, readDarkness(file));
             } catch (RuntimeException failure) {
-                Utopia.LOGGER.error("Rejected invalid Darkness reload, keeping previous settings", failure);
+                Utopia.LOGGER.error("Rejected invalid environment reload, keeping previous settings", failure);
                 return;
             }
             publish(server, updated);
@@ -104,6 +108,7 @@ public final class DarknessServer {
     @SubscribeEvent
     public void stop(ServerStoppingEvent event) {
         queueReload = null;
+        WorldClock.serverSettings(null);
         current = null;
         file = null;
     }
@@ -114,9 +119,10 @@ public final class DarknessServer {
             MapNetwork.sendDarkness(player, current);
     }
 
-    private void publish(MinecraftServer server, DarknessSettings settings) {
+    private void publish(MinecraftServer server, EnvironmentSettings settings) {
         if (settings.equals(current)) return;
         current = settings;
+        WorldClock.serverSettings(settings.cycle());
         for (var player : server.getPlayerList().getPlayers()) MapNetwork.sendDarkness(player, settings);
     }
 
@@ -140,7 +146,7 @@ public final class DarknessServer {
     }
 
     private int change(CommandSourceStack source, UnaryOperator<DarknessSettings> change) {
-        DarknessSettings next;
+        EnvironmentSettings snapshot;
         try {
             // Edit a detached TOML tree. NightConfig autosave on the live tree could expose a partial reset.
             var path = file.getNioPath();
@@ -148,8 +154,9 @@ public final class DarknessServer {
             try (var reader = Files.newBufferedReader(path)) {
                 data = new TomlParser().parse(reader);
             }
-            var old = read(data);
-            next = change.apply(old);
+            var old = readDarkness(data);
+            var next = change.apply(old);
+            snapshot = EnvironmentSettings.read(data, next);
             if (!next.equals(old)) {
                 data.set("darkness.enabled", next.enabled());
                 data.set("darkness.darkness", next.darkness());
@@ -158,19 +165,20 @@ public final class DarknessServer {
                 DurableFiles.write(path, new TomlWriter().writeToString(data).getBytes(StandardCharsets.UTF_8));
                 file.load();
                 spec.afterReload();
-                if (!next.equals(read(file))) throw new IOException("Darkness settings changed during save");
+                if (!snapshot.equals(EnvironmentSettings.read(file, readDarkness(file))))
+                    throw new IOException("Environment settings changed during save");
             }
         } catch (IOException | RuntimeException failure) {
             Utopia.LOGGER.error("Cannot save or verify Darkness settings", failure);
             source.sendFailure(Component.translatable("commands.utopia.darkness.error"));
             return 0;
         }
-        publish(source.getServer(), next);
+        publish(source.getServer(), snapshot);
         return status(source);
     }
 
     private int status(CommandSourceStack source) {
-        var snapshot = current;
+        var snapshot = current.darkness();
         source.sendSuccess(() -> Component.translatable("commands.utopia.darkness.status",
                 Component.translatable(snapshot.enabled() ? "options.on" : "options.off"),
                 Double.toString(snapshot.darkness()), Double.toString(snapshot.fullLight()),
