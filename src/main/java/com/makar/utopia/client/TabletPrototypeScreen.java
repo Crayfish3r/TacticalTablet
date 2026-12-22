@@ -50,6 +50,7 @@ final class TabletPrototypeScreen extends Screen {
 
     @Override
     public boolean keyPressed(int key, int scan, int modifiers) {
+        if (key == GLFW.GLFW_KEY_ESCAPE && map.clock.close()) return true;
         if (map.markers.open() && key!=GLFW.GLFW_KEY_TAB) { map.markers.key(key); return true; }
         if (map.people.shown && map.people.key(key)) return true;
         if (key==GLFW.GLFW_KEY_ESCAPE) onClose();
@@ -73,6 +74,12 @@ final class TabletPrototypeScreen extends Screen {
     @Override
     public boolean mouseClicked(double x, double y, int button) {
         var point = pick(x, y);
+        if (map.clockVisible() && map.clock.captures(point, displayHeight)) {
+            draggingMap = false;
+            dragPoint = null;
+            if (point != null && button == GLFW.GLFW_MOUSE_BUTTON_LEFT) map.clock.click(point, displayHeight);
+            return true;
+        }
         if (button==GLFW.GLFW_MOUSE_BUTTON_RIGHT && map.panel.isMap() && !map.people.shown
                 && TabletMapView.overMap(point,displayHeight) && point.y()<displayHeight-20) {
             draggingMap=false;
@@ -139,6 +146,7 @@ final class TabletPrototypeScreen extends Screen {
     @Override
     public boolean mouseScrolled(double x, double y, double delta) {
         var point = pick(x, y);
+        if (map.clockVisible() && map.clock.captures(point, displayHeight)) return true;
         if (map.markers.open()) return true;
         if (map.people.shown) { map.people.scroll(delta); return true; }
         if (point != null && !map.panel.isMap()) {

@@ -47,12 +47,19 @@ public final class DarknessClient {
         exposure = unadapted = 1;
     }
 
+    public static boolean hasSettings() {
+        return settings != null;
+    }
+
+    public static boolean supportsSky(ClientLevel level) {
+        return level.dimension().equals(Level.OVERWORLD) && level.dimensionType().hasSkyLight()
+                && !level.dimensionType().hasCeiling() && !level.effects().forceBrightLightmap();
+    }
+
     private static boolean active(Minecraft minecraft) {
         var level = minecraft.level;
         var player = minecraft.player;
-        if (settings == null || level == null || player == null || !level.dimension().equals(Level.OVERWORLD)
-                || !level.dimensionType().hasSkyLight() || level.dimensionType().hasCeiling()
-                || level.effects().forceBrightLightmap()) return false;
+        if (settings == null || level == null || player == null || !supportsSky(level)) return false;
         return !settings.darkness().respectNightVision() || !(player.hasEffect(MobEffects.NIGHT_VISION)
                 || player.hasEffect(MobEffects.CONDUIT_POWER) && player.getWaterVision() > 0);
     }
@@ -68,15 +75,21 @@ public final class DarknessClient {
     }
 
     private static double moonlight(ClientLevel level, float partialTick) {
-        var moon = settings.moon();
-        if (!moon.enabled() || moon.maxIntensity() == 0 || level.getSkyFlashTime() > 0) return 0;
+        if (level.getSkyFlashTime() > 0) return 0;
         int time = Math.floorMod(level.getDayTime(), 24000);
         if (time <= 12000) return 0;
         double fade = smooth(Math.min(time - 12000, 24000 - time) / 1500.0);
+        return nightLight(level, partialTick) * fade;
+    }
+
+    /** Open-sky moonlight at full night under the current weather, excluding transient flashes. */
+    public static double nightLight(ClientLevel level, float partialTick) {
+        var moon = settings.moon();
+        if (!moon.enabled() || moon.maxIntensity() == 0) return 0;
         // Thunder replaces rain at full intensity, so the two configured minima never multiply.
         double rain = Mth.lerp(level.getRainLevel(partialTick), 1.0, moon.rainMultiplier());
         double weather = Mth.lerp(level.getThunderLevel(partialTick), rain, moon.thunderMultiplier());
-        return moon.maxIntensity() * level.getMoonBrightness() * fade * weather;
+        return moon.maxIntensity() * level.getMoonBrightness() * weather;
     }
 
     @SubscribeEvent

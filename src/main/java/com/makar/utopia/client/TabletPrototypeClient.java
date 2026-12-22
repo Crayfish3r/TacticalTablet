@@ -57,6 +57,7 @@ public final class TabletPrototypeClient {
         if (event.phase != TickEvent.Phase.END) return;
         Minecraft mc = Minecraft.getInstance();
         TabletMapState.discardStale(mc.level);
+        TabletTimer.tick();
         PeopleMail.flush(false);
         if (!mc.isWindowActive() || !InputConstants.isKeyDown(mc.getWindow().getWindow(),GLFW.GLFW_KEY_TAB))
             MOTION.releaseUse();
@@ -98,6 +99,7 @@ public final class TabletPrototypeClient {
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
         TabletMapState.clear();
+        TabletTimer.clear();
         ContractPanel.clear();
         PeoplePanel.clear();
         MapMarkers.clear();

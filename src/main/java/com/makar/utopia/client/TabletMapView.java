@@ -64,6 +64,7 @@ final class TabletMapView implements AutoCloseable {
     private List<Contact> contacts=List.of();
     private Projection displayed;
     final PeoplePanel people=new PeoplePanel();
+    final TabletTimePanel clock = new TabletTimePanel();
     final ContractPanel panel = new ContractPanel(-1);
     private final double[] intersections = new double[Polygon.MAX_VERTICES];
     private double scale = 2;
@@ -80,7 +81,8 @@ final class TabletMapView implements AutoCloseable {
     record Frame(double centerX, double centerZ, double scale, Vec3 marker, Vec3 player, float yaw,
                  MapNetwork.Geometry geometry, CityZone zone, int portSeconds, int tishinaSeconds,
                  int pierSeconds, int factorySeconds, List<ShopPin> shops, ShopPin hoveredShop,
-                 MapNetwork.Incident incident, boolean overIncident, long peopleRevision,long markerRevision,List<Contact> contacts,long terrainRevision, long contractsRevision,List<MapNetwork.SafePin> safes) { }
+                 MapNetwork.Incident incident, boolean overIncident, long peopleRevision,long markerRevision,List<Contact> contacts,long terrainRevision, long contractsRevision,List<MapNetwork.SafePin> safes,
+                 TabletTimePanel.View clock) { }
 
     private record ShopPin(Shop.Station station, int x, int y, int anchorX, int anchorY) { }
 
@@ -199,6 +201,7 @@ final class TabletMapView implements AutoCloseable {
     }
 
     void tick(ClientLevel level, LocalPlayer player) {
+        clock.invalidate();
         if (player.tickCount%5==0 && panel.isMap() && !people.shown) {
             var next=new ArrayList<Contact>();
             for (var entity:level.entitiesForRendering()) {
@@ -225,10 +228,16 @@ final class TabletMapView implements AutoCloseable {
         }
     }
 
+    boolean clockVisible() {
+        return panel.isMap() && !people.shown && !markers.open();
+    }
+
     Frame frame(float partialTick, int height, TabletDisplayProjection.Point pointer) {
         Minecraft minecraft = Minecraft.getInstance();
         LocalPlayer player = minecraft.player;
         if (player == null || minecraft.level == null) return null;
+        var time = clockVisible() ? clock.view(minecraft.level) : null;
+        if (time != null && clock.captures(pointer, height)) pointer = null;
         MapNetwork.Geometry geometry = TabletMapState.geometry();
         if (geometry != null && !geometry.dimension().equals(minecraft.level.dimension().location())) geometry = null;
         TabletMapState.Sample status = geometry == null ? null : TabletMapState.status(minecraft.level);
@@ -255,7 +264,7 @@ final class TabletMapView implements AutoCloseable {
                 geometry==null?null:TabletMapState.incident,
                 TabletMapState.incident!=null && overMap(pointer,height)
                         && TabletMapState.incident.area().contains(projection.worldX(pointer.x()),projection.worldZ(pointer.y())),
-                PeoplePanel.revision(),MapMarkers.revision(),contacts, terrain == null ? 0 : terrain.revision(),panel.frameKey(),TabletMapState.safePins(minecraft.level));
+                PeoplePanel.revision(),MapMarkers.revision(),contacts, terrain == null ? 0 : terrain.revision(),panel.frameKey(),TabletMapState.safePins(minecraft.level), time);
     }
 
     void render(GuiGraphics graphics, Frame frame, int height, int textureWidth, int textureHeight) {
@@ -472,6 +481,7 @@ final class TabletMapView implements AutoCloseable {
         graphics.fill(316,height-41,380,height-23,0xee1b424a);
         graphics.drawCenteredString(font,Component.translatable("people.utopia.title"),348,height-36,0xff9cf3dd);
         panel.tablet(graphics,height);
+        if (frame.clock != null) TabletTimePanel.draw(graphics, height, frame.clock);
         markers.draw(graphics);
     }
 
@@ -741,7 +751,8 @@ final class TabletMapView implements AutoCloseable {
                     x = beforeMarker >= firstX && (afterMarker > lastX || x - beforeMarker <= afterMarker - x)
                             ? beforeMarker : afterMarker;
                 }
-                if (!coveredByShop(shops, x, y, halfWidth, height)
+                if (!TabletTimePanel.overlapsWidget(x - halfWidth, y, x + halfWidth, y + height, bottom)
+                        && !coveredByShop(shops, x, y, halfWidth, height)
                         && polygon.containsRectangle(projection.worldX(x - halfWidth), projection.worldZ(y - 1),
                         projection.worldX(x + halfWidth), projection.worldZ(y + height + 1))) {
                     best = new Label(x, y);
