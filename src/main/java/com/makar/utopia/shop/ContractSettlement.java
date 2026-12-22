@@ -38,6 +38,8 @@ final class ContractSettlement {
     static void claim(ServerPlayer p, CompoundTag journal, Job job, CompoundTag run,
                               InventoryPlan plan, long now) {
         if (Contracts.expired(job,run,now)) return;
+        if (SupplyContracts.claim(p,journal,job,run,plan,now)) return;
+        job=HillContracts.effective(job,run);
         if (!job.id().equals(FieldWork.EVENT) && Contracts.completed(journal,job,rotationAt(now))) return;
         BodyanRules.Report report=null;
         if (job.id().equals("stocks") && !StockBatch.legacyDone(run)) {
@@ -54,6 +56,14 @@ final class ContractSettlement {
         }
         var step = objective(job,run,run.getInt("step"));
         Pressure.takeNote(p,run,plan);
+        if (HillContracts.reworked(run) && !HillContracts.ready(job,run)) {
+            error(p,"Выполните все цели и принесите предметы"); return;
+        }
+        if (HillContracts.reworked(run) && job.id().equals("first") && !run.getBoolean(HillContracts.REPORT)) {
+            if (p.containerMenu instanceof ShopMenu menu && run.hasUUID(ContractAttempt.KEY))
+                menu.hillReport(p,run.getUUID(ContractAttempt.KEY));
+            return;
+        }
         if (step != null && (!step.delivery() || ContractItems.delivery(p,step,plan,run) < step.count())) {
             error(p,"Выполните все цели и принесите предметы");
             return;
@@ -103,7 +113,8 @@ final class ContractSettlement {
         if (TransactionService.finish(p,journal,plan,PlayerWallet.balance(p)+reward,job.id(),outcome,now,summary).ok()) {
             var story=TrustStory.state(journal);
             if (!oldStory.equals(story)) summary=TrustTasks.notice(story)+"\n"+summary;
-            String reply=report!=null?report.reply():medicines!=null?medicines.reply():null;
+            String reply=report!=null?report.reply():medicines!=null?medicines.reply():HillContracts.reply(job,run);
+            if (HillContracts.reworked(run)) HillContractBlocks.reconcile(p.serverLevel());
             if (reply!=null && p.containerMenu instanceof ShopMenu menu)
                 menu.report(reply+"\n\n"+summary);
             FieldWork.sound(p,reward>=4000?Utopia.LARGE:Utopia.TRADE);

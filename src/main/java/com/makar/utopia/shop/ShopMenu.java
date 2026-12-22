@@ -177,6 +177,16 @@ public final class ShopMenu extends AbstractContainerMenu {
         if (conversation!=null && stillValid(owner)) conversation.report(owner,session,reply);
     }
 
+    void supplyReport(ServerPlayer player,UUID attempt) {
+        if (conversation!=null && owner==player && stillValid(owner) && trader().shop()==Shop.Station.HILL)
+            conversation.supplyReport(player,session,attempt);
+    }
+
+    void hillReport(ServerPlayer player,UUID attempt) {
+        if (conversation!=null && owner==player && stillValid(owner) && trader().shop()==Shop.Station.HILL)
+            conversation.hillReport(player,session,attempt);
+    }
+
     void ambulanceDelivery(ServerPlayer player) {
         if (conversation!=null && owner==player && stillValid(owner) && trader().shop()==Shop.Station.MEDICAL)
             conversation.ambulanceDelivery(player,session);
@@ -209,7 +219,8 @@ public final class ShopMenu extends AbstractContainerMenu {
     @Override
     public boolean stillValid(Player player) {
         return owner == null || (shopEpoch==Market.shopEpoch() && player == owner && trader != null && trader.allows(owner)
-                && (trader.shop()!=Shop.Station.HILL || !PortStore.blocked(owner)));
+                && (trader.shop()!=Shop.Station.HILL || !PortStore.blocked(owner))
+                && !SupplyContracts.blocked(owner,trader.shop()));
     }
 
     @Override

@@ -315,7 +315,9 @@ final class ShopCatalog {
     }
 
     static boolean ambushTag(Shop.Station station,ItemStack stack) {
-        return station!=Shop.Station.EDIK && stack.hasTag() && stack.getTag().hasUUID(AmbulanceQuest.BANDIT_TAG)
+        return station!=Shop.Station.EDIK && stack.hasTag()
+                && (stack.getTag().hasUUID(AmbulanceQuest.BANDIT_TAG) || stack.getTag().hasUUID(com.makar.utopia.boundary.PatrolBandits.TOKEN)
+                    || stack.getTag().hasUUID(com.makar.utopia.boundary.HospitalBandits.TOKEN))
                 && AMBUSH_TAG.matches(stack,ForgeRegistries.ITEMS.getKey(stack.getItem()));
     }
 
@@ -367,7 +369,7 @@ final class ShopCatalog {
     }
 
     static Quote quote(Shop.Station station, ItemStack stack) {
-        if (stack.isEmpty() || StoryRework.bound(stack) || com.makar.utopia.survival.Supplies.halfBar(stack)) return null;
+        if (stack.isEmpty() || StoryRework.bound(stack) || HillContracts.bound(stack) || SupplyContracts.bound(stack) || com.makar.utopia.survival.Supplies.halfBar(stack)) return null;
         if (ambushTag(station,stack)) return new Quote(AMBUSH_TAG.sellCents(),false,ShopMenu.Result.NONE);
         ResourceLocation item = ForgeRegistries.ITEMS.getKey(stack.getItem());
         for (Product product : accepted(station,item)) {

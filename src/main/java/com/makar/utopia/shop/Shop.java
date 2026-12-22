@@ -2,6 +2,7 @@ package com.makar.utopia.shop;
 
 import com.makar.utopia.Utopia;
 import com.makar.utopia.boundary.CityBoundaries;
+import com.makar.utopia.darkness.DarknessServer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.FullChunkStatus;
@@ -46,6 +47,7 @@ public final class Shop {
                 .defineInRange("startingCents", 1000L, 0L, Long.MAX_VALUE);
         PEOPLE_TRANSFERS = builder.comment("Experimental online transfers for NAME_JSON. Leave off until pair recovery acceptance.")
                 .define("peopleTransfers",false);
+        DarknessServer.define(builder);
         CONFIG = builder.build();
     }
     private static final DeferredRegister<EntityType<?>> ENTITIES =
@@ -103,6 +105,7 @@ public final class Shop {
         ENTITIES.register(bus);
         MENUS.register(bus);
         bus.addListener(Shop::attributes);
+        DarknessServer.register(bus, CONFIG);
         context.registerConfig(ModConfig.Type.SERVER, CONFIG, "utopia-shop.toml");
         ShopNetwork.register();
     }

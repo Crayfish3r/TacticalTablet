@@ -509,6 +509,27 @@ public final class Market {
         var seen=new HashSet<String>();
         return new ArrayList<>(products.get(t).stream().filter(p->seen.add(key(t,p))).toList());
     }
+    record DeficitOrder(String sku,ItemStack stack,int units) {}
+    static DeficitOrder deficitOrder(boolean rare) {
+        if (state==null) return null;
+        var station=Shop.Station.HILL; long now=System.currentTimeMillis();
+        var normal=new ArrayList<DeficitOrder>(); var special=new ArrayList<DeficitOrder>();
+        for (var item:uniqueProducts(station)) {
+            String sku=key(station,item);
+            if (!offersByKey.containsKey(sku) || item.buyCents()<=0 || item.plate() || item.buybackOnly() || Safes.product(item)) continue;
+            boolean uncommon=item.category()==ShopMenu.Category.ATTACHMENTS && item.buyCents()>=1800;
+            if (!uncommon && item.category()!=ShopMenu.Category.FOOD && item.category()!=ShopMenu.Category.AMMO) continue;
+            int missing=policy(station,item).normal()-owned(state,station,item,now);
+            if (missing<=0) continue;
+            var stack=item.newStack(); if (stack.isEmpty()) continue;
+            int units=Math.min(missing,Math.min(3*stack.getCount(),3*stack.getMaxStackSize()));
+            if (units<=0) continue;
+            (uncommon?special:normal).add(new DeficitOrder(sku,stack.copyWithCount(1),units));
+        }
+        var pool=rare && !special.isEmpty()?special:normal;
+        return pool.isEmpty()?null:pool.get(ThreadLocalRandom.current().nextInt(pool.size()));
+    }
+
     private static void planImport(Ledger ledger,Shop.Station t,long now) {
         var route=logistics.route(t);
         var random=ThreadLocalRandom.current();
@@ -1054,7 +1075,27 @@ public final class Market {
                 restockFood(next,delivered,now);
                 modified=true;
             }
-            if (delivery!=null) {
+            var receipt=journal.getCompound(SupplyContracts.RECEIPT);
+            var previousReceipt=before.getCompound(SupplyContracts.RECEIPT);
+            boolean actualSupply=receipt.hasUUID("attempt") && !receipt.equals(previousReceipt);
+            if (actualSupply) {
+                var run=SupplyContracts.run(before,"delivery_hill");
+                int returnedUnits=receipt.getInt(SupplyContracts.DELIVERED);
+                String sku=receipt.getString(SupplyContracts.SKU);
+                if (!SupplyContracts.active(run) || !ContractAttempt.matches(run,receipt.getUUID("attempt"))
+                        || journal.getCompound("active").contains("delivery_hill") || run.getInt("step")!=1
+                        || !sku.equals(run.getString(SupplyContracts.SKU)) || returnedUnits<0 || returnedUnits>run.getInt("total")) return Result.CONFLICT;
+                var items=offersByKey.get(sku);
+                if (returnedUnits>0) {
+                    if (items==null || items.isEmpty() || !sku.startsWith("HILL/")) return Result.CONFLICT;
+                    var item=items.get(0); var station=Shop.Station.HILL;
+                    int ownedUnits=owned(next,station,item,now);
+                    if (returnedUnits>capacity(station,item)-ownedUnits) return Result.CONFLICT;
+                    movement(next,station,item,quantity(next,station,item,now)+returnedUnits,LogisticsLedger.Reason.CONTRACT,now);
+                    modified=true;
+                }
+            }
+            if (delivery!=null && !actualSupply) {
                 supply(next,delivery,now,LogisticsLedger.Reason.CONTRACT);
                 modified=true;
             }

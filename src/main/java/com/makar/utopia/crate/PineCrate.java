@@ -56,7 +56,8 @@ public final class PineCrate extends Block implements EntityBlock {
         super.onPlace(state,level,pos,previous,moving);
         if (!previous.is(this) && level instanceof ServerLevel server && server.getServer().isSameThread()
                 && server.getBlockEntity(pos) instanceof Label label)
-            label.assign(server,new Identity(UUID.randomUUID(),false));
+            label.assign(server,new Identity(com.makar.utopia.shop.HillContractBlocks.marked(server,pos)
+                    ?com.makar.utopia.shop.HillContractBlocks.QUEST_PINE_ID:UUID.randomUUID(),false));
     }
 
     @Override public void onRemove(BlockState state,Level level,BlockPos pos,BlockState replacement,boolean moving) {

@@ -14,7 +14,8 @@
   ],
   "client": [
     "RecipeBookMixin",
-    "AdvancementToastMixin"
+    "AdvancementToastMixin",
+    "darkness.LightTextureMixin"
   ],
   "injectors": {
     "defaultRequire": 1

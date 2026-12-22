@@ -23,9 +23,9 @@ public enum QuestType {
             case "trust_stamp","trust_ward","trust_driver","trust_manifest","trust_film","trust_letter" -> TRUST;
             case "welcome","beyond","missing","ties","training055","spectre055" -> TRAINING;
             case "first","snacks","tools","parcel","sterile_gauze","israeli_bandage",
-                    "pfizer_ibuprofen","saline_iv_500ml","friend","relay_fuse","clinic_power","delivery_doc" -> EASY;
-            case "junk","stocks","patrol","quiet","pharmacy","med_box","patients","debt","delivery_hill","delivery_market" -> MEDIUM;
-            case "haul","express","valuable","tags","restricted","case","documents","road","night","cold_chain",
+                    "pfizer_ibuprofen","saline_iv_500ml","friend","relay_fuse","clinic_power","delivery_doc","patients" -> EASY;
+            case "junk","stocks","patrol","quiet","pharmacy","debt","delivery_hill","delivery_market" -> MEDIUM;
+            case "haul","express","valuable","tags","restricted","case","documents","road","night","cold_chain","med_box",
                     ContractBook.AMBULANCE -> HARD;
             case "pressure","personal_cache","special","collector","last","signal_hill","signal_market","doc_last_signal" -> RARE;
             case "broadcast","signal_event" -> EVENT;

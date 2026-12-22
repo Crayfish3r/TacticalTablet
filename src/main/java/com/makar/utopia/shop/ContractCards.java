@@ -24,11 +24,15 @@ final class ContractCards {
     static Card card(ServerPlayer p, CompoundTag journal, Job job, boolean done, boolean running, long now) {
         if (job.id().equals(ContractBook.AMBULANCE)) return AmbulanceQuest.card(p,journal,job,done);
         var run = running ? journal.getCompound("active").getCompound(job.id()) : new CompoundTag();
+        if (SupplyContracts.supports(job) && (!running || SupplyContracts.active(run)))
+            return SupplyContracts.card(p,journal,job,done,running,now);
+        job=running?HillContracts.effective(job,run):HillContracts.definition(job);
         int index = done ? job.steps().size() : run.getInt("step");
         var current = running?ContractSettlement.objective(job,run,index):job.step(index);
         int count = current != null && current.delivery() ? ContractItems.delivery(p,current,null,run) : run.getInt("count");
         boolean ready = running && (current == null || current.delivery() && count >= current.count())
                 && ContractItems.consumeCargo(p,run,null) && (!run.hasUUID(PortStore.KEY) || PortStore.card(p,run)>=0);
+        if (ready && HillContracts.reworked(run)) ready=HillContracts.ready(job,run);
         boolean pharmacy=job.id().equals("pharmacy");
         if (ready && pharmacy && run.hasUUID(DocRules.KEY)) ready=DocJobs.handIn(p,run,null);
         var stocks=running && job.id().equals("stocks") ? StockBatch.state(p.serverLevel(),run) : null;
@@ -53,6 +57,7 @@ final class ContractCards {
             case NIGHT -> location("PIER");
             default -> null;
         };
+        if (running && !ready && HillContracts.reworked(run)) pin=HillContracts.pin(job,run);
         if (portJob(job)) pin=null;
         String reward = "$" + job.dollars() + "   +" + job.reputation() + " реп.";
         if (ContractBook.FIELD.contains(job.id())) {
@@ -134,6 +139,9 @@ final class ContractCards {
             brief="Прежний заказ без аренды карты. Собери порох из городских ящиков и добычи NPC.";
             lines.set(0,"Принесите найденный порох  "+count+"/64");
         }
+        if (running && HillContracts.reworked(run)) brief=HillContracts.brief(job,run);
+        if (done && job.id().equals("snacks") && journal.getBoolean("kept_snacks") && journal.contains("hillSnacksOutcome"))
+            reward=journal.getString("hillSnacksOutcome");
         return new Card(job.id(),ContractBook.TRADERS.indexOf(job.trader()),job.title(),brief,job.chapter(),status,
                 index,lines,reward,end,job.id().equals(journal.getString("track")),
                 pin == null ? 0 : pin.x(),pin == null ? 0 : pin.z(),pin == null ? 0 : pin.radius());

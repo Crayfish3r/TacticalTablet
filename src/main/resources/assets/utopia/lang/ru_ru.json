@@ -1,4 +1,7 @@
 {
+  "commands.utopia.darkness.status": "Затемнение • %s | Интенсивность %s | Порог света %s | Учитывать ночное зрение и силу проводника • %s",
+  "commands.utopia.darkness.error": "Не удалось сохранить или проверить настройки затемнения. Проверьте журнал сервера.",
+  "item.utopia.cannabis": "Марихуана",
   "shop.utopia.info.variant.springfield1873": "Заводской режим • Одиночный огонь.",
   "shop.utopia.info.variant.svd": "Заводской режим • Одиночный огонь.",
   "shop.utopia.info.variant.hm50b": "Заводской режим • Одиночный огонь.",

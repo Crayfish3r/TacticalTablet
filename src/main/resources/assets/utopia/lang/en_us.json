@@ -1,4 +1,7 @@
 {
+  "commands.utopia.darkness.status": "Darkness • %s | Strength %s | Full light %s | Respect Night Vision and Conduit Power • %s",
+  "commands.utopia.darkness.error": "Could not save or verify the darkness settings. Check the server log.",
+  "item.utopia.cannabis": "Cannabis",
   "shop.utopia.info.variant.springfield1873": "Factory setting • Semi-auto.",
   "shop.utopia.info.variant.svd": "Factory setting • Semi-auto.",
   "shop.utopia.info.variant.hm50b": "Factory setting • Semi-auto.",

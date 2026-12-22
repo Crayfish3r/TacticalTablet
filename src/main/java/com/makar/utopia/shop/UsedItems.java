@@ -59,7 +59,7 @@ final class UsedItems {
     static boolean bound(ItemStack stack) {
         var tag=stack.getTag();
         if (tag==null) return false;
-        return tag.contains(ContractItems.CARGO) || tag.contains(DocRules.KEY) || tag.contains(PortStore.KEY)
+        return SupplyContracts.bound(stack) || tag.contains(ContractItems.CARGO) || tag.contains(DocRules.KEY) || tag.contains(PortStore.KEY)
                 || tag.contains(RefugeeLoot.QUEST_KEY) || tag.contains("UtopiaSafeId")
                 || tag.contains("AmbulanceOrder");
     }

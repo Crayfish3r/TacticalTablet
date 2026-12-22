@@ -22,6 +22,8 @@ public final class Conversation {
     private final StoryBook.Speaker speaker;
     private TrustStory.State topic;
     private boolean ambulance;
+    private UUID hillReport;
+    private UUID supplyReport;
     private int revision;
     private int lastTick=-1;
     private String prefix="";
@@ -43,6 +45,7 @@ public final class Conversation {
     void greet(ServerPlayer p) { prefix=Delivery.reaction(p,station); }
 
     void report(ServerPlayer player,UUID session,String reply) {
+        hillReport=null; supplyReport=null;
         ambulance=false;
         ending=List.of();
         topic=null;
@@ -51,9 +54,17 @@ public final class Conversation {
                 List.of(),true,View.TALK));
     }
 
-    void resume() { ending=List.of(); topic=null; next=View.TALK; prefix="Вот так тут и зарабатывают. Принёс, продал, снова вышел."; }
+    void resume() { hillReport=null; supplyReport=null; ending=List.of(); topic=null; next=View.TALK; prefix="Вот так тут и зарабатывают. Принёс, продал, снова вышел."; }
 
     private Delivery.Scene current(ServerPlayer p) {
+        if (supplyReport!=null) {
+            if (station==Shop.Station.HILL && SupplyContracts.reportReady(p,supplyReport)) return SupplyContracts.reportScene(p);
+            supplyReport=null;
+        }
+        if (hillReport!=null) {
+            if (station==Shop.Station.HILL && HillContracts.reportReady(p,hillReport)) return HillContracts.reportScene();
+            hillReport=null;
+        }
         var journal=PlayerWallet.journal(p);
         var option=station==Shop.Station.MEDICAL?AmbulanceQuest.option(p,journal):null;
         if (ambulance && option!=null) return AmbulanceQuest.scene(option);
@@ -79,6 +90,19 @@ public final class Conversation {
             default -> "Напомни про «"+e.title()+"»";
         }));
         return new Delivery.Scene(dialogue.text(),options);
+    }
+
+    void supplyReport(ServerPlayer player,UUID session,UUID attempt) {
+        if (station!=Shop.Station.HILL || !SupplyContracts.reportReady(player,attempt)) return;
+        supplyReport=attempt; hillReport=null; topic=null; ambulance=false; ending=List.of(); prefix=""; next=View.TALK;
+        show(player,session);
+    }
+
+    void hillReport(ServerPlayer player,UUID session,UUID attempt) {
+        supplyReport=null;
+        if (station!=Shop.Station.HILL || !HillContracts.reportReady(player,attempt)) return;
+        hillReport=attempt; topic=null; ambulance=false; ending=List.of(); prefix=""; next=View.TALK;
+        show(player,session);
     }
 
     void ambulanceDelivery(ServerPlayer player,UUID session) {
@@ -119,7 +143,7 @@ public final class Conversation {
         for (var option:offered) {
             var type=ambulance || option.id().equals(ContractBook.AMBULANCE) || option.id().equals(AmbulanceQuest.GIVE)
                     ?QuestType.HARD:topic!=null || TrustStory.belongs(option.id())?QuestType.TRUST:QuestType.TRAINING;
-            answers.add(new Answer(option.label(),"",option.id().equals("read"),special?QuestType.RARE:type));
+            answers.add(new Answer(option.label(),"",option.id().equals("read"),hillReport!=null?QuestType.EASY:special?QuestType.RARE:type));
         }
         String speech=prefix.isEmpty()?scene.text():prefix+"\n"+scene.text();
         if (prefix.equals(Pressure.REPLY)) speech=prefix;
@@ -145,7 +169,7 @@ public final class Conversation {
             }
             return;
         }
-        if (n<0) ambulance=false;
+        if (n<0) { ambulance=false; hillReport=null; supplyReport=null; }
         if (n==-3) {
             var journal=PlayerWallet.journal(p);
             var story=TrustStory.state(journal);
@@ -160,6 +184,14 @@ public final class Conversation {
         else {
             if (n>=offered.size() || !offered.equals(current(p).options())) return;
             String id=offered.get(n).id();
+            if (id.startsWith("supply02_")) {
+                UUID attempt=supplyReport; supplyReport=null;
+                SupplyContracts.answer(p,menu,attempt,id); return;
+            }
+            if (id.startsWith("hill_first_")) {
+                UUID attempt=hillReport; hillReport=null;
+                HillContracts.answerReport(p,menu,attempt,id); return;
+            }
             if (station==Shop.Station.MEDICAL && id.equals(ContractBook.AMBULANCE)) {
                 ambulance=true;
                 topic=null;

@@ -107,6 +107,7 @@ public final class Contracts {
             Antennas.stop();
             Market.stop();
             FieldWork.clear();
+            HillContracts.clear();
             RefugeeQuest.stop();
             sessions.clear();
             book = null;
@@ -121,6 +122,7 @@ public final class Contracts {
                 RefugeeQuest.logout(p);
                 StoryRework.leave(p);
                 FieldWork.leave(p);
+                HillContracts.leave(p);
             } finally { PlayerWallet.logout(p); }
         }
     }
@@ -201,6 +203,7 @@ public final class Contracts {
         if (j.id().equals(FieldWork.EVENT)) return false;
         if (completed(journal,j,session.period)) return false;
         if (ContractBook.FIELD.contains(j.id()) || ContractBook.SALVAGE.contains(j.id())) return true;
+        if (j.id().equals("delivery_hill") && SupplyContracts.supports(j)) return true;
         if (ContractBook.PARTNER.containsKey(j.id())) {
             return ContractBook.PARTNER.get(j.id()).equals(journal.getString("supplySide"))
                     && (!j.id().equals("delivery_doc") || net.minecraftforge.fml.ModList.get().isLoaded("moderndamage"));
@@ -212,7 +215,7 @@ public final class Contracts {
 
     static boolean expired(Job j, CompoundTag run, long now) {
         return j == null || FieldWork.lost(j.id(),run,now) || deadlinePassed(run.getLong("until"),now)
-                || run.getInt("step") < 0 || run.getInt("step") > j.steps().size();
+                || run.getInt("step") < 0 || run.getInt("step") > SupplyContracts.stepCount(j,run);
     }
 
     static void remove(CompoundTag journal, String id) {
@@ -285,6 +288,7 @@ public final class Contracts {
             }
             if (portJob(job) && copy.getBoolean(PortStore.DEBT)) text+=" Долг за карту Порта.";
         }
+        text+=SupplyContracts.cancellation(run,id);
         if (id.equals(AMBULANCE)) text+=" Повтор через "+AmbulanceQuest.COOLDOWN/MINUTE+" мин.";
         return text;
     }
@@ -303,6 +307,7 @@ public final class Contracts {
         var active = journal.getCompound("active");
         var run = new CompoundTag();
         ContractAttempt.ensure(run);
+        HillContracts.start(job,run,now);
         run.putLong("until",now+MINUTE*job.duration());
         if (job.id().equals("quiet")) {
             run.putLong("acceptedPeriod",rotationAt(now));
@@ -446,15 +451,18 @@ public final class Contracts {
             long fee=100L*ContractBook.fee(job.id());
             if (PlayerWallet.balance(p)<fee) { error(p,"Недостаточно денег за частоту"); return; }
             if (!DocJobs.available(job)) { error(p,"Для заказа нужны медикаменты Modern Damage Control"); return; }
+            if (!HillContracts.available(job)) { error(p,"Контракт недоступен: проверьте Tactical NPC / TaCZ."); return; }
             if (!accept(p,journal,job,now)) {
                 error(p,"Сейчас нет подтверждённой партии в Порту. Загляните позже.");
                 return;
             }
+            if (!SupplyContracts.issue(p,journal,job,plan,now)) return;
             if (job.id().equals(Pressure.ID) && !Pressure.issue(p,journal,plan,false)) return;
             if (portJob(job) && !PortStore.issue(p,journal,plan)) return;
             journal.remove("kept_"+job.id());
             if (local) advance(p,journal,plan,Kind.TALK,station.name(),1);
-            if (save(p,journal,plan,PlayerWallet.balance(p)-fee,"Принят контракт «" + job.title() + "»")) {
+            if (save(p,journal,plan,PlayerWallet.balance(p)-fee,"Принят контракт «" + HillContracts.definition(job).title() + "»")) {
+                if (HillContracts.supported(job) || SupplyContracts.supports(job)) HillContractBlocks.reconcile(p.serverLevel());
                 if (portJob(job) && PortStore.run(journal).getBoolean("bonus"))
                     p.sendSystemMessage(Component.literal(PortStore.LINE));
                 FieldWork.sound(p,Utopia.NOTICE);
@@ -471,6 +479,7 @@ public final class Contracts {
                     if (state==StockBatch.State.INTERRUPTED) { ContractSettlement.closeStocks(p,journal,now); return; }
                 }
                 cancellationItems(p,job,journal,run,plan);
+                SupplyContracts.cancel(p,journal,job.id(),run,plan,false,false);
                 ContractOutcome.CANCELLED.apply(journal,job.id(),now);
                 int cost=cancellationCost(job.id(),run);
                 var loss=cost==0?"":penalty(journal,Shop.Station.valueOf(job.trader()),cost);
@@ -539,7 +548,7 @@ public final class Contracts {
         for (var id : active.getAllKeys()) {
             var job = book.find(id);
             var run = active.getCompound(id);
-            if (expired(job,run,System.currentTimeMillis())) continue;
+            if (expired(job,run,System.currentTimeMillis()) || HillContracts.reworked(run) || SupplyContracts.active(run)) continue;
             int index = run.getInt("step");
             var step = job.step(index);
             if (step == null || step.delivery()) continue;
@@ -660,7 +669,7 @@ public final class Contracts {
     public static void use(net.minecraftforge.event.entity.player.PlayerInteractEvent.RightClickBlock e) {
         if (e.getHand()!=net.minecraft.world.InteractionHand.MAIN_HAND || !(e.getEntity() instanceof ServerPlayer p)
                 || !eligible(p) || p.containerMenu!=p.inventoryMenu || !p.inventoryMenu.getCarried().isEmpty()) return;
-        if (ContractMechanics.use(p,e.getPos(),e.getFace())) {
+        if (SupplyContracts.bound(p.getMainHandItem()) || ContractMechanics.use(p,e.getPos(),e.getFace())) {
             e.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
             e.setCanceled(true);
         }
@@ -669,7 +678,7 @@ public final class Contracts {
     @SubscribeEvent(priority=EventPriority.HIGH)
     public static void unpack(net.minecraftforge.event.entity.player.PlayerInteractEvent.RightClickItem e) {
         if (e.getHand()==net.minecraft.world.InteractionHand.MAIN_HAND && e.getEntity() instanceof ServerPlayer p
-                && eligible(p) && (p.getMainHandItem().is(QuestItem.STASH_PACKAGE.item()) && BodyanJobs.radio(p)
+                && eligible(p) && (HillContracts.unpack(p) || p.getMainHandItem().is(QuestItem.STASH_PACKAGE.item()) && BodyanJobs.radio(p)
                 || p.isShiftKeyDown() && p.getMainHandItem().is(Utopia.PACKAGE.get()) && FieldWork.open(p))) {
             e.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
             e.setCanceled(true);
@@ -693,7 +702,7 @@ public final class Contracts {
         for (String id:active.getAllKeys()) {
             var job=book.find(id);
             var run=active.getCompound(id);
-            if (expired(job,run,System.currentTimeMillis())) continue;
+            if (expired(job,run,System.currentTimeMillis()) || HillContracts.reworked(run) || SupplyContracts.active(run)) continue;
             var step=job.step(run.getInt("step"));
             if (step==null || step.kind()!=Kind.VISIT) continue;
             var point=book.points().get(step.target());
@@ -764,6 +773,7 @@ public final class Contracts {
         session(p).doc.reset();
         session(p).reserveUntil=0;
         session(p).searchAt=null;
+        HillContracts.leave(p);
         FieldWork.leave(p);
         session(p).portCrate=null;
         var journal = PlayerWallet.journal(p).copy();
@@ -800,7 +810,7 @@ public final class Contracts {
             var job=book.find(id);
             if (expired(job,run,now)) continue;
             boolean lost=checkCargo && run.hasUUID(CARGO) && !consumeCargo(p,run,null);
-            var step=job.step(run.getInt("step"));
+            var step=HillContracts.reworked(run)||SupplyContracts.active(run)?null:job.step(run.getInt("step"));
             if (!lost && (step==null || step.kind()!=Kind.ZONE && step.kind()!=Kind.NIGHT)) continue;
             if (area==null) area=CityBoundaries.contractArea(p.serverLevel(),p.getX(),p.getZ());
             if (lost || step.matches(zoneEvent(p,step,area),area)) return area;
@@ -823,6 +833,7 @@ public final class Contracts {
         RefugeeQuest.tick(p,now);
         if (now>=session.retryAmbulanceAt && !AmbulanceQuest.tick(p,now)) session.retryAmbulanceAt=now+10000;
         search(p,sessions.get(p.getUUID()),now);
+        HillContracts.tick(p,now);
         StoryRework.tick(p,now);
         var journal = PlayerWallet.journal(p);
         if (p.tickCount%20==0) Delivery.highlight(p,journal);
@@ -844,6 +855,7 @@ public final class Contracts {
                         continue;
                     }
                     if (id.equals("quiet")) BodyanJobs.lost(run);
+                    if (HillContracts.reworked(run)) HillContracts.discardCargo(p,run,plan);
                     reset(run,run.getInt("source"));
                     message = "Груз потерян • вернитесь к точке получения";
                 }
@@ -897,6 +909,7 @@ public final class Contracts {
             Pressure.takeNote(p,run,plan);
             consumeCargo(p,run,plan);
             DocJobs.cancel(p,run,plan);
+            SupplyContracts.cancel(p,next,id,run,plan,true,false);
             var outcome=job!=null && deadlinePassed(run.getLong("until"),now)?ContractOutcome.EXPIRED:ContractOutcome.FAILURE;
             outcome.apply(next,id,now);
             if (id.equals("stocks") && StockBatch.state(p.serverLevel(),run)!=StockBatch.State.AVAILABLE)
@@ -1000,8 +1013,9 @@ public final class Contracts {
             if (ContractBook.PARTNER.containsKey(id) && !offered(journal,job,session(p))) return false;
             if (ContractMechanics.personalSlots(journal) >= 3 || active.contains(id)
                     || completed(journal,job,rotationAt(System.currentTimeMillis()))) return false;
-            if (!DocJobs.available(job)) return false;
+            if (!DocJobs.available(job) || !HillContracts.available(job)) return false;
             if (!accept(p,journal,job,System.currentTimeMillis())) return false;
+            if (!SupplyContracts.issue(p,journal,job,plan,System.currentTimeMillis())) return false;
             if (id.equals(Pressure.ID) && !Pressure.issue(p,journal,plan,true)) return false;
             if (portJob(job) && !PortStore.issue(p,journal,plan)) return false;
         } else {
@@ -1012,10 +1026,12 @@ public final class Contracts {
             }
             consumeCargo(p,active.getCompound(id),plan);
             DocJobs.cancel(p,active.getCompound(id),plan);
+            SupplyContracts.cancel(p,journal,id,active.getCompound(id),plan,false,true);
             remove(journal,id);
             journal.remove("done_"+id);
         }
-        boolean saved=commit(p,journal,plan,give ? "Выдано • "+job.title() : "Сброшено • "+job.title());
+        boolean saved=commit(p,journal,plan,give ? "Выдано • "+HillContracts.definition(job).title() : "Сброшено • "+job.title());
+        if (saved && (HillContracts.supported(job) || SupplyContracts.supports(job))) HillContractBlocks.reconcile(p.serverLevel());
         if (saved && give && id.equals(Pressure.ID)) {
             p.sendSystemMessage(Component.literal("Бодян: "+Pressure.INTRO+"\n— Да, конечно, не вопрос.\n"+Pressure.REPLY));
         }

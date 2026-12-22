@@ -87,7 +87,9 @@ public final class ShopTrader extends PathfinderMob {
             serverPlayer.sendSystemMessage(Component.translatable(ShopMenu.Result.SAVE_FAILED.key()));
             return InteractionResult.CONSUME;
         }
+        if (SupplyContracts.beforeTalk(serverPlayer,shop())) return InteractionResult.CONSUME;
         if (shop()==Shop.Station.EDIK) {
+            if (SupplyContracts.edik(serverPlayer)) return InteractionResult.CONSUME;
             TrainingMenu.open(serverPlayer,this);
             return InteractionResult.CONSUME;
         }

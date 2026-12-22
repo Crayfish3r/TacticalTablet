@@ -57,6 +57,7 @@ final class ContractItems {
     }
 
     static boolean consumeCargo(ServerPlayer p, CompoundTag run, InventoryPlan plan) {
+        if (HillContracts.reworked(run)) return HillContracts.consumeCargo(p,run,plan);
         if (!run.hasUUID(CARGO)) return true;
         for (int i=0; i<p.getInventory().getContainerSize(); i++) {
             var stack = p.getInventory().getItem(i);

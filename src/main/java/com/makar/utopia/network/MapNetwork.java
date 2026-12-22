@@ -7,6 +7,8 @@ import com.makar.utopia.boundary.MapDistrict;
 import com.makar.utopia.boundary.Polygon;
 import com.makar.utopia.boundary.WaveSchedule;
 import com.makar.utopia.client.TabletMapState;
+import com.makar.utopia.darkness.DarknessClient;
+import com.makar.utopia.darkness.DarknessSettings;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
@@ -26,7 +28,7 @@ public final class MapNetwork {
     public static final int MAX_DIMENSION_LENGTH = 128;
     private static final int MAX_DISTRICT_ID_LENGTH = 32;
     private static final int MAX_DISTRICTS = MapDistrict.values().length;
-    private static final String VERSION = "9";
+    private static final String VERSION = "10";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(Utopia.MOD_ID, "map"), () -> VERSION, VERSION::equals, VERSION::equals);
 
@@ -66,6 +68,11 @@ public final class MapNetwork {
     }
 
     public static void register() {
+        CHANNEL.messageBuilder(DarknessSettings.class, 6, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(DarknessSettings::encode).decoder(DarknessSettings::decode)
+                .consumerMainThread((settings, context) -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                        () -> () -> DarknessClient.receive(settings, context.get().getNetworkManager())))
+                .add();
         CHANNEL.messageBuilder(SafePins.class,5,NetworkDirection.PLAY_TO_CLIENT)
                 .encoder((r,b)->{
                     b.writeUtf(r.dimension(),MAX_DIMENSION_LENGTH).writeVarInt(r.pins().size());
@@ -122,6 +129,10 @@ public final class MapNetwork {
                 .consumerMainThread((packet, context) -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                         () -> () -> TabletMapState.setWaves(packet)))
                 .add();
+    }
+
+    public static void sendDarkness(ServerPlayer player, DarknessSettings settings) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), settings);
     }
 
     public static void sendGeometry(ServerPlayer player, Geometry geometry, Status status) {

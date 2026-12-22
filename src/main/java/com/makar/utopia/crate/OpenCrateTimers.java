@@ -85,6 +85,8 @@ public final class OpenCrateTimers implements ICapabilitySerializable<ListTag> {
     }
 
     static void changed(ServerLevel level, BlockPos pos, boolean opened) {
+        // Temporary evidence crates must not enter the ordinary 60 s cleanup queue.
+        if (opened && com.makar.utopia.shop.HillContractBlocks.marked(level,pos)) return;
         // Block callbacks run with the affected full chunk already available.
         LevelChunk chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
         if (chunk == null) return;
@@ -145,7 +147,8 @@ public final class OpenCrateTimers implements ICapabilitySerializable<ListTag> {
                 continue;
             }
             if (live==chunk) {
-                if (chunk.getPos().toLong()!=ChunkPos.asLong(pos) || !IndustrialCrateBlock.isOpen(chunk.getBlockState(pos))) {
+                if (chunk.getPos().toLong()!=ChunkPos.asLong(pos) || !IndustrialCrateBlock.isOpen(chunk.getBlockState(pos))
+                        || com.makar.utopia.shop.HillContractBlocks.marked(level,pos)) {
                     deadlines.remove(pos);
                     if (deadlines.isEmpty()) schedule.chunks.remove(chunk);
                     chunk.setUnsaved(true);

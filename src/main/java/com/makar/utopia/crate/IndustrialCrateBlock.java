@@ -78,6 +78,8 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
             return InteractionResult.PASS;
         }
         if (level.isClientSide) return InteractionResult.SUCCESS;
+        if (state.is(Utopia.INDUSTRIAL_CRATE.get()) && player instanceof ServerPlayer fieldPlayer
+                && com.makar.utopia.shop.SupplyContracts.openCrate(fieldPlayer,pos)) return InteractionResult.CONSUME;
         if (!(player instanceof ServerPlayer serverPlayer) || !(level instanceof ServerLevel serverLevel)
                 || state.is(Utopia.INDUSTRIAL_CRATE.get()) && PortStore.at(serverLevel,pos)
                 && (serverLevel.getBlockTicks().hasScheduledTick(pos,this) || !PortStore.pry(serverPlayer,pos))
@@ -102,6 +104,7 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
                 level.scheduleTick(pos,this,20);
             return false;
         }
+        com.makar.utopia.shop.HillContractBlocks.clearFallen(level,pos);
         // A lid change keeps the same block. Release its quotas even if placement hooks were skipped.
         CrateDrops.blockChanged(level, pos, level.getBlockState(pos));
 
@@ -172,6 +175,7 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
     public void onRemove(BlockState state, Level level, BlockPos pos, BlockState replacement, boolean moving) {
         super.onRemove(state, level, pos, replacement, moving);
         if (replacement.is(this) || !(level instanceof ServerLevel server) || !server.getServer().isSameThread()) return;
+        com.makar.utopia.shop.HillContractBlocks.clearFallen(server,pos);
         if (isClosed(state)) CrateDrops.blockChanged(server, pos, replacement);
         if (isOpen(state)) OpenCrateTimers.changed(server, pos, false);
     }

@@ -99,6 +99,10 @@ public final class BanditEncounters {
         MinecraftForge.EVENT_BUS.register(Incidents.class);
         MinecraftForge.EVENT_BUS.register(AngryCitizen.class);
         MinecraftForge.EVENT_BUS.register(AmbulanceBandit.class);
+        MinecraftForge.EVENT_BUS.register(PatrolBandits.class);
+        PatrolBandits.enabled=true;
+        MinecraftForge.EVENT_BUS.register(HospitalBandits.class);
+        HospitalBandits.enabled=true;
         com.makar.utopia.shop.AmbulanceQuest.enabled=true;
         com.makar.utopia.shop.Pressure.enabled=true;
     }

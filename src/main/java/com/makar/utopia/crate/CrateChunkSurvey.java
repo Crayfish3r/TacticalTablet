@@ -461,12 +461,13 @@ final class CrateChunkSurvey {
             if (!closed.test(cell)) continue;
             var pos = new BlockPos(x + (cell & 15), y + (cell >> 8), z + ((cell >> 4) & 15));
             if (job instanceof PineScan port) {
+                var identity=job.live==null ? port.labels.getOrDefault(pos.asLong(),PineCrate.MAP)
+                        : job.live.getBlockEntity(pos,LevelChunk.EntityCreationType.CHECK) instanceof PineCrate.Label label
+                        ? label.identity() : PineCrate.MAP;
+                if (com.makar.utopia.shop.HillContractBlocks.QUEST_PINE_ID.equals(identity.id())) continue;
                 if (DocRules.AREA.contains(pos.getX(),pos.getZ())) {
                     port.found.put(pos.asLong(),PineCrate.MAP);
                 } else if (BodyanRules.port(pos.getX(),pos.getZ())) {
-                    var identity=job.live==null ? port.labels.getOrDefault(pos.asLong(),PineCrate.MAP)
-                            : job.live.getBlockEntity(pos,LevelChunk.EntityCreationType.CHECK) instanceof PineCrate.Label label
-                            ? label.identity() : PineCrate.MAP;
                     port.found.put(pos.asLong(),identity);
                 }
                 continue;

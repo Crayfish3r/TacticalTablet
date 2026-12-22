@@ -114,7 +114,8 @@ public final class CrateDrops {
 
     static void pineChanged(ServerLevel level,BlockPos pos,PineCrate.Identity identity) {
         var drops=forLevel(level);
-        if (drops!=null) drops.survey.pineChanged(pos,identity);
+        if (drops!=null) drops.survey.pineChanged(pos,identity!=null
+                && com.makar.utopia.shop.HillContractBlocks.QUEST_PINE_ID.equals(identity.id())?null:identity);
     }
 
     @SubscribeEvent
@@ -350,7 +351,11 @@ public final class CrateDrops {
                 && (!flight.limited() || zone.limited.canLand(drops.index.limited(zone)))) {
             BlockState state = (flight.limited() ? Utopia.LIMITED : Utopia.INDUSTRIAL_CRATE).get().defaultBlockState()
                     .setValue(HorizontalDirectionalBlock.FACING, crate.crateDirection());
-            if (level.setBlock(pos, state, Block.UPDATE_ALL)) blockChanged(level, pos, level.getBlockState(pos));
+            if (level.setBlock(pos, state, Block.UPDATE_ALL)) {
+                blockChanged(level,pos,level.getBlockState(pos));
+                if (!flight.limited() && level.getBlockState(pos)==state)
+                    com.makar.utopia.shop.HillContractBlocks.markFallen(level,pos);
+            }
         }
         drops.index.release(crate.getUUID());
         return true;
