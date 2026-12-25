@@ -87,7 +87,7 @@ final class BatchSale {
                 // Tags follow Delivery.sale: cash only, no supply, story transition or commodity observation.
                 if (!Market.tag(product)) {
                     String sku=Market.key(station,product);
-                    if (product.plate()) tail=PlateStock.remainder(next.orders(),sku);
+                    if (product.paired() && !TradeCondition.recycleOnly(product,source)) tail=PlateStock.remainder(next.orders(),sku);
                     var trade=new Market.Change(station,product,amount,sale.normal()>0?sale.stock():-1,source,null,paid);
                     var applied=Market.applyTrade(p,next,trade,Map.of(slot,rest),now);
                     if (!applied.ok()) return reject(slot,applied==TransactionService.Result.INVALID_DATA

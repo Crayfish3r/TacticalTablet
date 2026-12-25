@@ -40,6 +40,13 @@ public final class ProductDescription {
     static boolean plate(ItemStack stack) {
         return com.makar.utopia.compat.FracturePointKevlar.plate(ForgeRegistries.ITEMS.getKey(stack.getItem()));
     }
+    static boolean recycling(ItemStack stack) {
+        if (!stack.hasCustomHoverName() || !(stack.getHoverName().getContents() instanceof TranslatableContents tr)) return false;
+        if (tr.getKey().equals("shop.utopia.recycle.title")) return true;
+        return tr.getKey().equals("shop.utopia.port_item") && tr.getArgs().length==1
+                && tr.getArgs()[0] instanceof Component inner && inner.getContents() instanceof TranslatableContents nested
+                && nested.getKey().equals("shop.utopia.recycle.title");
+    }
     static Component name(ItemStack stack) {
         var id=ForgeRegistries.ITEMS.getKey(stack.getItem());
         if (id==null) return fallback("goods");
@@ -61,8 +68,10 @@ public final class ProductDescription {
                         && readable(custom.getString())) base=custom;
                 return Component.translatable("shop.utopia.used.title",base);
             }
+            if (recycling(stack)) base=Component.translatable("shop.utopia.recycle.title",base);
             if (raw.getContents() instanceof TranslatableContents tr && tr.getKey().equals("shop.utopia.port_item"))
                 return Component.translatable("shop.utopia.port_item",base).withStyle(net.minecraft.ChatFormatting.GOLD);
+            if (recycling(stack)) return base;
             if (readable(raw.getString())) return raw;
         }
         return base;

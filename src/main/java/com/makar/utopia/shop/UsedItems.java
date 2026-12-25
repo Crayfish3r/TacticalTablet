@@ -13,8 +13,7 @@ final class UsedItems {
     private static final Map<String,Cached> cache=new LinkedHashMap<>(128,0.75f,true) {
         @Override protected boolean removeEldestEntry(Map.Entry<String,Cached> e) { return size()>UsedStock.MAX_LOTS; }
     };
-    private static final Map<ShopCatalog.Product,CompoundTag> templates=new HashMap<>();
-    static void clear() { cache.clear(); templates.clear(); }
+    static void clear() { cache.clear(); }
     private static CompoundTag normalized(ItemStack source,int count) {
         var nbt=source.save(new CompoundTag()).copy();
         nbt.putByte("Count",(byte)count);
@@ -26,20 +25,9 @@ final class UsedItems {
         }
         return nbt;
     }
-    /** Compare complete single-unit images, including ForgeCaps, independently of bundle size. */
+    /** Only eligible worn armor and weapons with player attachments occupy exact lots. */
     static boolean requiresLot(ItemStack source,List<ShopCatalog.Product> offers) {
-        if (offers.isEmpty() || source.isEmpty()) return true;
-        var product=offers.get(0);
-        // Input materials are consumed, even when individually named. They never enter resale.
-        if (product.plate() || product.buybackOnly()) return false;
-        if (product.category()==ShopMenu.Category.WEAPONS || source.getMaxDamage()>0 || source.isDamaged()
-                || source.hasCustomHoverName() || bound(source)) return true;
-        var nbt=normalized(source,1);
-        for (var offer:offers) {
-            var standard=templates.computeIfAbsent(offer,p->normalized(p.newStack(),1));
-            if (!nbt.equals(standard)) return true;
-        }
-        return false;
+        return !offers.isEmpty() && TradeCondition.exact(offers.get(0),source);
     }
     /** During conversion only the native wear value may differ from a fresh plate. */
     static boolean recoverablePlate(ItemStack source,ShopCatalog.Product product) {

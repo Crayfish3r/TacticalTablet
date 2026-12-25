@@ -65,9 +65,13 @@ public final class FracturePointKevlar {
         float value=tag.getFloat(DURABILITY_TAG);
         return Float.isFinite(value) && value>=0 && value<=max?value:-1;
     }
-    public static boolean full(ItemStack stack) {
+    public static double remaining(ItemStack stack) {
         float max=maximum(stack);
-        return max>0 && durability(stack,max)==max;
+        float value=durability(stack,max);
+        return max>0 && value>=0?value/(double)max:-1;
+    }
+    public static boolean full(ItemStack stack) {
+        return remaining(stack)==1;
     }
 
     private FracturePointKevlar() { }

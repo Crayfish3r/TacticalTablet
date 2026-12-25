@@ -696,7 +696,8 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         if (!hasFeedback()) {
             boolean blocked=row.restriction()!=ShopMenu.Result.NONE;
             Component detail=row.restriction()==ShopMenu.Result.NO_VALUE && ProductDescription.plate(row.icon())
-                    ?label("plate_minimum"):blocked?Component.translatable(row.restriction().key()):row.gun()?label("gun_rounds"):row.normal()>0
+                    ?label("plate_minimum"):blocked?Component.translatable(row.restriction().key())
+                    :ProductDescription.recycling(row.icon())?label("recycle.detail"):row.gun()?label("gun_rounds"):row.normal()>0
                     ?label("logistics.sell",row.stock(),row.capacity(),row.maxSale()):label("stock.redemption");
             text(graphics,detail,x,bottomButtonY()-13,w,blocked?ERROR:MUTED);
         }
@@ -709,7 +710,7 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         button(graphics, Component.literal("+"), x + 62, y, 16, false, enabled && amount < row.maxSale(), mouseX, mouseY);
         button(graphics, label("all"), x + 81, y, 31, false, enabled, mouseX, mouseY);
         int saleWidth = Math.min(134, w - 117);
-        button(graphics, label("sell_for", Shop.dollars(row.total(amount))), x + w - saleWidth, y, saleWidth,
+        button(graphics, label(ProductDescription.recycling(row.icon())?"recycle.action":"sell_for", Shop.dollars(row.total(amount))), x + w - saleWidth, y, saleWidth,
                 false, canSubmit() && row.restriction() == ShopMenu.Result.NONE, mouseX, mouseY);
     }
 

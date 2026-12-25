@@ -19,8 +19,8 @@ import java.util.List;
 import java.util.UUID;
 
 public final class ShopNetwork {
-    // 15 expands TrainingSnapshot offers; existing packet IDs and original action indices stay unchanged.
-    private static final String VERSION = "15";
+    // 16 permits paired crowbar redemption in sale-row validation; packet IDs/layout unchanged.
+    private static final String VERSION = "16";
     public static final int REFUGEE_RADIO_REVISION = 5401;
     public static final int STORY_RADIO_REVISION = 5503;
     public static final int REFUGEE_RADIO_SHOWN = -10;

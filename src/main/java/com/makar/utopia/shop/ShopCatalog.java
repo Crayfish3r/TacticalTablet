@@ -23,6 +23,7 @@ final class ShopCatalog {
                    int quantity, long buyCents, long sellCents) {
         boolean buybackOnly() { return itemId.equals(GUNPOWDER) || TradeBalance.nonResale(itemId.toString()); }
         boolean plate() { return FracturePointKevlar.plate(itemId); }
+        boolean paired() { return plate() || itemId.toString().equals("utopia:crowbar"); }
 
         private String variantTag() {
             return switch (category) {
@@ -84,6 +85,7 @@ final class ShopCatalog {
                 }
             }
             if (plate() && !FracturePointKevlar.full(stack)) return ItemStack.EMPTY;
+            if (!TradeCondition.prepareNew(stack)) return ItemStack.EMPTY;
             return stack;
         }
     }
@@ -422,15 +424,11 @@ final class ShopCatalog {
         for (Product product : accepted(station,item)) {
             if (!product.matches(stack, item)) continue;
             if (!product.available()) return null;
-            long cents = product.sellCents;
+            long cents = TradeCondition.bid(product,stack);
             boolean gun = product.category == ShopMenu.Category.WEAPONS;
             ShopMenu.Result restriction = ShopMenu.Result.NONE;
-            if (product.plate()) {
-                cents = FracturePointKevlar.sellPrice(stack, cents);
-            } else if (stack.getMaxDamage() > 0 && !gun) {
-                cents = SupplyPrices.wornPrice(cents, stack.getMaxDamage(), stack.getDamageValue());
-            }
-            if (gun && hasInstalledAttachment(stack.getTag(), product.gun().oem())) {
+            // Valid installed player attachments are kept in the exact secondary lot.
+            if (gun && attachmentStatus(product,stack)<0) {
                 restriction = ShopMenu.Result.REMOVE_ATTACHMENTS;
             } else if ((product.category == ShopMenu.Category.GEAR || product.plate())
                     && (product.itemId.getNamespace().equals("packengine") || product.itemId.getNamespace().equals("fracturepoint"))
@@ -449,24 +447,53 @@ final class ShopCatalog {
         return null;
     }
 
-    private static boolean hasInstalledAttachment(CompoundTag gun, Map<String, String> oemParts) {
-        // TaCZ 1.2.0-hotfix stores each installed attachment as ItemStack.save under Attachment<TYPE>.
+    /** -1 malformed/unavailable attachment, 0 bare/OEM, 1 player attachment. */
+    static int attachmentStatus(Product product,ItemStack stack) {
+        if (product.gun()==null || stack.getTag()==null) return -1;
+        var gun=stack.getTag();
+        boolean installed=false;
         for (String slot : ATTACHMENT_SLOTS) {
-            String key = "Attachment" + slot;
+            String key="Attachment"+slot;
             if (!gun.contains(key)) continue;
-            if (!gun.contains(key, Tag.TAG_COMPOUND)) return true;
-            var attachment = gun.getCompound(key);
-            var tag = attachment.getCompound("tag");
-            String id = attachment.getString("id");
-            String variant = tag.getString("AttachmentId");
-            String expected = oemParts.get(slot);
-            if (expected != null && id.equals("tacz:attachment") && tag.getBoolean("VirtualOemAttachment")
+            if (!gun.contains(key,Tag.TAG_COMPOUND)) return -1;
+            var attachment=gun.getCompound(key);
+            if (!attachment.contains("Count",Tag.TAG_BYTE)) return -1;
+            int count=attachment.getByte("Count");
+            String id=attachment.getString("id");
+            if (count==0 && id.equals("minecraft:air")) continue;
+            if (count!=1 || !id.equals("tacz:attachment") || !attachment.contains("tag",Tag.TAG_COMPOUND)) return -1;
+            var tag=attachment.getCompound("tag");
+            String variant=tag.getString("AttachmentId");
+            String expected=product.gun().oem().get(slot);
+            if (expected!=null && tag.getBoolean("VirtualOemAttachment")
                     && (expected.equals(variant) || expected.equals("tacz:oem_stock_unfolded")
                     && variant.equals("tacz:oem_stock_removed"))) continue;
-            if (!attachment.contains("Count", Tag.TAG_BYTE) || attachment.getByte("Count") != 0
-                    || !"minecraft:air".equals(id)) return true;
+            var part=ResourceLocation.tryParse(variant);
+            if (part==null) return -1;
+            try {
+                var index=com.tacz.guns.api.TimelessAPI.getCommonAttachmentIndex(part);
+                if (index.isEmpty() || !index.get().getType().name().equals(slot)) return -1;
+            } catch (RuntimeException | LinkageError unavailable) { return -1; }
+            installed=true;
         }
-        return false;
+        return installed?1:0;
+    }
+
+    private static void previewAttachments(Product product,ItemStack stack,CompoundTag display) {
+        if (attachmentStatus(product,stack)<0) return;
+        for (String slot:ATTACHMENT_SLOTS) {
+            String key="Attachment"+slot;
+            var source=stack.getTag().getCompound(key);
+            if (source.getByte("Count")!=1) continue;
+            var part=new CompoundTag();
+            part.putString("id","tacz:attachment");
+            part.putByte("Count",(byte)1);
+            var tag=new CompoundTag();
+            tag.putString("AttachmentId",source.getCompound("tag").getString("AttachmentId"));
+            if (source.getCompound("tag").getBoolean("VirtualOemAttachment")) tag.putBoolean("VirtualOemAttachment",true);
+            part.put("tag",tag);
+            display.put(key,part);
+        }
     }
 
     private static boolean hasGearContents(ItemStack stack) {
@@ -505,7 +532,10 @@ final class ShopCatalog {
                 if (mode.equals("SEMI") || mode.equals("AUTO") || mode.equals("BURST")) display.putString("GunFireMode", mode);
                 display.putInt("GunCurrentAmmoCount", Math.max(0, tag.getInt("GunCurrentAmmoCount")));
                 display.putBoolean("HasBulletInBarrel", tag.getBoolean("HasBulletInBarrel"));
+                previewAttachments(product,stack,display);
             }
+            if (TradeCondition.recycleOnly(product,stack))
+                icon.setHoverName(net.minecraft.network.chat.Component.translatable("shop.utopia.recycle.title",icon.getHoverName()));
             return icon;
         }
         return ItemStack.EMPTY;

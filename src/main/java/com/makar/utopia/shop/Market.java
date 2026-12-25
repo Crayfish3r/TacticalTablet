@@ -67,7 +67,10 @@ public final class Market {
         var offers=item==null?null:offersByKey.get(key(station,item));
         return offers!=null && UsedItems.requiresLot(stack,offers);
     }
-    static ItemStack usedStack(UsedOffer offer) { return UsedItems.forPurchase(offer.id(),offer.lot()); }
+    static ItemStack usedStack(UsedOffer offer) {
+        var stack=UsedItems.forPurchase(offer.id(),offer.lot());
+        return TradeCondition.exact(offer.product(),stack)?stack:ItemStack.EMPTY;
+    }
     // One disposable read index per refresh, never a cache of prices or ItemStacks.
     record RefreshStock(Ledger source,ShopReadIndex index) {}
     static RefreshStock refreshStock() {
@@ -92,9 +95,9 @@ public final class Market {
                 var lot=entry.getValue();
                 if (!lot.ready() || !lot.sku().startsWith(station.name()+"/")) continue;
                 var offers=offersByKey.get(lot.sku());
-                if (offers==null || offers.get(0).plate() || offers.get(0).buybackOnly()) continue;
+                if (offers==null || offers.get(0).paired() || offers.get(0).buybackOnly()) continue;
                 var stack=UsedItems.restore(entry.getKey(),lot);
-                if (stack.isEmpty()) continue;
+                if (!UsedItems.requiresLot(stack,offers)) continue;
                 var item=ShopCatalog.match(station,stack);
                 var quote=ShopCatalog.quote(station,stack);
                 if (item==null || !key(station,item).equals(lot.sku()) || quote==null || quote.restriction()!=ShopMenu.Result.NONE) continue;
@@ -423,6 +426,7 @@ public final class Market {
                     continue;
                 }
                 var item=offers.get(0);
+                boolean recycle;
                 try {
                     var stack=UsedItems.forPurchase(entry.getKey(),lot);
                     var match=ShopCatalog.match(station,stack);
@@ -434,13 +438,15 @@ public final class Market {
                         continue;
                     }
                     if (UsedItems.requiresLot(stack,offers)) continue;
+                    recycle=TradeCondition.recycleOnly(item,stack);
                 } catch (RuntimeException unavailable) {
                     Utopia.LOGGER.warn("Retained incompatible paid lot {} {} for review",entry.getKey(),sku,unavailable);
                     continue;
                 }
-                int removed=0;
-                if (item.plate()) {
-                    removed=lot.units()-PlateStock.recycle(ledger.orders,sku,lot.units());
+                // Retire used-up stock. Ready and intake quantities must fall with the exact lot.
+                int removed=recycle?lot.units():item.paired()
+                        ?lot.units()-PlateStock.recycle(ledger.orders,sku,lot.units()):0;
+                if (removed>0) {
                     if (ready) ledger.goods.put(sku,at(ledger.goods.get(sku).count()-removed,now));
                     else LogisticsLedger.reducePending(ledger.orders,sku,removed);
                 }
@@ -493,7 +499,7 @@ public final class Market {
     private static int owned(Ledger ledger,Shop.Station t,ShopCatalog.Product item,long now) {
         String sku=key(t,item);
         return LogisticsLedger.owned(quantity(ledger,t,item,now),ledger.orders,sku)
-                +(item.plate()?PlateStock.remainder(ledger.orders,sku):0);
+                +(item.paired()?PlateStock.remainder(ledger.orders,sku):0);
     }
     private static void movement(Ledger ledger,Shop.Station t,ShopCatalog.Product item,int next,
                                  LogisticsLedger.Reason reason,long now) {
@@ -690,10 +696,10 @@ public final class Market {
             var sample=item.newStack();
             var quote=ShopCatalog.quote(station,sample);
             int owned=owned(state,station,item,now);
-            long bid=quote!=null && quote.restriction()==ShopMenu.Result.NONE && quote.cents()>0 && (owned<cap || item.plate() && owned==cap && PlateStock.remainder(state.orders,k)==1)
+            long bid=quote!=null && quote.restriction()==ShopMenu.Result.NONE && quote.cents()>0 && (owned<cap || item.paired() && owned==cap && PlateStock.remainder(state.orders,k)==1)
                     ?marginal(quote.cents(),owned,normal,offersByKey.get(k)):0;
-            // Retained plate lots are quarantined. Never advertise them as purchasable.
-            if (item.plate()) shelf=price.units();
+            // Retained paired lots are quarantined. Never advertise them as purchasable.
+            if (item.paired()) shelf=price.units();
             String label=item.variant().isEmpty()?sample.getItem().getDescriptionId():name(item);
             var history=InfoStats.history(state.orders,InfoStats.quoteKey(k,item.quantity()),now).stream()
                     .map(p->new EconomyNetwork.Point(p.at(),p.cents())).toList();
@@ -797,7 +803,7 @@ public final class Market {
         long supplyDue=Math.max(routeDue,blocked);
         var last=LogisticsLedger.movement(state.orders,k);
         // Intake stock affects quotes and capacity now, but is not yet available to buy.
-        long price=EconomyMath.ask(item.buyCents(),count+pending+(item.plate()?PlateStock.remainder(state.orders,k):0),normal,ContractBook.discount(rep),config.rates);
+        long price=EconomyMath.ask(item.buyCents(),count+pending+(item.paired()?PlateStock.remainder(state.orders,k):0),normal,ContractBook.discount(rep),config.rates);
         int generic=refresh!=null && refresh.source()==state
                 ?refresh.index().generic(count,k):UsedStock.generic(count,state.used,k);
         return new Offer(price,generic/item.quantity(),generic,normal,resaleKeys.contains(k),pending,
@@ -820,16 +826,17 @@ public final class Market {
         if (!ambush && tag(item) && Set.of("raider_tag","north_tag","looter_tag").contains(name(item))
                 && com.makar.utopia.boundary.Incidents.fighting(t)) return null;
         var offers=item==null?null:offersByKey.get(key(t,item));
-        boolean stocked=!ambush && !tag(item) && offers!=null;
+        boolean recycle=TradeCondition.recycleOnly(item,stack);
+        boolean stocked=!recycle && !ambush && !tag(item) && offers!=null;
         int n=stocked?owned(ledger,t,item,now):0;
         int normal=stocked?policy(t,item).normal():0;
         int cap=stocked?capacity(t,item):0;
         int count=Math.min(64,stack.getCount());
-        boolean plate=item!=null && item.plate();
+        boolean plate=stocked && item.paired();
         int tail=plate?PlateStock.remainder(ledger.orders,key(t,item)):0;
         if (stocked) count=Math.min(count,plate?PlateStock.room(n,cap,tail):EconomyMath.room(n,cap));
         var restriction=q.restriction();
-        if (plate && !stocked) restriction=ShopMenu.Result.NO_VALUE;
+        if (!recycle && item!=null && item.paired() && !stocked) restriction=ShopMenu.Result.NO_VALUE;
         if ((stocked || item!=null && item.buybackOnly()) && restriction==ShopMenu.Result.NONE && UsedItems.bound(stack)) restriction=ShopMenu.Result.BOUND_ITEM;
         if (stocked && restriction==ShopMenu.Result.NONE && !UsedStock.room(ledger.used)) {
             try { if (UsedItems.requiresLot(stack,offers)) restriction=ShopMenu.Result.SECONDARY_FULL; }
@@ -962,10 +969,27 @@ public final class Market {
 
     // Apply just the inventory-backed market movement. No publication or journal side effects here.
     static Result applyTrade(ServerPlayer p,Ledger next,Change trade,Map<Integer,ItemStack> changes,long now) {
+        // Recycling is a cash-only redemption; no generic stock, intake or exact lot is created.
+        if (trade.units>0 && trade.source!=null && TradeCondition.recycleOnly(trade.product,trade.source)) {
+            if (trade.lotId!=null || trade.expectedStock!=-1 || UsedItems.bound(trade.source)
+                    || !trade.product.equals(ShopCatalog.match(trade.owner,trade.source)) || changes.size()!=1)
+                return Result.CONFLICT;
+            var bid=sale(next,trade.owner,trade.source,now);
+            if (bid==null || bid.quote().restriction()!=ShopMenu.Result.NONE
+                    || trade.units>bid.totals().size() || trade.payment!=bid.totals().get(trade.units-1))
+                return Result.CONFLICT;
+            var change=changes.entrySet().iterator().next();
+            var actual=p.getInventory().getItem(change.getKey());
+            if (!ItemStack.matches(actual,trade.source)
+                    || !actual.save(new CompoundTag()).equals(trade.source.save(new CompoundTag()))
+                    || !UsedItems.preservesRemainder(actual,change.getValue(),actual.getCount()-trade.units))
+                return Result.CONFLICT;
+            return Result.COMMITTED;
+        }
         String k=key(trade.owner,trade.product);
         if (offersByKey.containsKey(k)) {
             int beforeTrade=quantity(next,trade.owner,trade.product,now);
-            boolean plate=trade.product.plate();
+            boolean plate=trade.product.paired();
             int total=owned(next,trade.owner,trade.product,now);
             if (plate && (trade.lotId!=null || trade.product.newStack().isEmpty())) return Result.CONFLICT;
             // Purchases validate shelf stock, sales validate total stock used in the marginal quote.
@@ -1010,7 +1034,7 @@ public final class Market {
                 if (n<0) return Result.CONFLICT;
                 movement(next,trade.owner,trade.product,n,LogisticsLedger.Reason.PURCHASE,now);
             }
-        } else if (trade.units<0 || trade.product.plate()) return Result.CONFLICT;
+        } else if (trade.units<0 || trade.product.paired()) return Result.CONFLICT;
         else if (trade.product.buybackOnly()) {
             // Buyback-only goods may have wear-adjusted bids (Acacia), unlike powder.
             if (trade.source==null || UsedItems.bound(trade.source) || trade.units<=0
