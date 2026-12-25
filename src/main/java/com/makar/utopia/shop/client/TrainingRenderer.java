@@ -76,7 +76,7 @@ final class TrainingRenderer {
             base+=18;
         }
         button(layout.exchange,"Обмен деталей на жетоны",false,!v.pending);
-        button(layout.drinks,"Сдать энергетики",false,!v.pending);
+        button(layout.drinks,"Сдать товары",false,!v.pending);
         if (v.modal!=null) modal();
         if (v.focus!=null) g.outline(v.focus.grow(3),GOLD,2);
         if (layout.maxScroll>0 && v.modal==null) {
@@ -317,7 +317,7 @@ final class TrainingRenderer {
         String title=switch (modal) {
             case LEARN -> "Изучить приём?";
             case EXCHANGE -> "Обмен деталей на жетон";
-            case DRINKS -> "Сдать энергетики";
+            case DRINKS -> "Сдать энергетики и жетоны";
         };
         g.text(title,x,y+32,19,BOLD,PAPER);
         if (modal==Modal.LEARN) {
@@ -326,7 +326,7 @@ final class TrainingRenderer {
             button(confirm(b),v.pending?"Ожидание…":"Изучить",true,input.enabled(0));
         } else {
             boolean exchange=modal==Modal.EXCHANGE;
-            String balance=exchange?"◆ "+v.data.tokens()+"  ·  Обмен за один раз":"Кошелёк  "+money(v.data.balance())+"  ·  Продажа по одной банке";
+            String balance=exchange?"◆ "+v.data.tokens()+"  ·  Обмен за один раз":"Кошелёк  "+money(v.data.balance())+"  ·  Продажа по одному предмету";
             g.text(balance,x,y+55,12,PLAIN,MUTED);
             int count=exchange?2:v.data.drinks().size();
             for (int i=0;i<count;i++) {

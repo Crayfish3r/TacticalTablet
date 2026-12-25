@@ -22,7 +22,7 @@ final class PlateStock {
     static void validate(Map<String,Long> orders) {
         orders.forEach((key,value)->{
             if (key.startsWith(PREFIX) && (value!=1L || !key.substring(PREFIX.length()).matches(
-                    "(HILL|MARKET)/packengine:fracturepoint_(kevlar_plate_level_iiia|polyethylene_plate_level_iii|ceramic_plate_level_iv)/")))
+                    "(HILL|MARKET)/packengine:fracturepoint_(kevlar_plate_level_iiia|polyethylene_plate_level_iii|ceramic_plate_level_iv|steel_plate_level_iii|composite_plate_level_iv)/")))
                 throw new IllegalArgumentException("Invalid plate reservation: "+key);
         });
     }

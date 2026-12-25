@@ -305,6 +305,10 @@ public final class Market {
             if (state!=null) state=state.copy();
             boolean changed=state==null || store.needsMigration();
             if (state==null) state=new Ledger(new HashMap<>(),new HashMap<>(),0);
+            if (recovered!=null && retireAcacia(state)) {
+                store.archiveBeforeEconomy(recovered);
+                changed=true;
+            }
             long now=System.currentTimeMillis();
             if (state.port!=null && !state.port.bulk() && state.port.taken()==0) {
                 var port=state.port;
@@ -367,8 +371,28 @@ public final class Market {
         }
     }
 
+    private static boolean retireAcacia(Ledger ledger) {
+        boolean changed=false;
+        for (String item:TradeBalance.LOOT_ONLY) for (String station:List.of("HILL","MARKET")) {
+            String sku=station+"/"+item+"/";
+            boolean removed=ledger.goods.remove(sku)!=null;
+            removed|=ledger.used.entrySet().removeIf(entry->entry.getValue().sku().equals(sku));
+            removed|=LogisticsLedger.retire(ledger.orders,sku);
+            if (removed) Utopia.LOGGER.info("Retired Acacia stock {} (previous checkpoint archived before commit)",sku);
+            changed|=removed;
+        }
+        return changed;
+    }
+
     static boolean historicalPowder(String sku) {
         return sku.equals("HILL/minecraft:gunpowder/") || sku.equals("MARKET/minecraft:gunpowder/");
+    }
+
+    static boolean historicalBuyback(String sku) {
+        if (historicalPowder(sku)) return true;
+        for (String item:TradeBalance.LOOT_ONLY)
+            if (sku.equals("HILL/"+item+"/") || sku.equals("MARKET/"+item+"/")) return true;
+        return false;
     }
 
     static boolean migrateStock(Ledger ledger,long now) {
@@ -391,7 +415,7 @@ public final class Market {
                 var entry=entries.next();
                 var lot=entry.getValue();
                 String sku=lot.sku();
-                if (lot.ready()!=ready || historicalPowder(sku)) continue;
+                if (lot.ready()!=ready || historicalBuyback(sku)) continue;
                 var offers=offersByKey.get(sku);
                 var station=Shop.Station.valueOf(sku.substring(0,sku.indexOf('/')));
                 if (offers==null) {
@@ -696,7 +720,7 @@ public final class Market {
 
     static boolean tag(ShopCatalog.Product p) {
         return p!=null && p.itemId().getNamespace().equals("utopia")
-                && Set.of("raider_tag","north_tag","looter_tag").contains(name(p));
+                && TrophyPrices.IDS.contains(name(p));
     }
 
     public static boolean critical(Shop.Station owner) {
@@ -792,7 +816,9 @@ public final class Market {
         if (q==null) return null;
         var item=ShopCatalog.match(t,stack);
         boolean ambush=ShopCatalog.ambushTag(t,stack);
-        if (!ambush && tag(item) && com.makar.utopia.boundary.Incidents.fighting(t)) return null;
+        // Preserve the active-incident gate for historical faction trophies only.
+        if (!ambush && tag(item) && Set.of("raider_tag","north_tag","looter_tag").contains(name(item))
+                && com.makar.utopia.boundary.Incidents.fighting(t)) return null;
         var offers=item==null?null:offersByKey.get(key(t,item));
         boolean stocked=!ambush && !tag(item) && offers!=null;
         int n=stocked?owned(ledger,t,item,now):0;
@@ -985,10 +1011,15 @@ public final class Market {
                 movement(next,trade.owner,trade.product,n,LogisticsLedger.Reason.PURCHASE,now);
             }
         } else if (trade.units<0 || trade.product.plate()) return Result.CONFLICT;
-        else if (trade.product.buybackOnly() && (trade.source==null || UsedItems.bound(trade.source)
-                || !trade.product.equals(ShopCatalog.match(trade.owner,trade.source))
-                || trade.units>trade.source.getCount() || trade.payment!=Math.multiplyExact((long)trade.units,trade.product.sellCents())))
-            return Result.CONFLICT;
+        else if (trade.product.buybackOnly()) {
+            // Buyback-only goods may have wear-adjusted bids (Acacia), unlike powder.
+            if (trade.source==null || UsedItems.bound(trade.source) || trade.units<=0
+                    || !trade.product.equals(ShopCatalog.match(trade.owner,trade.source))) return Result.CONFLICT;
+            var bid=sale(next,trade.owner,trade.source,now);
+            if (bid==null || bid.quote().restriction()!=ShopMenu.Result.NONE
+                    || trade.units>bid.totals().size() || trade.payment!=bid.totals().get(trade.units-1))
+                return Result.CONFLICT;
+        }
         return Result.COMMITTED;
     }
 

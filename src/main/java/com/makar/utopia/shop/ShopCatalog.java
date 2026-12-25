@@ -21,7 +21,7 @@ final class ShopCatalog {
 
     record Product(ShopMenu.Category category, ResourceLocation itemId, String variant, GunSetup gun,
                    int quantity, long buyCents, long sellCents) {
-        boolean buybackOnly() { return itemId.equals(GUNPOWDER); }
+        boolean buybackOnly() { return itemId.equals(GUNPOWDER) || TradeBalance.nonResale(itemId.toString()); }
         boolean plate() { return FracturePointKevlar.plate(itemId); }
 
         private String variantTag() {
@@ -121,8 +121,8 @@ final class ShopCatalog {
             gun("ak47",new GunSetup("AUTO",0,false,Map.of("STOCK","tacz:oem_stock_tactical"),
                     List.of()),12800,5500),
             gear("utopia:player_safe",20000,0),
-            gear("utopia:portable_signal_antenna",900,0),
-            gear("utopia:master_key",1600,0),
+            gear("utopia:portable_signal_antenna",900,300),
+            gear("utopia:master_key",1600,600),
             gun("aa12", "SEMI", false, 0, 4800),
             attachment("sight_okp7", 1800, 1000),
             attachment("sight_pk06_pistol", 1500, 850),
@@ -165,8 +165,8 @@ final class ShopCatalog {
 
     private static final List<Product> BLACK_MARKET = List.of(
             gear("utopia:player_safe",30000,0),
-            gear("utopia:portable_signal_antenna",900,0),
-            gear("utopia:master_key",1600,0),
+            gear("utopia:portable_signal_antenna",900,300),
+            gear("utopia:master_key",1600,600),
             attachment("scope_reap_ir",12000,5500),
             attachment("scope_standard_8x",6500,3000),
             attachment("scope_mk5hd",8500,3900),
@@ -182,9 +182,6 @@ final class ShopCatalog {
             ammo("308", 48, 7000, 85),
             ammo("556x45", 60, 5400, 55),
             ammo("338", 30, 9000, 180),
-            gear("packengine:fracturepoint_ghillie_helmet_acacia", 4400, 2200),
-            gear("packengine:fracturepoint_ghillie_uniform_acacia", 6500, 3250),
-            gear("packengine:fracturepoint_ghillie_chestplate_acacia", 8500, 4250),
             gear("packengine:fracturepoint_ghillie_boots_acacia", 3800, 1900),
             attachment("sniper_extended_mag_2", 5200, 2900),
             attachment("shotgun_extended_mag_2", 5500, 3100),
@@ -233,7 +230,10 @@ final class ShopCatalog {
             gear("packengine:fracturepoint_insurgency_shturmovik_helmet", 5800, 2900),
             gear("packengine:fracturepoint_insurgency_shturmovik_chestplate", 8600, 4300),
             gear("packengine:fracturepoint_insurgency_shturmovik_backpack", 5200, 2600),
-            gear("packengine:fracturepoint_soviet_boots", 2500, 1250));
+            gear("packengine:fracturepoint_soviet_boots", 2500, 1250),
+            gear("flashlightmod:battery",300,120),
+            gear("flashieratmosphere:old_flashlight",1400,650),
+            gear("flashieratmosphere:signal_flashlight",2400,1100));
     private static final List<Product> MARKET_ADDITIONS = List.of(
             gun("svd", new GunSetup("SEMI",0,false,Map.of("SCOPE","tacz:scope_pso_1"),List.of()), 19000, 10500),
             gun("hm50b", new GunSetup("SEMI",0,false,Map.of("STOCK","tacz:stock_psg"),List.of()), 34000, 17000),
@@ -286,20 +286,66 @@ final class ShopCatalog {
             gear("packengine:fracturepoint_insurgency_commander_boots", 4900, 2400),
             gear("fracturepoint:digital_goggles", 15000, 7500),
             gear("fracturepoint:thermal_goggles", 35000, 17500),
-            gear("fracturepoint:thermal_white_goggles", 39000, 19500));
+            gear("fracturepoint:thermal_white_goggles", 39000, 19500),
+            ammo("357mag",20,1400,28),
+            gear("flashlightmod:battery",300,120),
+            gear("flashieratmosphere:tactical_flashlight",7500,3400),
+            gear("flashieratmosphere:engineering_flashlight",6000,2800),
+            gear("flashieratmosphere:search_flashlight",9000,4200));
     private static final java.util.Set<Product> ADDITIONS = Stream.concat(HILL_ADDITIONS.stream(),MARKET_ADDITIONS.stream())
             .collect(java.util.stream.Collectors.toUnmodifiableSet());
 
-    private static final List<Product> SELLABLE = Stream.of(PRODUCTS, BLACK_MARKET, MARKET_FOOD, HILL_ADDITIONS, MARKET_ADDITIONS, List.of(
-            gun("m16a4", "BURST", false, 0, 6500))).flatMap(List::stream).toList();
+    private static final Product TRAINER_TOKEN=gear("utopia:trainer_token",5500,3000);
+    private static final List<Product> FOUND = List.of(
+            gun("m16a4", "BURST", false, 0, 6500),
+            gun("deagle", "SEMI", false, 0, 4400),
+            gun("deagle_golden", "SEMI", false, 0, 10000),
+            gun("taurus500", "SEMI", false, 0, 7500),
+            attachment("grip_vertical_ranger",0,1200),
+            gear("packengine:fracturepoint_ghillie_leggings_acacia",0,3500),
+            gear("packengine:fracturepoint_ghillie_uniform_acacia",0,4200),
+            gear("packengine:fracturepoint_ghillie_chestplate_acacia",0,5500),
+            gear("packengine:fracturepoint_ghillie_helmet_acacia",0,3000),
+            gear("packengine:fracturepoint_rys_t_black_helmet",0,5500),
+            gear("packengine:fracturepoint_rys_t_camo_helmet",0,5800),
+            gear("packengine:fracturepoint_rys_t_olive_helmet",0,5500),
+            gear("packengine:fracturepoint_ratnik_chestplate_variant",0,5800),
+            gear("packengine:fracturepoint_ratnik_backpack",0,3400),
+            gear("packengine:fracturepoint_ratnik_chestplate",0,5000),
+            gear("packengine:fracturepoint_killa_helmet",0,9800),
+            gear("packengine:fracturepoint_tagilla_helmet",0,9000),
+            gear("packengine:fracturepoint_fsb_vkpo_cap",0,1000),
+            gear("packengine:fracturepoint_fsb_panama",0,1200),
+            gear("packengine:fracturepoint_squad_lider_ru_backpack",0,4800),
+            gear("packengine:fracturepoint_nato_sqad_leader_backpack",0,5200),
+            gear("packengine:fracturepoint_soviet_soldier_chestplate",0,3000),
+            gear("packengine:fracturepoint_soviet_officer_chestplate",0,3200),
+            gear("packengine:fracturepoint_soviet_officer_helmet",0,2400),
+            gear("fracturepoint:backpack_upgrade_tier2",0,2800),
+            gear("fracturepoint:backpack_upgrade_tier3",0,5500),
+            gear("parcool:grappling_hook",0,2500),
+            plate("fracturepoint_steel_plate_level_iii",0,2800),
+            plate("fracturepoint_composite_plate_level_iv",0,6000),
+            gear("utopia:electric_fuse",0,600),
+            gear("utopia:industrial_battery",0,1200),
+            gear("utopia:circuit_board",0,1000),
+            gear("utopia:gold_watch",0,2500),
+            gear("utopia:gold_ring",0,1800),
+            gear("utopia:antique_compass",0,1400),
+            gear("utopia:free_city_medal",0,2000));
+    private static final List<Product> SELLABLE = Stream.of(PRODUCTS, BLACK_MARKET, MARKET_FOOD, HILL_ADDITIONS, MARKET_ADDITIONS, FOUND,
+            List.of(TRAINER_TOKEN)).flatMap(List::stream).distinct().toList();
 
-    private static List<Product> withTag(List<Product> products, String tag, long cents) {
-        return Stream.concat(products.stream(), Stream.of(gear("utopia:"+tag,0,cents))).toList();
+    private static final Product AMBUSH_TAG=gear("utopia:looter_tag",0,TrophyPrices.BANDIT);
+    private static final List<Product> TROPHIES=List.of(AMBUSH_TAG,
+            gear("utopia:raider_tag",0,TrophyPrices.BANDIT), gear("utopia:north_tag",0,TrophyPrices.BANDIT),
+            gear("utopia:pier_guard_tag",0,TrophyPrices.PIER), gear("utopia:factory_guard_tag",0,TrophyPrices.FACTORY));
+    private static List<Product> withTags(List<Product> products) {
+        return Stream.concat(products.stream(), TROPHIES.stream()).toList();
     }
-    private static final List<Product> HILL_SALES = withTag(SELLABLE,"north_tag",800);
-    private static final List<Product> DOC_SALES = withTag(MEDICAL,"looter_tag",400);
-    private static final List<Product> MARKET_SALES = withTag(SELLABLE,"raider_tag",500);
-    private static final Product AMBUSH_TAG=gear("utopia:looter_tag",0,1500);
+    private static final List<Product> HILL_SALES = withTags(SELLABLE);
+    private static final List<Product> DOC_SALES = withTags(MEDICAL);
+    private static final List<Product> MARKET_SALES = withTags(SELLABLE);
     private static final Map<ResourceLocation,List<Product>> HILL_BY_ITEM=ShopReadIndex.ordered(HILL_SALES,Product::itemId);
     private static final Map<ResourceLocation,List<Product>> DOC_BY_ITEM=ShopReadIndex.ordered(DOC_SALES,Product::itemId);
     private static final Map<ResourceLocation,List<Product>> MARKET_BY_ITEM=ShopReadIndex.ordered(MARKET_SALES,Product::itemId);
@@ -334,7 +380,7 @@ final class ShopCatalog {
             case HILL -> Stream.concat(PRODUCTS.stream(), HILL_FOOD.stream());
             case MEDICAL -> MEDICAL.stream();
             case MARKET -> Stream.concat(Stream.concat(BLACK_MARKET.stream(), MARKET_FOOD.stream()),
-                    Stream.of(gear("utopia:trainer_token",5500,0)));
+                    Stream.of(TRAINER_TOKEN));
             case EDIK -> Stream.empty();
         };
         if (station==Shop.Station.HILL) stock=Stream.concat(stock,HILL_ADDITIONS.stream());
@@ -369,7 +415,8 @@ final class ShopCatalog {
     }
 
     static Quote quote(Shop.Station station, ItemStack stack) {
-        if (stack.isEmpty() || StoryRework.bound(stack) || HillContracts.bound(stack) || SupplyContracts.bound(stack) || com.makar.utopia.survival.Supplies.halfBar(stack)) return null;
+        if (stack.isEmpty() || StoryRework.bound(stack) || HillContracts.bound(stack) || SupplyContracts.bound(stack)
+                || UsedItems.bound(stack) || com.makar.utopia.survival.Supplies.halfBar(stack)) return null;
         if (ambushTag(station,stack)) return new Quote(AMBUSH_TAG.sellCents(),false,ShopMenu.Result.NONE);
         ResourceLocation item = ForgeRegistries.ITEMS.getKey(stack.getItem());
         for (Product product : accepted(station,item)) {
@@ -496,6 +543,7 @@ final class ShopCatalog {
 
     private static Product product(ShopMenu.Category category, String item, String variant, GunSetup setup,
                                    int quantity, long buy, long sell) {
-        return new Product(category, ResourceLocation.tryParse(item), variant, setup, quantity, buy, sell);
+        var price=TradeBalance.price(item,variant,buy,sell);
+        return new Product(category, ResourceLocation.tryParse(item), variant, setup, quantity, price.ask(), price.bid());
     }
 }

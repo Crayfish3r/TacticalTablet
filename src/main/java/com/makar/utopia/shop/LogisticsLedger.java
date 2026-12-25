@@ -69,6 +69,13 @@ final class LogisticsLedger {
         String p=key("import",station+"/");
         m.keySet().removeIf(k->k.startsWith(p));
     }
+
+    static boolean retire(Map<String,Long> orders,String sku) {
+        boolean changed=false;
+        for (String field:List.of("pending","due","import","reason","units","time"))
+            changed|=orders.remove(key(field,sku))!=null;
+        return changed;
+    }
     static void resetStock(Map<String,Long> orders,String station) {
         if (!STATIONS.contains(station)) throw new IllegalArgumentException("Invalid route");
         orders.remove(station);

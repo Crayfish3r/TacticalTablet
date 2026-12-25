@@ -87,7 +87,12 @@ public final class TrainingMenu extends AbstractContainerMenu {
         return List.of(new Drink("Энергетик",Supplies.ENERGY_DRINK.get(),SupplyPrices.trainerBid("energy_drink")),
                 new Drink("Monster Original",Supplies.MONSTER_ORIGINAL.get(),SupplyPrices.trainerBid("monster_original")),
                 new Drink("Monster White",Supplies.MONSTER_WHITE.get(),SupplyPrices.trainerBid("monster_white")),
-                new Drink("Monster VR45",Supplies.MONSTER_VR45.get(),SupplyPrices.trainerBid("monster_vr45")));
+                new Drink("Monster VR45",Supplies.MONSTER_VR45.get(),SupplyPrices.trainerBid("monster_vr45")),
+                new Drink("Жетон бандита",Utopia.LOOTER_TAG.get(),TrophyPrices.BANDIT),
+                new Drink("Жетон охраны Причала",Utopia.PIER_GUARD_TAG.get(),TrophyPrices.PIER),
+                new Drink("Жетон охраны Завода",Utopia.FACTORY_GUARD_TAG.get(),TrophyPrices.FACTORY),
+                new Drink("Жетон налётчика",Utopia.RAIDER_TAG.get(),TrophyPrices.BANDIT),
+                new Drink("Жетон ОПГ Север",Utopia.NORTH_TAG.get(),TrophyPrices.BANDIT));
     }
 
     private void start(String greeting) {
@@ -107,7 +112,7 @@ public final class TrainingMenu extends AbstractContainerMenu {
             if (TrainingProgress.learned(journal, skill)) learned |= 1 << skill.ordinal();
         }
         var stock = new ArrayList<TrainingSnapshot.Drink>();
-        for (var drink : drinks()) stock.add(new TrainingSnapshot.Drink(drink.name, drink.cents, count(drink.item)));
+        for (var drink : drinks()) stock.add(new TrainingSnapshot.Drink(drink.name, drink.cents, countSale(drink.item)));
         return new TrainingSnapshot(session, version, learned, supported, count(Utopia.TRAINER_TOKEN.get()),
                 PlayerWallet.balance(owner), count(QuestItem.ELECTRIC_FUSE.item()),
                 count(QuestItem.INDUSTRIAL_BATTERY.item()), stock, speech);
@@ -171,10 +176,29 @@ public final class TrainingMenu extends AbstractContainerMenu {
         reply(applied?"Вот это дело! Приём изучен.":"Приём сохранён. Перезайди, чтобы повторить синхронизацию с ParCool.");
     }
 
+    private int countSale(Item item) {
+        int count=0;
+        for (int slot=0;slot<Inventory.INVENTORY_SIZE;slot++) {
+            var stack=owner.getInventory().getItem(slot);
+            if (stack.is(item) && !UsedItems.bound(stack) && !StoryRework.bound(stack) && !HillContracts.bound(stack)) count+=stack.getCount();
+        }
+        return count;
+    }
+
+    private boolean removeSale(InventoryPlan plan,Item item) {
+        for (int slot=0;slot<Inventory.INVENTORY_SIZE;slot++) {
+            var stack=owner.getInventory().getItem(slot);
+            if (!stack.is(item) || UsedItems.bound(stack) || StoryRework.bound(stack) || HillContracts.bound(stack)) continue;
+            plan.set(slot,stack.copyWithCount(stack.getCount()-1));
+            return true;
+        }
+        return false;
+    }
+
     private void sell(Drink drink) {
         var plan=new InventoryPlan(owner.getInventory());
         long balance=PlayerWallet.balance(owner);
-        if (!remove(plan,drink.item,1)) { reply("Этой банки больше нет в сумке."); return; }
+        if (!removeSale(plan,drink.item)) { reply("Этого предмета больше нет в сумке."); return; }
         if (Long.MAX_VALUE-balance<drink.cents) { reply("Кошелёк переполнен."); return; }
         if (!PlayerWallet.commit(owner,plan.changes(),balance+drink.cents)) {
             reply("Не удалось сохранить сделку.");
@@ -182,7 +206,7 @@ public final class TrainingMenu extends AbstractContainerMenu {
         }
         owner.inventoryMenu.broadcastChanges();
         trainer.dealSound();
-        reply("Беру! "+Shop.dollars(drink.cents)+" за банку.");
+        reply("Беру! "+Shop.dollars(drink.cents)+" за штуку.");
     }
 
     private void exchange(Item item,int amount) {

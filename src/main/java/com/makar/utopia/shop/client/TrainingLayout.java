@@ -42,8 +42,8 @@ final class TrainingLayout {
         footer = BOTTOM + 14 + (stacked ? 394 : 0);
         height = footer + 58;
         double target = Math.max(.8, Math.min(physicalWidth / maximum, physicalHeight / height));
-        // Even in a very shallow window keep the largest dialog entirely within the viewport.
-        double pixels = Math.min(physicalHeight / 400, Math.min((physicalWidth - 12) / minimum, target * .968));
+        // Keep the expanded trade dialog entirely within the viewport.
+        double pixels = Math.min(physicalHeight / 620, Math.min((physicalWidth - 12) / minimum, target * .968));
         width = Math.min(maximum, (int)((physicalWidth - 12) / pixels));
         scale = (float)(pixels / guiScale);
         left = (guiWidth - width * scale) / 2;
@@ -104,7 +104,7 @@ final class TrainingLayout {
         int h = switch (type) {
             case LEARN -> 204;
             case EXCHANGE -> 268;
-            case DRINKS -> 356;
+            case DRINKS -> 356+44*(com.makar.utopia.shop.TrainingSnapshot.DRINK_COUNT-4);
         };
         return new Box((width - 460) / 2, scroll + (visible - h) / 2, 460, h);
     }

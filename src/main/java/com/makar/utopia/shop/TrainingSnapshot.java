@@ -9,7 +9,7 @@ import java.util.UUID;
 /** Packet 5. Skill bits and action numbers use the TrainingSkill order for this protocol. */
 public record TrainingSnapshot(UUID session, int revision, int learned, int supported, int tokens,
                                long balance, int fuses, int batteries, List<Drink> drinks, String quote) {
-    public static final int FUSES = 32, BATTERY = 33, SELL = 34, DRINK_COUNT = 4;
+    public static final int FUSES = 32, BATTERY = 33, SELL = 34, DRINK_COUNT = 9;
     private static final int MASK = (1 << TrainingSkill.values().length) - 1;
 
     public record Drink(String name, long price, int count) {

@@ -158,9 +158,11 @@ public final class RedZoneWaves {
         var run = active;
         var npc = event.getEntity();
         if (run == null || npc.level() != run.level) return;
-        for (Defence zone : run.zones.values()) {
+        for (var entry : run.zones.entrySet()) {
+            Defence zone=entry.getValue();
             if (!zone.defenders.contains(npc.getUUID()) || !TacticalNpcWorldApi.isOwnedBy(npc, zone.encounter)) continue;
-            BanditLoot.drop(event, zone.encounter, false);
+            if (!zone.defenders.remove(npc.getUUID())) return;
+            BanditLoot.drop(event,zone.encounter,entry.getKey()==MapDistrict.PIER?BanditLoot.Reward.PIER:BanditLoot.Reward.FACTORY);
             return;
         }
     }

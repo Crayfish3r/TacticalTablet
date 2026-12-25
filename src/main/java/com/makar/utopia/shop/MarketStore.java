@@ -173,6 +173,10 @@ final class MarketStore {
         archiveResolved(resolved,"catalog04");
     }
 
+    void archiveBeforeEconomy(Ledger resolved) throws IOException {
+        archiveResolved(resolved,"economy-overhaul");
+    }
+
     Path archiveBeforeWipe(Ledger resolved) throws IOException {
         if (!PlayerWallet.jsonActive()) {
             require(unmirrored==null && Files.size(head)==64);

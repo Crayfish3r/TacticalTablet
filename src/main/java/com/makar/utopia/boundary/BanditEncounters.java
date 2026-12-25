@@ -206,7 +206,8 @@ public final class BanditEncounters {
         var run = active;
         if (run == null || npc.level() != run.level || !run.bandits.containsKey(npc.getUUID())
                 || !TacticalNpcWorldApi.isOwnedBy(npc, run.encounter)) return;
-        BanditLoot.drop(event, run.encounter, true);
+        if (run.bandits.remove(npc.getUUID())==null) return;
+        BanditLoot.drop(event, run.encounter, BanditLoot.Reward.BANDIT);
     }
 
     @SubscribeEvent

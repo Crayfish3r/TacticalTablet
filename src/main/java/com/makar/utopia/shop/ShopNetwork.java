@@ -19,8 +19,8 @@ import java.util.List;
 import java.util.UUID;
 
 public final class ShopNetwork {
-    // 14 appends batch sale request/reply. IDs 0..5 and existing ordinals stay unchanged.
-    private static final String VERSION = "14";
+    // 15 expands TrainingSnapshot offers; existing packet IDs and original action indices stay unchanged.
+    private static final String VERSION = "15";
     public static final int REFUGEE_RADIO_REVISION = 5401;
     public static final int STORY_RADIO_REVISION = 5503;
     public static final int REFUGEE_RADIO_SHOWN = -10;

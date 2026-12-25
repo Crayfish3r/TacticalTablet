@@ -98,6 +98,16 @@ final class CrateOpeningLoot {
             Contracts.markFound(bonus);
             ejectStack(level,pos,facing,random,bonus);
         }
+        // Independent rolls preserve the existing crate reward table and optional-mod behavior.
+        if (random.nextInt(100)<35) extraLight(level,pos,facing,random,"flashlightmod:battery");
+        if (random.nextInt(100)<10) extraLight(level,pos,facing,random,"flashieratmosphere:old_flashlight");
+    }
+
+    private static void extraLight(ServerLevel level,BlockPos pos,Direction facing,RandomSource random,String id) {
+        var item=stack(ResourceLocation.tryParse(id),1);
+        if (item.isEmpty()) return;
+        Contracts.markFound(item);
+        ejectStack(level,pos,facing,random,item);
     }
 
     static List<ItemStack> roll(ServerLevel level, BlockPos pos, RandomSource random) {

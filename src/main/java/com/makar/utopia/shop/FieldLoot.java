@@ -32,6 +32,12 @@ public final class FieldLoot {
                     var item=ItemStack.of(tag);
                     if (!item.isEmpty()) pool.add(item);
                 }
+                if (key.equals("rare")) {
+                    for (String id:TradeBalance.LOOT_ONLY.stream().sorted().toList()) {
+                        var item=ForgeRegistries.ITEMS.getValue(ResourceLocation.tryParse(id));
+                        if (item!=null && item!=net.minecraft.world.item.Items.AIR) pool.add(new ItemStack(item));
+                    }
+                }
                 pools.put(key,pool);
             }
         } catch (Exception ex) { throw new IllegalStateException("Invalid field-stock.json",ex); }
@@ -66,7 +72,13 @@ public final class FieldLoot {
     public static List<ItemStack> roll(RandomSource random,boolean limited) {
         var rewards=new ArrayList<ItemStack>();
         var pool=pools.get("field");
-        var rare=pools.get("rare");
+        var rare=new ArrayList<>(pools.get("rare"));
+        // Rare weapons remain obtainable without using respawning NPCs as shops.
+        for (var product:ShopCatalog.accepted(Shop.Station.HILL)) {
+            if (!Set.of("tacz:aa12","tacz:m16a4").contains(product.variant())) continue;
+            var stack=product.newStack();
+            if (!stack.isEmpty()) rare.add(stack);
+        }
         if (!rare.isEmpty() && random.nextInt(100)<(limited?7:3)) pool=rare;
         if (!pool.isEmpty()) rewards.add(pool.get(random.nextInt(pool.size())).copy());
         else rewards.add(new ItemStack(Supplies.IRP.get()));
@@ -79,8 +91,15 @@ public final class FieldLoot {
             var food=Supplies.loot(random,SupplyRules.Source.LIMITED);
             if (!food.isEmpty()) rewards.add(food);
             if (random.nextInt(5)==0) rewards.add(new ItemStack(Utopia.TRAINER_TOKEN.get()));
+            if (random.nextInt(100)<35) optional(rewards,"flashlightmod:battery");
+            if (random.nextInt(100)<10) optional(rewards,"flashieratmosphere:old_flashlight");
         }
         rewards.forEach(Contracts::markFound);
         return rewards;
+    }
+
+    private static void optional(List<ItemStack> rewards,String id) {
+        var item=ForgeRegistries.ITEMS.getValue(ResourceLocation.tryParse(id));
+        if (item!=null && item!=net.minecraft.world.item.Items.AIR) rewards.add(new ItemStack(item));
     }
 }

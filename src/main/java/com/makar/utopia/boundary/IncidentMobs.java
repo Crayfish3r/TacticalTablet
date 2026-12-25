@@ -44,17 +44,14 @@ final class IncidentMobs {
     }
 
     void reward(LivingDropsEvent event,UUID id,IncidentSite site) {
-        if (site.shipment()) {
-            BanditLoot.drop(event,id,true,site.drop());
-            return;
-        }
-        var tag=switch (site.owner()) {
+        event.getDrops().clear();
+        var tag=site.shipment()?Utopia.LOOTER_TAG:switch (site.owner()) {
             case "HILL" -> Utopia.NORTH_TAG;
             case "MARKET" -> Utopia.RAIDER_TAG;
             default -> Utopia.LOOTER_TAG;
         };
         BanditLoot.add(event,new ItemStack(tag.get()));
-        BanditLoot.drop(event,id,false,site.drop());
+        BanditLoot.extras(event,id,BanditLoot.Reward.BANDIT,site.drop());
     }
 
     private static boolean range(ServerLevel level,IncidentSite site,double x,double z) {

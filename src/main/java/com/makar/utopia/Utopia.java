@@ -63,6 +63,8 @@ public final class Utopia {
     public static final RegistryObject<Item> TRAINER_TOKEN = ITEMS.register("trainer_token", () -> new Item(new Item.Properties()));
     public static final RegistryObject<Item> NORTH_TAG = ITEMS.register("north_tag", () -> new Item(new Item.Properties()));
     public static final RegistryObject<Item> LOOTER_TAG = ITEMS.register("looter_tag", () -> new Item(new Item.Properties()));
+    public static final RegistryObject<Item> PIER_GUARD_TAG = ITEMS.register("pier_guard_tag", () -> new Item(new Item.Properties()));
+    public static final RegistryObject<Item> FACTORY_GUARD_TAG = ITEMS.register("factory_guard_tag", () -> new Item(new Item.Properties()));
     public static final RegistryObject<Item> CANNABIS = ITEMS.register("cannabis", () -> new Item(new Item.Properties()));
     public static final RegistryObject<Item> DOG_TAG = ITEMS.register("player_dog_tag", PlayerDeathLoot.DogTag::new);
     public static final RegistryObject<Item> CONTRACT_CARGO = ITEMS.register("contract_cargo",

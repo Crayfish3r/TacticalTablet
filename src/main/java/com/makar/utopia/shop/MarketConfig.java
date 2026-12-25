@@ -84,7 +84,7 @@ final class MarketConfig {
     }
     void validateKeys(Set<String> keys) {
         for (String key:overrides.keySet()) if (!keys.contains(key)) {
-            if (Market.historicalPowder(key)) Utopia.LOGGER.info("Inactive buyback-only stock override retained: {}",key);
+            if (Market.historicalBuyback(key)) Utopia.LOGGER.info("Inactive buyback-only stock override retained: {}",key);
             else throw new IllegalArgumentException("Unknown stock key: "+key);
         }
     }

@@ -119,10 +119,7 @@ public final class HospitalBandits {
         token.getOrCreateTag().putUUID(TOKEN,id);
         token.setHoverName(Component.literal("Жетон бандита"));
         BanditLoot.add(event,token);
-        TacticalNpcWorldApi.equippedWeapon(npc,id).ifPresent(snapshot->{
-            var ammo=AmmoItemBuilder.create().setId(snapshot.ammoId()).build();
-            if (!ammo.isEmpty()) BanditLoot.add(event,ammo.copyWithCount(Math.min(ammo.getMaxStackSize(),npc.getRandom().nextIntBetweenInclusive(3,6))));
-        });
+        BanditLoot.extras(event,id,BanditLoot.Reward.BANDIT,100);
     }
     @SubscribeEvent public static void stop(ServerStoppingEvent event) { remove(); }
 }

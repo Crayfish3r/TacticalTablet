@@ -93,6 +93,7 @@ public final class AmbulanceBandit {
         token.getOrCreateTag().putUUID(AmbulanceQuest.BANDIT_TAG,id);
         token.setHoverName(Component.literal("Жетон бандита"));
         BanditLoot.add(event,token);
+        BanditLoot.extras(event,id,BanditLoot.Reward.BANDIT,100);
     }
 
     @SubscribeEvent public static void tick(TickEvent.LevelTickEvent event) {

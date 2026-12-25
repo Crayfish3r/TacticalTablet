@@ -17,7 +17,9 @@ public final class FracturePointKevlar {
     private static final Map<ResourceLocation,Spec> PLATES=Map.of(
             ITEM,new Spec("soft_kevlar","level_iiia"),
             ResourceLocation.fromNamespaceAndPath("packengine","fracturepoint_polyethylene_plate_level_iii"),new Spec("polyethylene","level_iii"),
-            ResourceLocation.fromNamespaceAndPath("packengine","fracturepoint_ceramic_plate_level_iv"),new Spec("ceramic","level_iv"));
+            ResourceLocation.fromNamespaceAndPath("packengine","fracturepoint_ceramic_plate_level_iv"),new Spec("ceramic","level_iv"),
+            ResourceLocation.fromNamespaceAndPath("packengine","fracturepoint_steel_plate_level_iii"),new Spec(null,"level_iii"),
+            ResourceLocation.fromNamespaceAndPath("packengine","fracturepoint_composite_plate_level_iv"),new Spec(null,"level_iv"));
 
     public static boolean plate(ResourceLocation id) { return id!=null && PLATES.containsKey(id); }
 
@@ -45,7 +47,8 @@ public final class FracturePointKevlar {
             if (action==null) return 0;
             var spec=PLATES.get(id);
             var material=(ResourceLocation)api.material.invoke(action);
-            if (!("fracturepoint:"+spec.material).equals(material.toString())
+            if (material==null || !material.getNamespace().equals("fracturepoint")
+                    || spec.material!=null && !("fracturepoint:"+spec.material).equals(material.toString())
                     || !("fracturepoint:"+spec.tier).equals(api.tier.invoke(action).toString())) return 0;
             var definition=api.lookup.invoke(null,material);
             if (definition==null) return 0;

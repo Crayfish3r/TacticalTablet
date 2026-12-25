@@ -92,6 +92,7 @@ final class MarketRules {
 
     static int opening(Policy rule,String name,String category,int bundle) {
         if (rule.orders()>=2 || uncommon(name)) return 0;
+        if (Set.of("battery","old_flashlight").contains(name)) return rule.normal();
         int packs=rule.normal()/bundle;
         boolean essential=category.equals("FOOD") || category.equals("AMMO") || rule.passive() || MEDICAL.contains(name);
         if (packs<3 && !essential) return 0;
@@ -101,6 +102,21 @@ final class MarketRules {
 
     static Policy policy(String owner,String category,String name,int unit) {
         boolean ammo=category.equals("AMMO");
+        // Frequently imported essentials, limited professional lighting, and stronger progression gates.
+        if (name.equals("battery")) return new Policy(unit*12,unit*3,0,true);
+        if (name.equals("old_flashlight")) return new Policy(unit*6,unit,0,true);
+        if (name.equals("signal_flashlight")) return new Policy(unit*3,unit,0,false);
+        if (Set.of("tactical_flashlight","engineering_flashlight","search_flashlight").contains(name))
+            return new Policy(unit,unit,4,false);
+        if (Set.of("357mag","50ae","9mm","12g","22wmr","762x25").contains(name))
+            return new Policy(unit*6,unit,0,false);
+        if (Set.of("338","50bmg","500mag").contains(name)) return new Policy(unit*2,unit,2,false);
+        if (Set.of("ak47","ak74m","m4a1","scar_l","aug","fn_fal","svd","rpk").contains(name))
+            return new Policy(unit,unit,2,false);
+        if (Set.of("ai_awp","mrad","m95","hm50b","pkm","m249","fn_evolys","scope_reap_ir",
+                "thermal_goggles","thermal_white_goggles").contains(name)) return new Policy(unit,unit,4,false);
+        if (Set.of("db_short","db_long","glock_17","taurus943","uzi").contains(name))
+            return new Policy(unit*4,unit,0,false);
         if (COMMON.contains(name)) return new Policy(unit*(ammo?5:4),unit,0,false);
         if (UNCOMMON.contains(name)) return new Policy(unit*(ammo?2:1),unit,0,false);
         if (ORDER_TWO.contains(name)) return new Policy(unit*(ammo?2:1),unit,2,false);
