@@ -46,8 +46,7 @@ final class Stage02TransactionImages {
         for(var e:changes.entrySet()) {
             if(e.getKey()==null||e.getKey()<0||e.getKey()>=player.getInventory().getContainerSize()||e.getValue()==null)
                 throw new IOException("Invalid planned inventory slot");
-            ItemStack copy=e.getValue().copy();
-            if(!copy.save(new CompoundTag()).equals(e.getValue().save(new CompoundTag()))) throw new IOException("Lossy planned item copy");
+            ItemStack copy=com.makar.utopia.inventory.InventoryPlan.freezeStack(e.getValue());
             frozen.put(e.getKey(),copy);
             originals.put(e.getKey(),player.getInventory().getItem(e.getKey()).save(new CompoundTag()));
         }

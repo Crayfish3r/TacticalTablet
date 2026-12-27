@@ -16,7 +16,20 @@ public final class InventoryPlan {
     }
 
     public void set(int slot, ItemStack stack) {
-        changes.put(slot, stack);
+        changes.put(slot, stack.isEmpty() ? ItemStack.EMPTY : stack);
+    }
+
+    /** Canonicalize a removed stack before freezing a transaction candidate.
+     * A zero-count stack can retain tags/capabilities although copy() returns EMPTY.
+     * The inventory image omits empty slots, so their residual NBT is not item data.
+     * Nonempty stacks must still survive the original strict NBT copy check. */
+    public static ItemStack freezeStack(ItemStack stack) throws java.io.IOException {
+        if (stack.isEmpty()) return ItemStack.EMPTY;
+        var before = stack.save(new net.minecraft.nbt.CompoundTag());
+        var copy = stack.copy();
+        if (copy.isEmpty() || !copy.save(new net.minecraft.nbt.CompoundTag()).equals(before))
+            throw new java.io.IOException("Lossy item copy");
+        return copy;
     }
 
     public boolean add(ItemStack item) {

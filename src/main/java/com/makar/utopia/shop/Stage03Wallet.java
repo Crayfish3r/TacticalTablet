@@ -110,7 +110,9 @@ final class Stage03Wallet {
         var frozen=new HashMap<Integer,ItemStack>();var originals=new HashMap<Integer,CompoundTag>();
         for(var e:changes.entrySet()){
             if(e.getKey()==null||e.getKey()<0||e.getKey()>=p.getInventory().getContainerSize()||e.getValue()==null)throw new IOException("Invalid planned slot");
-            var copy=e.getValue().copy();if(!copy.save(new CompoundTag()).equals(e.getValue().save(new CompoundTag())))throw new IOException("Lossy item copy");frozen.put(e.getKey(),copy);originals.put(e.getKey(),p.getInventory().getItem(e.getKey()).save(new CompoundTag()));
+            var copy=com.makar.utopia.inventory.InventoryPlan.freezeStack(e.getValue());
+            frozen.put(e.getKey(),copy);
+            originals.put(e.getKey(),p.getInventory().getItem(e.getKey()).save(new CompoundTag()));
         }
         var image=Stage02InventoryImage.build(p,session.nickname(),txn,frozen);
         var result=backend.commit(session,txn,image.priorReceipt(),expected,next,image.image(),globals,()->{
