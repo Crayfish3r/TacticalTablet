@@ -84,10 +84,10 @@ public final class TrainingMenu extends AbstractContainerMenu {
     }
 
     private static List<Drink> drinks() {
-        return List.of(new Drink("Энергетик",Supplies.ENERGY_DRINK.get(),SupplyPrices.trainerBid("energy_drink")),
-                new Drink("Monster Original",Supplies.MONSTER_ORIGINAL.get(),SupplyPrices.trainerBid("monster_original")),
-                new Drink("Monster White",Supplies.MONSTER_WHITE.get(),SupplyPrices.trainerBid("monster_white")),
-                new Drink("Monster VR45",Supplies.MONSTER_VR45.get(),SupplyPrices.trainerBid("monster_vr45")),
+        return List.of(new Drink("Энергетик",Supplies.ENERGY_DRINK.get(),PriceGuard.trainer("energy_drink",SupplyPrices.trainerBid("energy_drink"))),
+                new Drink("Monster Original",Supplies.MONSTER_ORIGINAL.get(),PriceGuard.trainer("monster_original",SupplyPrices.trainerBid("monster_original"))),
+                new Drink("Monster White",Supplies.MONSTER_WHITE.get(),PriceGuard.trainer("monster_white",SupplyPrices.trainerBid("monster_white"))),
+                new Drink("Monster VR45",Supplies.MONSTER_VR45.get(),PriceGuard.trainer("monster_vr45",SupplyPrices.trainerBid("monster_vr45"))),
                 new Drink("Жетон бандита",Utopia.LOOTER_TAG.get(),TrophyPrices.BANDIT),
                 new Drink("Жетон охраны Причала",Utopia.PIER_GUARD_TAG.get(),TrophyPrices.PIER),
                 new Drink("Жетон охраны Завода",Utopia.FACTORY_GUARD_TAG.get(),TrophyPrices.FACTORY),
@@ -180,7 +180,7 @@ public final class TrainingMenu extends AbstractContainerMenu {
         int count=0;
         for (int slot=0;slot<Inventory.INVENTORY_SIZE;slot++) {
             var stack=owner.getInventory().getItem(slot);
-            if (stack.is(item) && !UsedItems.bound(stack) && !StoryRework.bound(stack) && !HillContracts.bound(stack)) count+=stack.getCount();
+            if (stack.is(item) && !Supplies.starter(stack) && !UsedItems.bound(stack) && !StoryRework.bound(stack) && !HillContracts.bound(stack)) count+=stack.getCount();
         }
         return count;
     }
@@ -188,7 +188,7 @@ public final class TrainingMenu extends AbstractContainerMenu {
     private boolean removeSale(InventoryPlan plan,Item item) {
         for (int slot=0;slot<Inventory.INVENTORY_SIZE;slot++) {
             var stack=owner.getInventory().getItem(slot);
-            if (!stack.is(item) || UsedItems.bound(stack) || StoryRework.bound(stack) || HillContracts.bound(stack)) continue;
+            if (!stack.is(item) || Supplies.starter(stack) || UsedItems.bound(stack) || StoryRework.bound(stack) || HillContracts.bound(stack)) continue;
             plan.set(slot,stack.copyWithCount(stack.getCount()-1));
             return true;
         }
@@ -196,11 +196,14 @@ public final class TrainingMenu extends AbstractContainerMenu {
     }
 
     private void sell(Drink drink) {
+        if (drink.cents<=0) { reply("Сейчас этот товар не выкупаю."); return; }
         var plan=new InventoryPlan(owner.getInventory());
         long balance=PlayerWallet.balance(owner);
         if (!removeSale(plan,drink.item)) { reply("Этого предмета больше нет в сумке."); return; }
         if (Long.MAX_VALUE-balance<drink.cents) { reply("Кошелёк переполнен."); return; }
-        if (!PlayerWallet.commit(owner,plan.changes(),balance+drink.cents)) {
+        String source=TrophyPrices.IDS.contains(net.minecraftforge.registries.ForgeRegistries.ITEMS.getKey(drink.item).getPath())
+                ?"trophy":"trainer";
+        if (!Market.commitRedemption(owner,plan.changes(),balance+drink.cents,source).ok()) {
             reply("Не удалось сохранить сделку.");
             return;
         }

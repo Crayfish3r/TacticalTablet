@@ -101,22 +101,31 @@ public final class Market {
                 var item=ShopCatalog.match(station,stack);
                 var quote=ShopCatalog.quote(station,stack);
                 if (item==null || !key(station,item).equals(lot.sku()) || quote==null || quote.restriction()!=ShopMenu.Result.NONE) continue;
+                var parts=ShopCatalog.pricedAttachments(item,stack);
+                if (parts==null) continue;
+                long attachmentAsk=0, attachmentBid=0;
+                for (var part:parts) {
+                    attachmentAsk=Math.addExact(attachmentAsk,PriceGuard.attachmentAsk(part));
+                    attachmentBid=Math.addExact(attachmentBid,PriceGuard.maxBid(part));
+                }
                 int shelf=quantity(state,station,item,now),total=owned(state,station,item,now);
                 long price=Long.MAX_VALUE;
                 ShopCatalog.Product selected=null;
                 for (var product:offers) if (permitted(station,product,special)) {
                     long ask=EconomyMath.ask(product.buyCents(),total,policy(station,product).normal(),ContractBook.discount(reputation),config.rates);
                     long cost=(ask*lot.units()+product.quantity()-1)/product.quantity();
-                    // The original damage-adjusted buyback is a condition proxy, not a repair.
+                    // Condition discounts only the base item, not separately valued attachments.
                     if (item.sellCents()>0 && quote.cents()<item.sellCents())
                         cost=Math.max(1,cost*quote.cents()/item.sellCents());
+                    cost=Math.addExact(cost,Math.multiplyExact(attachmentAsk,lot.units()));
                     if (cost<price) { price=cost; selected=product; }
                 }
                 if (selected==null) continue;
-                // Same-store resale after withdrawal cannot pay more than the used purchase price.
-                long refund=0;
-                int largest=largestPack(offers),normal=policy(station,item).normal();
-                for (int i=0;i<lot.units();i++) refund=Math.addExact(refund,marginal(quote.cents(),total-lot.units()+i,normal,offers,largest));
+                // Floor also protects cross-trader and disassembly liquidation at maximum bid.
+                long ammo=item.category()==ShopMenu.Category.WEAPONS?PriceGuard.ammoLiquidationBound(stack):0;
+                long baseRefund=item.category()==ShopMenu.Category.WEAPONS?PriceGuard.maxBid(item)
+                        :Math.min(PriceGuard.maxBid(item),EconomyMath.bid(quote.cents(),0,1,config.rates));
+                long refund=Math.multiplyExact(Math.addExact(Math.addExact(baseRefund,attachmentBid),ammo),lot.units());
                 long floor=UsedStock.minimumPrice(refund,config.rates.spread());
                 result.add(new UsedOffer(entry.getKey(),lot,selected,Math.max(1,Math.max(price,floor)),shelf));
             }
@@ -204,6 +213,7 @@ public final class Market {
             if (capacity<largest || rule.normal()<largest) throw new IllegalArgumentException("Stock norm/capacity below purchase bundle: "+k);
             policies.put(k,rule); capacities.put(k,capacity);
         }
+        PriceGuard.rebuild(catalogs,config.rates,config.resaleMarkup);
     }
     private static MarketStore store;
     private static boolean committing;
@@ -426,7 +436,7 @@ public final class Market {
                     continue;
                 }
                 var item=offers.get(0);
-                boolean recycle;
+                boolean recycle, pair;
                 try {
                     var stack=UsedItems.forPurchase(entry.getKey(),lot);
                     var match=ShopCatalog.match(station,stack);
@@ -439,12 +449,13 @@ public final class Market {
                     }
                     if (UsedItems.requiresLot(stack,offers)) continue;
                     recycle=TradeCondition.recycleOnly(item,stack);
+                    pair=TradeCondition.pairIntake(item,stack);
                 } catch (RuntimeException unavailable) {
                     Utopia.LOGGER.warn("Retained incompatible paid lot {} {} for review",entry.getKey(),sku,unavailable);
                     continue;
                 }
                 // Retire used-up stock. Ready and intake quantities must fall with the exact lot.
-                int removed=recycle?lot.units():item.paired()
+                int removed=recycle?lot.units():pair
                         ?lot.units()-PlateStock.recycle(ledger.orders,sku,lot.units()):0;
                 if (removed>0) {
                     if (ready) ledger.goods.put(sku,at(ledger.goods.get(sku).count()-removed,now));
@@ -694,10 +705,8 @@ public final class Market {
             int shelf=quantity(state,station,item,now), normal=policy(station,item).normal(), cap=capacity(station,item);
             if (price.resale() && shelf==0 && price.pending()==0) continue;
             var sample=item.newStack();
-            var quote=ShopCatalog.quote(station,sample);
-            int owned=owned(state,station,item,now);
-            long bid=quote!=null && quote.restriction()==ShopMenu.Result.NONE && quote.cents()>0 && (owned<cap || item.paired() && owned==cap && PlateStock.remainder(state.orders,k)==1)
-                    ?marginal(quote.cents(),owned,normal,offersByKey.get(k)):0;
+            var sale=sale(state,station,sample,now);
+            long bid=sale!=null && sale.quote().restriction()==ShopMenu.Result.NONE?sale.quote().cents():0;
             // Retained paired lots are quarantined. Never advertise them as purchasable.
             if (item.paired()) shelf=price.units();
             String label=item.variant().isEmpty()?sample.getItem().getDescriptionId():name(item);
@@ -721,7 +730,7 @@ public final class Market {
         long ready=state.used.values().stream().filter(UsedStock.Lot::ready).count();
         long pending=0;
         for (String k:offersByKey.keySet()) pending+=LogisticsLedger.pending(state.orders,k);
-        return "SKU: "+offersByKey.size()+"; on intake: "+pending+"; exact lots: "+state.used.size()+" (ready "+ready+"); invariants OK";
+        return "SKU: "+offersByKey.size()+"; on intake: "+pending+"; exact lots: "+state.used.size()+" (ready "+ready+"); invariants OK; Economy Polish flows (cents): "+InfoStats.flows(state.orders);
     }
 
     static boolean tag(ShopCatalog.Product p) {
@@ -832,7 +841,7 @@ public final class Market {
         int normal=stocked?policy(t,item).normal():0;
         int cap=stocked?capacity(t,item):0;
         int count=Math.min(64,stack.getCount());
-        boolean plate=stocked && item.paired();
+        boolean plate=stocked && TradeCondition.pairIntake(item,stack);
         int tail=plate?PlateStock.remainder(ledger.orders,key(t,item)):0;
         if (stocked) count=Math.min(count,plate?PlateStock.room(n,cap,tail):EconomyMath.room(n,cap));
         var restriction=q.restriction();
@@ -846,8 +855,16 @@ public final class Market {
         var totals=new ArrayList<Long>();
         long total=0, first=0;
         int largest=restriction==ShopMenu.Result.NONE && count>0 && stocked?largestPack(offers):0;
+        long partsBid=0;
+        if (restriction==ShopMenu.Result.NONE && item!=null) {
+            var parts=ShopCatalog.pricedAttachments(item,stack);
+            if (parts==null) restriction=ShopMenu.Result.REMOVE_ATTACHMENTS;
+            else for (var part:parts) partsBid=Math.addExact(partsBid,PriceGuard.attachmentBid(part));
+        }
         if (restriction==ShopMenu.Result.NONE) for (int i=0;i<count;i++) {
             long unit=stocked?marginal(q.cents(),n+(plate?PlateStock.extra(i,tail):i),normal,offers,largest):q.cents();
+            if (item!=null && !tag(item)) unit=PriceGuard.limit(item,unit);
+            unit=Math.addExact(unit,partsBid);
             if (unit<=0) break;
             if (i==0) first=unit;
             total=Math.addExact(total,unit);
@@ -934,14 +951,21 @@ public final class Market {
 
     static Result commit(ServerPlayer p, Map<Integer,ItemStack> changes,long balance,CompoundTag journal,
                          Change trade,List<Shop.Station> missed,Shop.Station delivery) {
-        return guarded(p,()->apply(p,changes,balance,journal,trade,missed,delivery));
+        return guarded(p,()->apply(p,changes,balance,journal,trade,missed,delivery,null));
+    }
+    static Result commitRedemption(ServerPlayer p,Map<Integer,ItemStack> changes,long balance,String source) {
+        if (!source.equals("trophy") && !source.equals("trainer")) return Result.INVALID_DATA;
+        return guarded(p,()->apply(p,changes,balance,null,null,List.of(),null,source));
     }
 
     static Result commitBatch(ServerPlayer p,BatchSale.Plan plan) {
         return guarded(p,()->{
             if (state!=plan.draft().base || !plan.current(p)) return Result.CONFLICT;
+            long commodities=0;
+            for (var total:plan.totals().values()) commodities=Math.addExact(commodities,total.cents());
+            long trophies=plan.quote().payment()-commodities;
             return finish(p,plan.inventory().changes(),plan.balance(),plan.journal(),null,List.of(),null,
-                    plan.draft().candidate,plan.now(),true,plan.totals());
+                    plan.draft().candidate,plan.now(),true,plan.totals(),"trophy",trophies);
         });
     }
 
@@ -999,7 +1023,7 @@ public final class Market {
             if (trade.units>0) {
                 if (trade.source==null || trade.units>trade.source.getCount()) return Result.CONFLICT;
                 int incoming=trade.units;
-                if (plate) {
+                if (TradeCondition.pairIntake(trade.product,trade.source)) {
                     var price=sale(next,trade.owner,trade.source,now);
                     if (price==null || price.quote().restriction()!=ShopMenu.Result.NONE
                             || trade.units>price.totals().size() || trade.payment!=price.totals().get(trade.units-1)
@@ -1048,7 +1072,7 @@ public final class Market {
     }
 
     private static Result apply(ServerPlayer p, Map<Integer,ItemStack> changes,long balance,CompoundTag journal,
-                                 Change trade,List<Shop.Station> missed,Shop.Station delivery) {
+                                 Change trade,List<Shop.Station> missed,Shop.Station delivery,String cashSource) {
         var before=PlayerWallet.journal(p);
         if (balance<0) return Result.BALANCE_LIMIT;
         long beforeBalance=PlayerWallet.balance(p);
@@ -1065,12 +1089,14 @@ public final class Market {
             if (!TrustStory.progress(journal,TrustStory.Goal.TRADE,trade.owner.name()))
                 TrustStory.work(journal,false,System.currentTimeMillis());
         }
-        return finish(p,changes,balance,journal,trade,missed,delivery,next,now,modified,Map.of());
+        long redemption=cashSource==null?0:balance-beforeBalance;
+        if (redemption<0) return Result.INVALID_DATA;
+        return finish(p,changes,balance,journal,trade,missed,delivery,next,now,modified,Map.of(),cashSource,redemption);
     }
 
     private static Result finish(ServerPlayer p,Map<Integer,ItemStack> changes,long balance,CompoundTag journal,
                                  Change trade,List<Shop.Station> missed,Shop.Station delivery,Ledger next,long now,
-                                 boolean modified,Map<String,BatchSale.Total> totals) {
+                                 boolean modified,Map<String,BatchSale.Total> totals,String cashSource,long redemption) {
         var before=PlayerWallet.journal(p);
         long beforeBalance=PlayerWallet.balance(p);
         if (journal!=null) {
@@ -1169,12 +1195,24 @@ public final class Market {
         if (!modified) return PlayerWallet.jsonActive()?NamedPlayerTransactions.commit(p,changes,balance,journal,store,null,unused->{}):PlayerWallet.persist(p,changes,balance,journal,null);
         // Record only in the candidate ledger. Recovery selects it iff the wallet save commits.
         InfoStats.cash(next.orders,beforeBalance,balance,now);
+        long accounted=0;
         for (var entry:totals.entrySet()) {
             var total=entry.getValue();
             InfoStats.trade(next.orders,total.station().name(),entry.getKey(),total.units(),total.cents(),now);
+            InfoStats.flow(next.orders,"shop_sell",total.cents(),now);
+            accounted=Math.addExact(accounted,total.cents());
         }
-        if (trade!=null && trade.payment>=0)
+        if (trade!=null && trade.payment>=0) {
             InfoStats.trade(next.orders,trade.owner.name(),key(trade.owner,trade.product),trade.units,trade.payment,now);
+            InfoStats.flow(next.orders,trade.units<0?"shop_buy":"shop_sell",trade.payment,now);
+            accounted=Math.addExact(accounted,trade.units<0?-trade.payment:trade.payment);
+        }
+        if (redemption>0) {
+            InfoStats.flow(next.orders,cashSource,redemption,now);
+            accounted=Math.addExact(accounted,redemption);
+        }
+        long remainder=Math.subtractExact(balance-beforeBalance,accounted);
+        if (remainder!=0) InfoStats.flow(next.orders,remainder>0?"other_in":"other_out",Math.abs(remainder),now);
         if(PlayerWallet.jsonActive()){
             var candidate=next;
             try{validateLogistics(candidate);}catch(RuntimeException ex){return Result.INVALID_DATA;}
@@ -1216,7 +1254,7 @@ public final class Market {
         state=null;
         store=null;
         products.clear(); catalogs.clear(); specialOnly.clear(); offersByKey.clear(); resaleKeys.clear();
-        policies.clear(); capacities.clear(); config=null; logistics=null; UsedItems.clear();
+        policies.clear(); capacities.clear(); config=null; logistics=null; UsedItems.clear(); PriceGuard.clear();
         nextInfoAt=Long.MAX_VALUE; infoCache.clear(); infoCacheState=null;
         nextLogisticsAt=Long.MAX_VALUE; retryLogisticsAt=0;
     }

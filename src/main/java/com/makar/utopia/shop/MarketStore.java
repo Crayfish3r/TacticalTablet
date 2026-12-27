@@ -123,6 +123,11 @@ final class MarketStore {
         var record = JSON.fromJson(root,Prepared.class);
         boolean trade = record.player()!=null;
         require(trade == (record.token()!=null) && trade == (record.previous()!=null));
+        // Only the exact named clean-start checkpoint may have no catalogue yet.
+        // Market.start creates the normal opening stock from the live configured catalogue.
+        if(named&&!trade&&!migrate&&!secondaryMigration&&tokens.isEmpty()
+                &&new Ledger(Map.of(),Map.of(com.makar.utopia.persistence.player.FreshNamedWorld.BOOTSTRAP_KEY,1L),0).equals(record.next())
+                &&JSON.toJsonTree(record).equals(root))return null;
         validate(record.next(),root.getAsJsonObject("next"));
         if (trade) validate(record.previous(),root.getAsJsonObject("previous"));
         // Reject coercions, unexpected fields and missing primitives which Gson silently defaults.

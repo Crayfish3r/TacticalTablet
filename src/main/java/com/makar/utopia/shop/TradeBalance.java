@@ -74,6 +74,8 @@ final class TradeBalance {
             Map.entry("sight_pk06_pistol", new Price(1000, 400)),
             Map.entry("sight_rmr_dot", new Price(1600, 600)),
             Map.entry("sight_fastfire_pistol", new Price(1200, 500)),
+            Map.entry("sight_fastfire_rifle", new Price(1800, 700)),
+            Map.entry("muzzle_brake_cyclone_d2", new Price(2400, 1000)),
             Map.entry("sight_deltapoint_rifle", new Price(2000, 800)),
             Map.entry("sight_1p87", new Price(2800, 1100)),
             Map.entry("sight_deltapoint_pistol", new Price(1400, 600)),

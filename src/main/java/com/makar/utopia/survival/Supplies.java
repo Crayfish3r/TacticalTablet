@@ -65,13 +65,21 @@ public final class Supplies {
         return stack.getItem() instanceof Drink || stack.getItem() instanceof Ration;
     }
 
+    private static final String STARTER="UtopiaRespawnSupply";
+    public static boolean starter(ItemStack stack) {
+        return stack.hasTag() && stack.getTag().getBoolean(STARTER);
+    }
+    private static ItemStack starterStack(ItemStack stack) {
+        stack.getOrCreateTag().putBoolean(STARTER,true);
+        return stack;
+    }
     public static void grantRespawnKit(ServerPlayer player) {
         var inventory = player.getInventory();
-        inventory.placeItemBackInInventory(new ItemStack(Utopia.CROWBAR.get()));
-        inventory.placeItemBackInInventory(new ItemStack(CANNED_SALO.get()));
-        inventory.placeItemBackInInventory(new ItemStack(VODKA.get()));
-        inventory.placeItemBackInInventory(new ItemStack(HARDTACK.get(), 4));
-        inventory.placeItemBackInInventory(new ItemStack(ENERGY_DRINK.get()));
+        inventory.placeItemBackInInventory(starterStack(new ItemStack(Utopia.CROWBAR.get())));
+        inventory.placeItemBackInInventory(starterStack(new ItemStack(CANNED_SALO.get())));
+        inventory.placeItemBackInInventory(starterStack(new ItemStack(VODKA.get())));
+        inventory.placeItemBackInInventory(starterStack(new ItemStack(HARDTACK.get(), 4)));
+        inventory.placeItemBackInInventory(starterStack(new ItemStack(ENERGY_DRINK.get())));
     }
 
     private static final class Ration extends Item {

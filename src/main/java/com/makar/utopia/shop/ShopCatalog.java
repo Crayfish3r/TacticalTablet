@@ -23,7 +23,7 @@ final class ShopCatalog {
                    int quantity, long buyCents, long sellCents) {
         boolean buybackOnly() { return itemId.equals(GUNPOWDER) || TradeBalance.nonResale(itemId.toString()); }
         boolean plate() { return FracturePointKevlar.plate(itemId); }
-        boolean paired() { return plate() || itemId.toString().equals("utopia:crowbar"); }
+        boolean paired() { return plate() || itemId.toString().equals("utopia:crowbar") || TradeCondition.battery(itemId); }
 
         private String variantTag() {
             return switch (category) {
@@ -55,7 +55,21 @@ final class ShopCatalog {
         ItemStack newStack() {
             if (!available()) return ItemStack.EMPTY;
             var supplied=addition()?ItemStack.EMPTY:FieldLoot.preset(this);
-            if (!supplied.isEmpty()) return supplied;
+            if (!supplied.isEmpty()) {
+                // The old AK preset included two removable parts. Generic stock is bare.
+                if (gun!=null) {
+                    var data=supplied.getOrCreateTag();
+                    for (String slot:ATTACHMENT_SLOTS) {
+                        var part=data.getCompound("Attachment"+slot).getCompound("tag");
+                        String expected=gun.oem().get(slot);
+                        if (expected==null || !expected.equals(part.getString("AttachmentId"))
+                                || !part.getBoolean("VirtualOemAttachment")) data.remove("Attachment"+slot);
+                    }
+                    data.putInt("GunCurrentAmmoCount",0);
+                    data.putBoolean("HasBulletInBarrel",false);
+                }
+                return supplied;
+            }
             var item = ForgeRegistries.ITEMS.getValue(itemId);
             if (item == null || item == Items.AIR) return ItemStack.EMPTY;
             var stack = new ItemStack(item, quantity);
@@ -64,8 +78,8 @@ final class ShopCatalog {
                 data.putString(variantTag(), variant);
                 if (gun != null) {
                     data.putString("GunFireMode", gun.mode());
-                    data.putInt("GunCurrentAmmoCount", gun.rounds());
-                    data.putBoolean("HasBulletInBarrel", gun.chamber());
+                    data.putInt("GunCurrentAmmoCount", 0);
+                    data.putBoolean("HasBulletInBarrel", false);
                     for (String slot : gun.emptySlots()) {
                         var empty = new CompoundTag();
                         empty.putString("id", "minecraft:air");
@@ -304,6 +318,8 @@ final class ShopCatalog {
             gun("deagle_golden", "SEMI", false, 0, 10000),
             gun("taurus500", "SEMI", false, 0, 7500),
             attachment("grip_vertical_ranger",0,1200),
+            attachment("sight_fastfire_rifle",1800,700),
+            attachment("muzzle_brake_cyclone_d2",2400,1000),
             gear("packengine:fracturepoint_ghillie_leggings_acacia",0,3500),
             gear("packengine:fracturepoint_ghillie_uniform_acacia",0,4200),
             gear("packengine:fracturepoint_ghillie_chestplate_acacia",0,5500),
@@ -417,7 +433,7 @@ final class ShopCatalog {
     }
 
     static Quote quote(Shop.Station station, ItemStack stack) {
-        if (stack.isEmpty() || StoryRework.bound(stack) || HillContracts.bound(stack) || SupplyContracts.bound(stack)
+        if (stack.isEmpty() || com.makar.utopia.survival.Supplies.starter(stack) || StoryRework.bound(stack) || HillContracts.bound(stack) || SupplyContracts.bound(stack)
                 || UsedItems.bound(stack) || com.makar.utopia.survival.Supplies.halfBar(stack)) return null;
         if (ambushTag(station,stack)) return new Quote(AMBUSH_TAG.sellCents(),false,ShopMenu.Result.NONE);
         ResourceLocation item = ForgeRegistries.ITEMS.getKey(stack.getItem());
@@ -428,7 +444,7 @@ final class ShopCatalog {
             boolean gun = product.category == ShopMenu.Category.WEAPONS;
             ShopMenu.Result restriction = ShopMenu.Result.NONE;
             // Valid installed player attachments are kept in the exact secondary lot.
-            if (gun && attachmentStatus(product,stack)<0) {
+            if (gun && (attachmentStatus(product,stack)<0 || pricedAttachments(product,stack)==null)) {
                 restriction = ShopMenu.Result.REMOVE_ATTACHMENTS;
             } else if ((product.category == ShopMenu.Category.GEAR || product.plate())
                     && (product.itemId.getNamespace().equals("packengine") || product.itemId.getNamespace().equals("fracturepoint"))
@@ -477,6 +493,28 @@ final class ShopCatalog {
             installed=true;
         }
         return installed?1:0;
+    }
+
+    /** Called only after attachmentStatus has validated the slot and virtual OEM marker. */
+    static List<Product> pricedAttachments(Product product,ItemStack stack) {
+        if (product.category()!=ShopMenu.Category.WEAPONS || attachmentStatus(product,stack)<=0
+                || TradeCondition.remaining(stack)<0.5) return List.of();
+        var parts=new java.util.ArrayList<Product>();
+        var gun=stack.getTag();
+        for (String slot:ATTACHMENT_SLOTS) {
+            var attachment=gun.getCompound("Attachment"+slot);
+            if (attachment.getByte("Count")!=1) continue;
+            var tag=attachment.getCompound("tag");
+            String variant=tag.getString("AttachmentId"), expected=product.gun().oem().get(slot);
+            if (expected!=null && tag.getBoolean("VirtualOemAttachment")
+                    && (expected.equals(variant) || expected.equals("tacz:oem_stock_unfolded")
+                    && variant.equals("tacz:oem_stock_removed"))) continue;
+            Product part=SELLABLE.stream().filter(p->p.category()==ShopMenu.Category.ATTACHMENTS
+                    && p.variant().equals(variant) && p.sellCents()>0).findFirst().orElse(null);
+            if (part==null) return null; // A valid but unpriced part must be detached, not silently confiscated.
+            parts.add(part);
+        }
+        return List.copyOf(parts);
     }
 
     private static void previewAttachments(Product product,ItemStack stack,CompoundTag display) {

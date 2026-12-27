@@ -49,6 +49,18 @@ final class InfoStats {
         }
         add(m,bucket+direction,delta);
     }
+    private static final Set<String> FLOWS=Set.of("shop_buy","shop_sell","trophy","trainer","other_in","other_out");
+    static void flow(Map<String,Long> m,String kind,long cents,long now) {
+        if (!FLOWS.contains(kind) || cents<0) throw new IllegalArgumentException("Invalid cash flow");
+        if (cents==0) return;
+        initialize(m,now);
+        add(m,PREFIX+"flow/"+kind,cents);
+    }
+    static String flows(Map<String,Long> m) {
+        var result=new TreeMap<String,Long>();
+        for (String kind:FLOWS) result.put(kind,get(m,PREFIX+"flow/"+kind));
+        return result.toString();
+    }
     static Cash cash(Map<String,Long> m) { return new Cash(get(m,PREFIX+"cash/in"),get(m,PREFIX+"cash/out")); }
     static Cash recent(Map<String,Long> m,long now) {
         long hour=now/HOUR+1,in=0,out=0;
@@ -168,6 +180,7 @@ final class InfoStats {
             Long v=entry.getValue();
             if (++fields>MAX_QUOTES*SAMPLES+MAX_SKUS*7+200 || v==null || v<=0 || v>=Long.MAX_VALUE) throw new IllegalArgumentException("Invalid telemetry value");
             if (k.equals(SINCE) || k.equals(PREFIX+"cash/in") || k.equals(PREFIX+"cash/out")) continue;
+            if (k.startsWith(PREFIX+"flow/") && FLOWS.contains(k.substring((PREFIX+"flow/").length()))) continue;
             if (k.equals(SKU_COUNT)) { if (v>MAX_SKUS) throw new IllegalArgumentException("Too many telemetry SKUs"); continue; }
             if (k.startsWith(PREFIX+"s/")) {
                 int sep=k.lastIndexOf('#');

@@ -38,7 +38,11 @@ public final class PersistenceRuntime {
     private PersistenceRuntime(){}
     static void start(MinecraftServer s)throws IOException{
         Path world=s.getWorldPath(LevelResource.ROOT).toRealPath();
-        if(!ActivationManifest.present(world)){LegacyWalletGuard.requireLegacyWorld(world);return;}
+        if(!ActivationManifest.present(world)){
+            if(!s.isDedicatedServer()){LegacyWalletGuard.requireLegacyWorld(world);return;}
+            var mode=FreshNamedWorld.activate(world);
+            Utopia.LOGGER.warn("Utopia clean-start NAME_JSON initialized; archived previous domain files in {}/utopia-clean-start-v1/previous-data; durability={}. Launcher authentication required.",world,mode);
+        }
         server=s;named=true;poisoned=false;admission=new Admission(null,Map.of());verified.clear();
         TransactionCoordinator c=null;
         try{
@@ -135,13 +139,16 @@ public final class PersistenceRuntime {
         try{return PlayerWallet.boundary(p);}catch(IOException ex){throw fatal(ex);}
     }
     public static void flushBoundary(ServerPlayer p){if(!named)return;try{PlayerWallet.flushBoundary(p);}catch(IOException|RuntimeException ex){throw fatal(ex);}}
+    private static ItemStack starterStack(ItemStack stack){
+        stack.getOrCreateTag().putBoolean("UtopiaRespawnSupply",true);return stack;
+    }
     /** Keep the grant and clearing its pending flag in the same inventory/profile transaction.
      * Full inventory: leave pending kit intact; retry in Hill when space is available. */
     public static void finishHillSpawn(ServerPlayer p){
         if(!named)throw new IllegalStateException("Named-only kit path");
         var b=boundary(p);b.remove(SPAWN);var plan=new InventoryPlan(p.getInventory());
         if(b.getBoolean(KIT)){
-            if(!plan.add(new ItemStack(Utopia.CROWBAR.get()))||!plan.add(new ItemStack(Supplies.CANNED_SALO.get()))||!plan.add(new ItemStack(Supplies.VODKA.get()))||!plan.add(new ItemStack(Supplies.HARDTACK.get(),4))||!plan.add(new ItemStack(Supplies.ENERGY_DRINK.get()))){
+            if(!plan.add(starterStack(new ItemStack(Utopia.CROWBAR.get())))||!plan.add(starterStack(new ItemStack(Supplies.CANNED_SALO.get())))||!plan.add(starterStack(new ItemStack(Supplies.VODKA.get())))||!plan.add(starterStack(new ItemStack(Supplies.HARDTACK.get(),4)))||!plan.add(starterStack(new ItemStack(Supplies.ENERGY_DRINK.get())))){
                 flushBoundary(p);p.displayClientMessage(Component.literal("Освободите место в инвентаре для набора возрождения"),true);return;
             }
             b.remove(KIT);

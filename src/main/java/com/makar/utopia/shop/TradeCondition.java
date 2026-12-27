@@ -10,9 +10,15 @@ import net.minecraftforge.registries.ForgeRegistries;
 final class TradeCondition {
     private TradeCondition() {}
 
-    private static boolean flashlightBattery(ItemStack stack) {
-        var id=ForgeRegistries.ITEMS.getKey(stack.getItem());
-        return id!=null && id.toString().equals("flashlightmod:battery");
+    static boolean battery(net.minecraft.resources.ResourceLocation id) {
+        return id!=null && (id.toString().equals("flashlightmod:battery")
+                || id.toString().equals("fracturepoint:nvg_battery"));
+    }
+
+    static boolean pairIntake(ShopCatalog.Product product,ItemStack stack) {
+        if (product==null || !product.paired()) return false;
+        double fraction=remaining(stack);
+        return fraction>=0.5 && (!battery(product.itemId()) || fraction<1);
     }
 
     static double remaining(ItemStack stack) {
@@ -21,24 +27,23 @@ final class TradeCondition {
         if (FracturePointKevlar.plate(id)) return FracturePointKevlar.remaining(stack);
         int maximum=stack.getMaxDamage();
         double fraction=maximum>0?Math.max(0,Math.min(1,(maximum-(double)stack.getDamageValue())/maximum)):1;
-        // Battery charge in FE is not necessarily reflected in vanilla Damage.
-        if (id!=null && id.getPath().endsWith("battery")) {
+        // An unknown charge is not a discharged battery. Never guess third-party NBT.
+        if (battery(id)) {
             var energy=stack.getCapability(ForgeCapabilities.ENERGY).resolve();
             if (energy.isPresent()) {
                 var storage=energy.get();
-                int capacity=storage.getMaxEnergyStored();
-                if (capacity>0) return Math.min(fraction,Math.max(0,Math.min(1,storage.getEnergyStored()/(double)capacity)));
-                if (flashlightBattery(stack)) return 0;
+                int capacity=storage.getMaxEnergyStored(), stored=storage.getEnergyStored();
+                if (capacity<=0 || stored<0 || stored>capacity) return -1;
+                return Math.min(fraction,stored/(double)capacity);
             }
-            // No verified charge API: never accept a possibly empty flashlight battery into stock.
-            if (flashlightBattery(stack) && maximum<=0) return 0;
+            if (maximum<=0) return -1;
         }
         return fraction;
     }
 
     /** Charge only newly created retail stock; never modify a player-supplied stack. */
     static boolean prepareNew(ItemStack stack) {
-        if (!flashlightBattery(stack)) return true;
+        if (!battery(ForgeRegistries.ITEMS.getKey(stack.getItem()))) return true;
         var energy=stack.getCapability(ForgeCapabilities.ENERGY).resolve();
         if (energy.isPresent()) {
             var storage=energy.get();

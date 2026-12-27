@@ -49,9 +49,13 @@ public final class AutoRegistration {
         dir(directory);Path found=null;try(var stream=Files.newDirectoryStream(directory)){for(Path p:stream)if(p.getFileName().toString().equalsIgnoreCase(name)){require(found==null&&p.getFileName().toString().equals(name),"Case conflict: "+p);found=p;}}return found;
     }
     private static void noVanilla(Path world,UUID id)throws IOException{
+        boolean historical=FreshNamedWorld.allowsHistoricalStats(world,id);
         for(String sub:List.of("playerdata","stats","advancements")){
             Path d=world.resolve(sub);if(absent(d)){require(!sub.equals("playerdata"),"Missing playerdata directory");continue;}dir(d);
-            for(String suffix:sub.equals("playerdata")?List.of(".dat",".dat_old"):List.of(".json"))require(exact(d,id+suffix)==null,"Existing vanilla evidence for "+id);
+            for(String suffix:sub.equals("playerdata")?List.of(".dat",".dat_old"):List.of(".json")){
+                Path existing=exact(d,id+suffix);
+                require(existing==null||(!sub.equals("playerdata")&&historical&&Files.isRegularFile(existing,LinkOption.NOFOLLOW_LINKS)),"Existing vanilla evidence for "+id);
+            }
         }
     }
     private static Path profile(Path world,Intent i)throws IOException{return exact(world.resolve("utopia/players"),i.binding.nickname().fileName());}
