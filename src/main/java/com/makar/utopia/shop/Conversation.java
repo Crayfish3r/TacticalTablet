@@ -77,7 +77,7 @@ public final class Conversation {
         boolean trustAllowed=story.phase()!=TrustStory.Phase.OFFER || NewPlayerExperience.canStart(journal);
         if (trustAllowed && topic!=null && topic.equals(story) && story.at(station.name())) return TrustTasks.scene(story);
         topic=null;
-        var dialogue=Delivery.options(journal,station);
+        var dialogue=Delivery.options(p,journal,station);
         if (StoryRework.active(journal) && dialogue.options().size()>=4) return dialogue;
         if ((!trustAllowed || !story.at(station.name())) && option==null) return dialogue;
         var options=new ArrayList<>(dialogue.options());
@@ -182,7 +182,7 @@ public final class Conversation {
             topic=null;
         } else if (n<0) return;
         else {
-            if (n>=offered.size() || !offered.equals(current(p).options())) return;
+            if (n>=offered.size() || !offered.equals(current(p).options())) { show(p,menu.session()); return; }
             String id=offered.get(n).id();
             if (id.startsWith("supply02_")) {
                 UUID attempt=supplyReport; supplyReport=null;

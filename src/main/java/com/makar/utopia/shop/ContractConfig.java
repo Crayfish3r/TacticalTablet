@@ -78,7 +78,7 @@ public final class ContractConfig {
         root.then(Performance.command());
         root.then(Commands.literal("story").then(Commands.literal("reload")
                 .executes(c -> StoryService.reload(c.getSource()))));
-        var contracts = Commands.literal("contracts");
+        var contracts = Commands.literal("contracts").requires(s -> s.hasPermission(2));
         contracts.then(Commands.literal("reload").executes(c -> {
             var server = c.getSource().getServer();
             try {
@@ -98,6 +98,7 @@ public final class ContractConfig {
                             && !(action.equals("give") && j.id().equals(ContractBook.AMBULANCE)))
                             .map(ContractBook.Job::id),b))
                     .executes(c -> {
+                        if (!c.getSource().hasPermission(2)) return 0;
                         if (!Contracts.admin(EntityArgument.getPlayer(c,"player"),
                                 StringArgumentType.getString(c,"id"),action.equals("give"))) {
                             c.getSource().sendFailure(Component.literal("Проверьте ID, лимит и состояние контракта"));

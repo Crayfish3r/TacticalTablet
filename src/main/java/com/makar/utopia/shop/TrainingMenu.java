@@ -113,9 +113,10 @@ public final class TrainingMenu extends AbstractContainerMenu {
         }
         var stock = new ArrayList<TrainingSnapshot.Drink>();
         for (var drink : drinks()) stock.add(new TrainingSnapshot.Drink(drink.name, drink.cents, countSale(drink.item)));
-        return new TrainingSnapshot(session, version, learned, supported, count(Utopia.TRAINER_TOKEN.get()),
+        int tokens=count(Utopia.TRAINER_TOKEN.get());
+        return new TrainingSnapshot(session, version, learned, supported, tokens,
                 PlayerWallet.balance(owner), count(QuestItem.ELECTRIC_FUSE.item()),
-                count(QuestItem.INDUSTRIAL_BATTERY.item()), stock, speech);
+                count(QuestItem.INDUSTRIAL_BATTERY.item()), stock, speech,canRecover(journal,tokens));
     }
 
     private void reply(String speech) {
@@ -144,11 +145,25 @@ public final class TrainingMenu extends AbstractContainerMenu {
             exchange(QuestItem.ELECTRIC_FUSE.item(), 2);
         } else if (action == TrainingSnapshot.BATTERY) {
             exchange(QuestItem.INDUSTRIAL_BATTERY.item(), 1);
+        } else if (action == TrainingSnapshot.RECOVER) {
+            recoverToken();
         } else if (action >= TrainingSnapshot.SELL && action < TrainingSnapshot.SELL + TrainingSnapshot.DRINK_COUNT) {
             sell(drinks().get(action - TrainingSnapshot.SELL));
         }
     }
 
+    private boolean canRecover(net.minecraft.nbt.CompoundTag journal,int tokens) {
+        return StoryRework.phase(journal)==com.makar.utopia.tutorial.StoryRules.Phase.TRAIN
+                && tokens==0 && !StoryRework.validTrainingToken(journal,getCarried());
+    }
+    private void recoverToken() {
+        var journal=PlayerWallet.journal(owner).copy();
+        if (!getCarried().isEmpty() || !canRecover(journal,count(Utopia.TRAINER_TOKEN.get()))) { reply("Жетон уже есть или обучение завершено."); return; }
+        var plan=new InventoryPlan(owner.getInventory());
+        if (!StoryRework.issueTrainingToken(journal,plan)) { reply("Освободи место для жетона."); return; }
+        if (!PlayerWallet.commit(owner,plan.changes(),PlayerWallet.balance(owner),journal)) { reply("Не удалось вернуть жетон."); return; }
+        owner.inventoryMenu.broadcastChanges(); reply("Учебный жетон возвращён. Выбери приём.");
+    }
     private void learn(TrainingSkill skill) {
         var journal=PlayerWallet.journal(owner).copy();
         var token=Utopia.TRAINER_TOKEN.get();
@@ -232,18 +247,22 @@ public final class TrainingMenu extends AbstractContainerMenu {
     }
 
     private int count(Item item) {
-        int count=0;
-        for (int slot=0;slot<Inventory.INVENTORY_SIZE;slot++) {
+        int count=0; boolean token=item==Utopia.TRAINER_TOKEN.get();
+        var journal=token?PlayerWallet.journal(owner):null;
+        int slots=token?owner.getInventory().getContainerSize():Inventory.INVENTORY_SIZE;
+        for (int slot=0;slot<slots;slot++) {
             var stack=owner.getInventory().getItem(slot);
-            if (stack.is(item)) count+=stack.getCount();
+            if (stack.is(item) && (!token || StoryRework.validTrainingToken(journal,stack))) count+=stack.getCount();
         }
         return count;
     }
 
     private boolean remove(InventoryPlan plan,Item item,int amount) {
-        for (int slot=0;slot<Inventory.INVENTORY_SIZE && amount>0;slot++) {
+        boolean token=item==Utopia.TRAINER_TOKEN.get(); var journal=token?PlayerWallet.journal(owner):null;
+        int slots=token?owner.getInventory().getContainerSize():Inventory.INVENTORY_SIZE;
+        for (int slot=0;slot<slots && amount>0;slot++) {
             var stack=owner.getInventory().getItem(slot);
-            if (!stack.is(item)) continue;
+            if (!stack.is(item) || token && !StoryRework.validTrainingToken(journal,stack)) continue;
             int removed=Math.min(stack.getCount(),amount);
             plan.set(slot,stack.copyWithCount(stack.getCount()-removed));
             amount-=removed;

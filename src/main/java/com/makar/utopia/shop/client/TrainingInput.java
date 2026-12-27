@@ -127,6 +127,7 @@ final class TrainingInput {
         if (view.pending) return;
         if (target.equals(layout.exchange)) view.modal=Modal.EXCHANGE;
         if (target.equals(layout.drinks)) view.modal=Modal.DRINKS;
+        if (target.equals(layout.learn) && view.data.recoverToken()) { request(TrainingSnapshot.RECOVER,now); return; }
         if (target.equals(layout.learn) && view.status(view.selected)==Status.READY) view.modal=Modal.LEARN;
         if (view.modal!=null) {
             view.focus=dismiss(layout.modal(view.modal,view.scroll),view.modal==Modal.LEARN);

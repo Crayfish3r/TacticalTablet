@@ -211,17 +211,96 @@ public final class StoryRework {
         if (station.name().equals(side.name())) return "Спасибо за бутылку. С тобой приятно иметь дело.";
         return "Слышал, ты отдал виски другому. Ладно, посмотрим, как дальше будем работать.";
     }
-    private static boolean crowbar(ServerPlayer p) {
-        for (int i=0;i<p.getInventory().getContainerSize();i++) if (p.getInventory().getItem(i).is(Utopia.CROWBAR.get())) return true;
-        return false;
+    private static final String TRAIN_TOKEN="UtopiaTrainingToken", TRAIN_TOOL="UtopiaTrainingTool";
+    private static ItemStack starter(ItemStack stack) {
+        stack.getOrCreateTag().putBoolean("UtopiaRespawnSupply",true); return stack;
     }
-    private static boolean inStock(ServerPlayer p) {
-        int rep=Contracts.reputation(p,HILL); boolean special="HILL".equals(Delivery.side(p));
-        for (var product:Market.catalog(HILL)) {
-            if (product.itemId().toString().equals("utopia:crowbar") && Market.permitted(HILL,product,special)
-                    && Market.offer(HILL,product,rep).lots()>0) return true;
+    static boolean giftLight(ServerPlayer p,InventoryPlan plan) {
+        var items=net.minecraftforge.registries.ForgeRegistries.ITEMS;
+        for (String id:List.of("flashieratmosphere:old_flashlight","flashlightmod:battery")) {
+            var item=items.getValue(new net.minecraft.resources.ResourceLocation(id));
+            // Optional compatibility: never block the story when the external mod is missing.
+            if (item==null || item==Items.AIR) continue;
+            var stack=new ItemStack(item);
+            if (id.equals("flashlightmod:battery")) TradeCondition.prepareNew(stack);
+            if (!plan.add(starter(stack))) return fail(p,"Освободи место для фонарика и батарейки");
         }
-        return Market.usedOffers(HILL,rep,special).stream().anyMatch(o->o.product().itemId().toString().equals("utopia:crowbar"));
+        return true;
+    }
+    static boolean validTrainingToken(CompoundTag j,ItemStack stack) {
+        if (!stack.is(Utopia.TRAINER_TOKEN.get())) return false;
+        var tag=stack.getTag();
+        if (tag==null || !tag.contains(TRAIN_TOKEN)) return true;
+        return phase(j)==Phase.TRAIN && tag.hasUUID(TRAIN_TOKEN) && data(j).hasUUID(TRAIN_TOKEN)
+                && tag.getUUID(TRAIN_TOKEN).equals(data(j).getUUID(TRAIN_TOKEN));
+    }
+    static boolean issueTrainingToken(CompoundTag j,InventoryPlan plan) {
+        UUID token=UUID.randomUUID();
+        var stack=starter(new ItemStack(Utopia.TRAINER_TOKEN.get()));
+        stack.getOrCreateTag().putUUID(TRAIN_TOKEN,token);
+        if (!plan.add(stack)) return false;
+        data(j).putUUID(TRAIN_TOKEN,token); return true;
+    }
+    public static boolean tutorialTool(ItemStack stack) {
+        return stack.getTag()!=null && stack.getTag().contains(TRAIN_TOOL);
+    }
+    private static boolean validTool(CompoundTag j,ItemStack stack) {
+        if (!stack.is(Utopia.CROWBAR.get())) return false;
+        if (!tutorialTool(stack)) return true;
+        return stack.getTag().hasUUID(TRAIN_TOOL) && data(j).hasUUID(TRAIN_TOOL)
+                && stack.getTag().getUUID(TRAIN_TOOL).equals(data(j).getUUID(TRAIN_TOOL));
+    }
+    private static boolean crowbar(ServerPlayer p,CompoundTag j) {
+        for (int i=0;i<p.getInventory().getContainerSize();i++) if (validTool(j,p.getInventory().getItem(i))) return true;
+        return validTool(j,p.containerMenu.getCarried());
+    }
+    private static boolean affordableCrowbar(ServerPlayer p) {
+        int rep=Contracts.reputation(p,HILL); boolean special="HILL".equals(Delivery.side(p));
+        long balance=PlayerWallet.balance(p);
+        for (var product:Market.catalog(HILL)) {
+            if (!product.itemId().toString().equals("utopia:crowbar") || !Market.permitted(HILL,product,special)) continue;
+            var offer=Market.offer(HILL,product,rep);
+            if (offer.lots()>0 && offer.cents()>0 && offer.cents()<=balance) return true;
+        }
+        return Market.usedOffers(HILL,rep,special).stream().anyMatch(o->o.product().itemId().toString().equals("utopia:crowbar") && o.cents()<=balance);
+    }
+    private static boolean toolPhase(Phase phase) {
+        return phase==Phase.PORT_WAIT || phase==Phase.PORT_READY || phase==Phase.WHISKEY_READY;
+    }
+    private static boolean needsGift(ServerPlayer p,CompoundTag j) {
+        return !crowbar(p,j) && (data(j).getBoolean("toolGiven") || !affordableCrowbar(p));
+    }
+    private static boolean giveTool(CompoundTag j,InventoryPlan plan) {
+        var stack=starter(new ItemStack(Utopia.CROWBAR.get())); UUID token=UUID.randomUUID();
+        stack.getOrCreateTag().putUUID(TRAIN_TOOL,token);
+        if (!plan.add(stack)) return false;
+        data(j).putUUID(TRAIN_TOOL,token); data(j).putBoolean("toolGiven",true); return true;
+    }
+    /** The same inventory-aware choices are used for rendering and accepting dialogue actions. */
+    static Delivery.Scene recoveryOptions(ServerPlayer p,CompoundTag j,Shop.Station station,Delivery.Scene scene) {
+        Phase phase=phase(j); var list=new ArrayList<Delivery.Option>();
+        boolean missingParcel=phase==Phase.PARCEL && !hasCargo(p,j,QuestItem.SPECIAL_CASE.item());
+        boolean missingBottle=phase==Phase.CHOICE && !hasCargo(p,j,Supplies.JACK_DANIELS.get());
+        for (var o:scene.options()) {
+            switch(o.id()) {
+                case "story_tool" -> { /* added below only while a tool is needed */ }
+                case "story_reissue" -> { if (missingParcel) list.add(option(o.id(),"[Вернуть] Посылка потеряна")); }
+                case "story_recover_bottle" -> { if (missingBottle) list.add(option(o.id(),"[Вернуть] Бутылка потеряна")); }
+                case "story_keep" -> { if (!missingBottle) list.add(o); }
+                case "story_deliver" -> { if (!missingParcel) list.add(o); }
+                default -> { if (!o.id().startsWith("story_give_") || !missingBottle) list.add(o); }
+            }
+        }
+        if (station==HILL && toolPhase(phase) && !crowbar(p,j))
+            list.add(option("story_tool",needsGift(p,j)?"[Вернуть] Нужна монтировка":"Купить монтировку"));
+        String speech=scene.text();
+        if (missingParcel && station==MARKET) speech="Посылки нет. Вернись к Бодяну — он выдаст новую.";
+        if (missingBottle && station!=EDIK) speech="Бутылка потеряна. Восстанови задание и забери её из личного ящика.";
+        return new Delivery.Scene(speech,List.copyOf(list));
+    }
+    private static boolean hasCargo(ServerPlayer p,CompoundTag j,net.minecraft.world.item.Item item) {
+        var carried=p.containerMenu.getCarried();
+        return cargoSlot(p,j,item)>=0 || carried.is(item) && bound(carried) && ContractItems.matches(carried,data(j));
     }
     private static boolean save(ServerPlayer p,CompoundTag j,InventoryPlan plan,long cents,String notice) {
         boolean ok=Contracts.save(p,j,plan,cents,notice);
@@ -251,27 +330,23 @@ public final class StoryRework {
         Phase phase=phase(j); var plan=new InventoryPlan(p.getInventory());
         switch(action) {
             case "story_port","story_tool" -> {
-                if (station!=HILL || !(phase==Phase.INTRO && Delivery.stage(j)==Stage.OFFER || phase.port())) return false;
-                boolean start=phase==Phase.INTRO;
-                if (!start && action.equals("story_port")) return false;
-                boolean gift=!crowbar(p) && !inStock(p) && !data(j).getBoolean("toolGiven");
+                boolean start=phase==Phase.INTRO && Delivery.stage(j)==Stage.OFFER && action.equals("story_port");
+                if (station!=HILL || !start && (!action.equals("story_tool") || !toolPhase(phase) || crowbar(p,j))) return false;
+                boolean gift=needsGift(p,j);
                 if (!start && !gift) {
                     if (p.containerMenu instanceof ShopMenu menu) menu.refreshConversation();
                     return true;
                 }
-                if (gift) {
-                    if (!plan.add(new ItemStack(Utopia.CROWBAR.get()))) return fail(p,"Освободи место под монтировку");
-                    data(j).putBoolean("toolGiven",true);
-                }
+                if (gift && !giveTool(j,plan)) return fail(p,"Освободи место под монтировку");
                 if (start) set(j,Phase.PORT_WAIT);
-                if (!save(p,j,plan,"Первая ходка • Дождись сброса в Порту")) return false;
+                if (!save(p,j,plan,gift?"Бодян • Учебная монтировка выдана":"Первая ходка • Дождись сброса в Порту")) return false;
                 if (gift && p.containerMenu instanceof ShopMenu menu)
-                    menu.epilogue(HILL,List.of(new Conversation.Line("Сейчас туго с поставками, закончились монтировки — держи последнюю из моих запасов. Теперь дуй в Порт и дождись сброса.","Спасибо, выдвигаюсь.")));
+                    menu.epilogue(HILL,List.of(new Conversation.Line("Не хватает денег или нет инструмента? Держи мою учебную монтировку. Она нужна для твоих сюжетных ящиков.","Спасибо, выдвигаюсь.")));
                 return true;
             }
             case "story_parcel","story_reissue" -> {
                 if (station!=HILL || !(phase==Phase.ROUTE && action.equals("story_parcel") || phase==Phase.PARCEL && action.equals("story_reissue"))) return false;
-                if (phase==Phase.PARCEL && cargoSlot(p,j,QuestItem.SPECIAL_CASE.item())>=0) return fail(p,"Посылка уже у тебя.");
+                if (phase==Phase.PARCEL && hasCargo(p,j,QuestItem.SPECIAL_CASE.item())) return fail(p,"Посылка уже у тебя.");
                 set(j,Phase.PARCEL);
                 if (!issue(p,j,plan,new ItemStack(QuestItem.SPECIAL_CASE.item()))) return false;
                 return save(p,j,plan,"Новый рейс • Доставь посылку Спектру");
@@ -281,17 +356,17 @@ public final class StoryRework {
                 int slot=cargoSlot(p,j,QuestItem.SPECIAL_CASE.item());
                 if (slot<0) return fail(p,"Нужна посылка Бодяна. Потерял — вернись к нему.");
                 plan.set(slot,ItemStack.EMPTY);
-                if (!plan.add(new ItemStack(Utopia.TRAINER_TOKEN.get())) || !plan.add(new ItemStack(Supplies.ENERGY_DRINK.get(),ENERGY_COUNT)))
+                data(j).remove(ContractItems.CARGO); set(j,Phase.TRAIN);
+                if (!issueTrainingToken(j,plan) || !plan.add(new ItemStack(Supplies.ENERGY_DRINK.get(),ENERGY_COUNT)))
                     return fail(p,"Освободи место для жетона и энергетиков");
                 long balance=PlayerWallet.balance(p); if (balance>Long.MAX_VALUE-PARCEL_CENTS) return fail(p,"Кошелёк переполнен");
-                data(j).remove(ContractItems.CARGO); set(j,Phase.TRAIN);
                 if (!save(p,j,plan,balance+PARCEL_CENTS,"Новый рейс • $10, жетон и 3 энергетика. Теперь к Эдику")) return false;
                 if (p.containerMenu instanceof ShopMenu menu) menu.epilogue(MARKET,List.of(new Conversation.Line("Спасибо, посылку получил. А про поставки для Холма — ничего не слышал. Держи десять долларов, жетон тренера и три энергетика. Загляни к Эдику, он научит тебя полезному приёму.","Ладно, найду Эдика.")));
                 return true;
             }
             case "story_keep" -> { return finish(p,j,Side.FREE); }
             case "story_recover_bottle" -> {
-                if (phase!=Phase.CHOICE || cargoSlot(p,j,Supplies.JACK_DANIELS.get())>=0) return fail(p,"Бутылка уже у тебя.");
+                if (phase!=Phase.CHOICE || station==EDIK || hasCargo(p,j,Supplies.JACK_DANIELS.get())) return fail(p,"Бутылка уже у тебя.");
                 data(j).remove(ContractItems.CARGO); set(j,Phase.WHISKEY_READY);
                 return save(p,j,plan,"Вернись к ящику Спектра за бутылкой");
             }
@@ -311,6 +386,13 @@ public final class StoryRework {
             plan.set(slot,keep);
         } else plan.set(slot,ItemStack.EMPTY);
         data(j).remove(ContractItems.CARGO);
+        for (int i=0;i<p.getInventory().getContainerSize();i++) {
+            var stack=p.getInventory().getItem(i);
+            if (tutorialTool(stack) && validTool(j,stack)) {
+                var keep=stack.copy(); keep.removeTagKey(TRAIN_TOOL); plan.set(i,keep);
+            }
+        }
+        data(j).remove(TRAIN_TOOL); data(j).remove(TRAIN_TOKEN);
         j.putString("supplySide",side.name());
         for (int i=0;i<3;i++) TransactionService.reputation(j,ContractBook.TRADERS.get(i),side.rep.get(i));
         set(j,Phase.DONE);
@@ -329,6 +411,7 @@ public final class StoryRework {
     /** Called inside the existing Edik skill purchase before its one and only commit. */
     static boolean trained(CompoundTag j) {
         if (phase(j)!=Phase.TRAIN) return false;
+        data(j).remove(TRAIN_TOKEN);
         set(j,Phase.RADIO); data(j).putLong("radioAt",System.currentTimeMillis()+RADIO_MS); return true;
     }
     static void alreadyTrained(ServerPlayer p,int supported) {
@@ -365,7 +448,7 @@ public final class StoryRework {
         var j=current.copy(); var plan=new InventoryPlan(p.getInventory());
         if (!live.opening()) {
             var stack=p.getMainHandItem();
-            if (!stack.is(Utopia.CROWBAR.get())) { fail(p,"Возьми монтировку в основную руку"); return; }
+            if (!validTool(j,stack)) { fail(p,"Нужна действующая монтировка в основной руке. Потерял — к Бодяну."); return; }
             plan.set(p.getInventory().selected,CrowbarItem.plannedOpening(stack));
             set(j,live.opened()); data(j).putLong("openAt",System.currentTimeMillis()+OPEN_MS);
             TutorialService.observeServer(j,Step.CROWBAR);

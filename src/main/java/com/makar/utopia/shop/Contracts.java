@@ -178,10 +178,10 @@ public final class Contracts {
     private static Session session(ServerPlayer p) {
         var s = sessions.get(p.getUUID());
         long period = rotationAt(System.currentTimeMillis());
-        if (s.period != period) {
-            s.period = period;
-            s.rotation = book.rotation(p.getUUID(), period);
-        }
+        // Recompute only on board/request access, with stable random seed and current progression.
+        var j=PlayerWallet.journal(p);
+        s.period=period;
+        s.rotation=book.rotation(p.getUUID(),period,ContractOutcome.completed(j),t->j.getInt("rep_"+t),job->poolEligible(j,job));
         return s;
     }
 
@@ -197,18 +197,22 @@ public final class Contracts {
         return job.id().equals(FieldWork.EVENT)?rotationAt(stamp*FieldWork.HOUR)==period:stamp==period;
     }
 
-    private static boolean offered(CompoundTag journal, Job j, Session session) {
-        if (j.id().equals(AMBULANCE)) return false; // Only the doctor's personal dialogue can start it.
-        if (j.id().equals(Pressure.ID) && !Pressure.enabled) return false;
-        if (j.id().equals(FieldWork.EVENT)) return false;
-        if (completed(journal,j,session.period)) return false;
-        if (ContractBook.FIELD.contains(j.id()) || ContractBook.SALVAGE.contains(j.id())) return true;
+    static int offerTier(CompoundTag journal,String trader) {
+        return ContractOfferPolicy.tier(ContractOutcome.completed(journal),journal.getInt("rep_"+trader));
+    }
+    static boolean broadcastEligible(CompoundTag journal) {
+        return NewPlayerExperience.canStart(journal) && offerTier(journal,"MARKET")>=1;
+    }
+    private static boolean poolEligible(CompoundTag journal,Job j) {
+        if (j.id().equals(AMBULANCE) || j.id().equals(FieldWork.EVENT) || j.id().equals(Pressure.ID) && !Pressure.enabled) return false;
+        if (!DocJobs.available(j) || !HillContracts.available(j)) return false;
         if (j.id().equals("delivery_hill") && SupplyContracts.supports(j)) return true;
-        if (ContractBook.PARTNER.containsKey(j.id())) {
-            return ContractBook.PARTNER.get(j.id()).equals(journal.getString("supplySide"))
-                    && (!j.id().equals("delivery_doc") || net.minecraftforge.fml.ModList.get().isLoaded("moderndamage"));
-        }
-        if (!j.story()) return session.rotation.contains(j);
+        return !ContractBook.PARTNER.containsKey(j.id()) || ContractBook.PARTNER.get(j.id()).equals(journal.getString("supplySide"))
+                && (!j.id().equals("delivery_doc") || net.minecraftforge.fml.ModList.get().isLoaded("moderndamage"));
+    }
+    private static boolean offered(CompoundTag journal, Job j, Session session) {
+        if (completed(journal,j,session.period)) return false;
+        if (!j.story()) return poolEligible(journal,j) && session.rotation.contains(j);
         return book.jobs().stream().filter(other -> other.story() && other.chapter() < j.chapter())
                 .allMatch(other -> completed(journal,other,session.period));
     }
@@ -835,6 +839,7 @@ public final class Contracts {
         search(p,sessions.get(p.getUUID()),now);
         HillContracts.tick(p,now);
         StoryRework.tick(p,now);
+        if (p.tickCount%20==0) Waypoints.arrived(p);
         var journal = PlayerWallet.journal(p);
         if (p.tickCount%20==0) Delivery.highlight(p,journal);
         var active = journal.getCompound("active");
@@ -1010,7 +1015,7 @@ public final class Contracts {
         var plan = new InventoryPlan(p.getInventory());
         if (give) {
             if (ContractBook.FIELD.contains(id) || id.equals(AMBULANCE)) return false;
-            if (ContractBook.PARTNER.containsKey(id) && !offered(journal,job,session(p))) return false;
+            if (ContractBook.PARTNER.containsKey(id) && !poolEligible(journal,job)) return false;
             if (ContractMechanics.personalSlots(journal) >= 3 || active.contains(id)
                     || completed(journal,job,rotationAt(System.currentTimeMillis()))) return false;
             if (!DocJobs.available(job) || !HillContracts.available(job)) return false;

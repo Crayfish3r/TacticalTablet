@@ -78,6 +78,10 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
             return InteractionResult.PASS;
         }
         if (level.isClientSide) return InteractionResult.SUCCESS;
+        if (com.makar.utopia.shop.StoryRework.tutorialTool(stack)) {
+            player.displayClientMessage(net.minecraft.network.chat.Component.literal("Учебная монтировка предназначена для личного сюжетного ящика"),true);
+            return InteractionResult.CONSUME;
+        }
         if (state.is(Utopia.INDUSTRIAL_CRATE.get()) && player instanceof ServerPlayer fieldPlayer
                 && com.makar.utopia.shop.SupplyContracts.openCrate(fieldPlayer,pos)) return InteractionResult.CONSUME;
         if (!(player instanceof ServerPlayer serverPlayer) || !(level instanceof ServerLevel serverLevel)

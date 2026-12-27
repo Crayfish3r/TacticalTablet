@@ -189,7 +189,14 @@ public final class Waypoints {
         Performance.Snapshot.WAYPOINTS.sent();
     }
 
-    /** Arrival hides the world display only. Coordinates come from the stored pins, not the client. */
+    /** Remove only the pin explicitly created for the first marker lesson, never guess old pins. */
+    static boolean clearTrainingPins(CompoundTag journal) {
+        var list=journal.getList(KEY,Tag.TAG_COMPOUND); boolean changed=false;
+        for (int i=list.size()-1;i>=0;i--) if (list.getCompound(i).getBoolean("tutorialPin")) { list.remove(i); changed=true; }
+        if (changed) journal.put(KEY,list);
+        return changed;
+    }
+    /** Arrival removes the saved pin from both tablet and world. Coordinates are server-owned. */
     static void arrived(ServerPlayer p) {
         if (!p.isAlive() || p.isSpectator() || p.containerMenu!=p.inventoryMenu || !PlayerWallet.ready(p)) return;
         String dim=p.level().dimension().location().toString();
@@ -198,7 +205,7 @@ public final class Waypoints {
         if (original.size()>LIMIT) return;
         CompoundTag journal=null;
         ListTag list=null;
-        for (int i=0;i<original.size();i++) {
+        for (int i=original.size()-1;i>=0;i--) {
             var pin=original.getCompound(i);
             if (!pin.getBoolean("visible") || !dim.equals(pin.getString("dim")) || !pin.contains("y",Tag.TAG_INT)
                     || !com.makar.utopia.tutorial.TutorialRules.near(p.getX(),p.getY(),p.getZ(),pin.getInt("x"),pin.getInt("y"),pin.getInt("z"))) continue;
@@ -206,7 +213,7 @@ public final class Waypoints {
                 journal=current.copy();
                 list=journal.getList(KEY,Tag.TAG_COMPOUND);
             }
-            list.getCompound(i).putBoolean("visible",false);
+            list.remove(i);
         }
         if (journal!=null && PlayerWallet.commit(p,Map.of(),PlayerWallet.balance(p),journal)) sync(p);
     }
@@ -236,11 +243,15 @@ public final class Waypoints {
                 return;
             }
             int y=previous!=null && previous.contains("y",Tag.TAG_INT)?previous.getInt("y"):height(p,pin.x,pin.z);
-            list.add(entry(request.dimension,pin,y));
+            var created=entry(request.dimension,pin,y);
+            if (previous!=null && previous.getBoolean("tutorialPin")) created.putBoolean("tutorialPin",true);
+            list.add(created);
         }
         journal.put(KEY,list);
         boolean learned=previous==null && !request.delete && TutorialService.available(p)
                 && TutorialService.observeServer(journal,com.makar.utopia.tutorial.TutorialRules.Step.MARKER);
+        if (learned) list.getCompound(list.size()-1).putBoolean("tutorialPin",true);
+        if (TutorialService.introDone(journal)) clearTrainingPins(journal);
         if ((!learned && list.equals(PlayerWallet.journal(p).getList(KEY,Tag.TAG_COMPOUND)))
                 || PlayerWallet.commit(p,Map.of(),PlayerWallet.balance(p),journal)) {
             sync(p);

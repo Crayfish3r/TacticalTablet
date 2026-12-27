@@ -148,7 +148,7 @@ final class Delivery {
                     case "work" -> "Есть дело в Порту.";
                     default -> "Уже неплохой план.";
                 };
-                return say(reply+" На складах пригодится монтировка. Есть своя — вторую не бери. За стеной Док, я оплатил тебе два бандажа.",
+                return say(reply+" На складах пригодится монтировка. Есть своя — вторую не бери. Дам фонарик с батарейкой, если они есть в сборке. За стеной Док, я оплатил тебе два бандажа.",
                         line("start","[Взять] Загляну к Доку. Покажи товар."));
             }
             if (s==Stage.DOC) return say("Док за стеной. Забери у него два бандажа, потом поговорим о Порте.");
@@ -204,9 +204,13 @@ final class Delivery {
         return new Scene(base.text(),List.copyOf(list));
     }
 
+    static Scene options(ServerPlayer p,CompoundTag j,Shop.Station t) {
+        return StoryRework.recoveryOptions(p,j,t,options(j,t));
+    }
+
     static boolean choose(ServerPlayer p,Shop.Station t,String action) {
         var j=PlayerWallet.journal(p).copy();
-        if (!j.contains(KEY) || options(j,t).options().stream().noneMatch(o->o.id().equals(action))) return false;
+        if (!j.contains(KEY) || options(p,j,t).options().stream().noneMatch(o->o.id().equals(action))) return false;
         if (expired(j,System.currentTimeMillis())) return false;
         if (action.startsWith("story_")) return StoryRework.choose(p,j,t,action);
         if (action.equals("cancel_training")) {
@@ -219,11 +223,13 @@ final class Delivery {
         int cash=0;
         String note="";
         boolean learnedMedical=false;
+        var plan=new InventoryPlan(p.getInventory());
         boolean first=!j.getBoolean("reply31_"+action);
         j.putBoolean("reply31_"+action,true);
         switch(action) {
             case "work","family","road" -> j.putString("origin",action);
             case "start" -> {
+                if (!StoryRework.giftLight(p,plan)) return false;
                 move(j,Stage.DOC);
                 note="Новенький • Бандажи у Дока за стеной";
             }
@@ -263,7 +269,7 @@ final class Delivery {
             case "cache_retry" -> move(j,Stage.CACHE);
             default -> { return false; }
         }
-        boolean granted=grant(p,j,cash,note);
+        boolean granted=grant(p,j,cash,note,plan);
         if (granted && learnedMedical) TutorialService.sync(p);
         return granted;
     }

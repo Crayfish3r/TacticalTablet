@@ -87,6 +87,9 @@ public final class PineCrate extends Block implements EntityBlock {
     }
     public static void pry(ServerPlayer p,BlockPos pos) {
         var stack=p.getMainHandItem();
+        if (com.makar.utopia.shop.StoryRework.tutorialTool(stack)) {
+            p.displayClientMessage(Component.literal("Учебная монтировка предназначена для личного сюжетного ящика"),true); return;
+        }
         if (stack.getItem() instanceof CrowbarItem crowbar && Incidents.collect(p,pos,true))
             crowbar.wearFromOpening(stack,p,InteractionHand.MAIN_HAND);
     }

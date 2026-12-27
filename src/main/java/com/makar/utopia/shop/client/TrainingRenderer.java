@@ -293,8 +293,9 @@ final class TrainingRenderer {
         g.rect(x,priceY,b.w()-32,1,FIELD);
         g.text("Стоимость",x,priceY+21,14,PLAIN,0xc4ccc3);
         g.right(skill.parent==null?"Бесплатно":"◆ 1 жетон",b.right()-16,priceY+21,16,BOLD,GOLD);
-        button(layout.learn,v.pending?"ОЖИДАНИЕ…":state.action,true,state==Status.READY && !v.pending);
-        g.text(state.hint,x,layout.learn.bottom()+18,11,PLAIN,MUTED);
+        boolean recover=v.data.recoverToken();
+        button(layout.learn,v.pending?"ОЖИДАНИЕ…":recover?"ВЕРНУТЬ УЧЕБНЫЙ ЖЕТОН":state.action,true,(recover || state==Status.READY) && !v.pending);
+        g.text(recover?"Только для текущего задания.":state.hint,x,layout.learn.bottom()+18,11,PLAIN,MUTED);
     }
 
     private void button(Box b,String label,boolean primary,boolean enabled) {

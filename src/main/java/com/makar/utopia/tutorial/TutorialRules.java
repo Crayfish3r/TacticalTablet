@@ -78,6 +78,6 @@ public final class TutorialRules {
     }
     public static boolean near(double px,double py,double pz,int x,int y,int z) {
         double dx=px-(x+0.5),dy=py-(y+0.5),dz=pz-(z+0.5);
-        return dx*dx+dy*dy+dz*dz<=25.0;
+        return dx*dx+dy*dy+dz*dz<=64.0;
     }
 }

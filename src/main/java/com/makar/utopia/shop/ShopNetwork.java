@@ -20,7 +20,7 @@ import java.util.UUID;
 
 public final class ShopNetwork {
     // 16 permits paired crowbar redemption in sale-row validation; packet IDs/layout unchanged.
-    private static final String VERSION = "16";
+    private static final String VERSION = "17";
     public static final int REFUGEE_RADIO_REVISION = 5401;
     public static final int STORY_RADIO_REVISION = 5503;
     public static final int REFUGEE_RADIO_SHOWN = -10;

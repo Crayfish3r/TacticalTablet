@@ -28,6 +28,7 @@ public final class TutorialService {
                 Delivery.stage(journal)!=DeliveryRules.Stage.END;
     }
     private static int done(CompoundTag journal) { return journal.getCompound(KEY).getInt("done"); }
+    static boolean introDone(CompoundTag journal) { return TutorialRules.introDone(done(journal)); }
     private static void write(CompoundTag journal,boolean enabled,int done) {
         var hints=journal.getCompound(KEY).copy();
         hints.putBoolean("enabled",enabled);
@@ -47,10 +48,12 @@ public final class TutorialService {
             if (next!=done(current)) {
                 var journal=current.copy();
                 write(journal,true,next);
+                boolean removed=introDone(journal) && Waypoints.clearTrainingPins(journal);
                 // No notification or market change. Only publish a committed journal.
                 if (!TransactionService.commit(p,Map.of(),PlayerWallet.balance(p),journal,null).ok()) {
                     sync(p); return;
                 }
+                if (removed) Waypoints.sync(p);
             }
         }
         // On failure this returns the unchanged state, so the client retains and retries the pending bits.
@@ -83,8 +86,8 @@ public final class TutorialService {
         if (id!=null && id.toString().equals("moderndamage:israeli_bandage")) observed(p,Step.MED_USE);
     }
     @SubscribeEvent public static void commands(RegisterCommandsEvent event) {
-        // Standalone root deliberately avoids any permission inherited from admin /utopia subcommands.
-        event.getDispatcher().register(Commands.literal("utopiahints")
+        // All Utopia command roots are administrative on the public server.
+        event.getDispatcher().register(Commands.literal("utopiahints").requires(s->s.hasPermission(2))
                 .executes(c->setting(c.getSource(),null))
                 .then(Commands.literal("status").executes(c->setting(c.getSource(),null)))
                 .then(Commands.literal("on").executes(c->setting(c.getSource(),true)))
