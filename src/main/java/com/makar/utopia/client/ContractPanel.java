@@ -284,12 +284,22 @@ public final class ContractPanel {
         if (c==null && filter==1 && StoryClient.onboarding()) {
             var lines=font().split(Component.literal("Дополнительные контракты станут доступны после завершения вступительной истории."),Math.max(1,w-18));
             for (int i=0;i<lines.size() && 36+i*10<h-12;i++) g.drawString(font(),lines.get(i),9,36+i*10,MUTED,false);
+        } else if (c==null && filter==1 && board!=null) {
+            text(g,"Свободных поручений пока нет",9,36,w-18,MUTED);
+            text(g,offerRefresh(),9,48,w-18,GOLD);
         } else if (c==null) text(g,filter==0 ? "Работу выдают лично. См. «Доступные»" : "Здесь пока пусто",9,36,w-18,MUTED);
         else details(g,c);
         if (Util.getMillis()<timeout) text(g,notice.replace('\n',' '),3,h-10,w-5,noticeColor);
         else if (filter==1 && StoryClient.onboarding()) text(g,"Доп. контракты доступны после обучения",3,h-10,w-5,MUTED);
+        else if (filter==1 && board!=null) text(g,offerRefresh(),3,h-10,w-5,GOLD);
         else if (c!=null) text(g,QuestType.of(c.id()).label+"  •  "+footer(c),3,h-10,w-5,color(c));
         g.pose().popPose();
+    }
+
+    private String offerRefresh() {
+        long at=trader>=0 && trader<3?board.nextOffers().get(trader):board.nextOffers().stream().mapToLong(Long::longValue).min().orElse(board.now());
+        long left=Math.max(0,(at-board.now()-Math.max(0,Util.getMillis()-received)+999)/1000);
+        return left==0?"Обновление предложений…":"Обновление через %02d:%02d:%02d".formatted(left/3600,left/60%60,left%60);
     }
 
     private String footer(Card c) {

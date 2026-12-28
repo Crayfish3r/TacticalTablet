@@ -22,7 +22,14 @@ final class ContractOfferPolicy {
         return take(pool,result,type,preferred) || take(pool,result,type,preferred==QuestType.EASY?QuestType.MEDIUM:QuestType.EASY);
     }
     static <T> List<T> select(List<T> candidates,Function<T,QuestType> type,int tier,Random random) {
+        return select(candidates,type,tier,random,item->false);
+    }
+    /** Shuffle the complete eligible catalogue before retiring completed slots. This keeps the
+     * personal ordering and the advanced-slot roll stable throughout a rotation. */
+    static <T> List<T> select(List<T> candidates,Function<T,QuestType> type,int tier,Random random,
+                              java.util.function.Predicate<T> retired) {
         var pool=new ArrayList<>(candidates); Collections.shuffle(pool,random);
+        pool.removeIf(retired);
         var selected=new ArrayList<T>();
         basic(pool,selected,type,QuestType.EASY); basic(pool,selected,type,QuestType.MEDIUM);
         if (tier>0) {

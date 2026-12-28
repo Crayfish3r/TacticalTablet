@@ -18,7 +18,7 @@ import java.util.List;
 
 public final class ContractNetwork {
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
-            ResourceLocation.fromNamespaceAndPath("utopia","contracts"), () -> "3", "3"::equals, "3"::equals);
+            ResourceLocation.fromNamespaceAndPath("utopia","contracts"), () -> "4", "4"::equals, "4"::equals);
 
     public enum Action { OPEN, TAKE, CANCEL, CLAIM, TRACK }
     public enum Status { OFFER, ACTIVE, READY, DONE }
@@ -34,7 +34,18 @@ public final class ContractNetwork {
             return new Card(id,trader,title,brief,chapter,status,step,lines,reward,expires,tracked,x,z,radius,token,preview);
         }
     }
-    public record Board(long revision, List<Integer> reps, List<Card> cards, String notice, long now) {}
+    public record Board(long revision, List<Integer> reps, List<Card> cards, String notice, long now,
+                        List<Long> nextOffers) {
+        public Board {
+            nextOffers=List.copyOf(nextOffers);
+            if (nextOffers.size()!=3 || nextOffers.stream().anyMatch(at->at<now || at-now>ContractBook.ROTATION))
+                throw new IllegalArgumentException("Invalid offer refresh times");
+        }
+        public Board(long revision,List<Integer> reps,List<Card> cards,String notice,long now) {
+            this(revision,reps,cards,notice,now,List.of(ContractBook.rotationEnd(ContractBook.rotationAt(now)),
+                    ContractBook.rotationEnd(ContractBook.rotationAt(now)),ContractBook.rotationEnd(ContractBook.rotationAt(now))));
+        }
+    }
 
     private ContractNetwork() {}
 
@@ -86,6 +97,7 @@ public final class ContractNetwork {
             b.writeUtf(c.cancellation,256);
         }
         b.writeUtf(data.notice,160).writeLong(data.now);
+        for (long at:data.nextOffers) b.writeLong(at);
     }
 
     private static Board read(FriendlyByteBuf b) {
@@ -109,6 +121,7 @@ public final class ContractNetwork {
             cards.add(new Card(id,trader,title,brief,chapter,status,step,List.copyOf(lines),b.readUtf(160),
                     b.readLong(),b.readBoolean(),b.readInt(),b.readInt(),b.readInt(),b.readLong(),b.readUtf(256)));
         }
-        return new Board(version,reps,List.copyOf(cards),b.readUtf(160),b.readLong());
+        String notice=b.readUtf(160); long now=b.readLong();
+        return new Board(version,reps,List.copyOf(cards),notice,now,List.of(b.readLong(),b.readLong(),b.readLong()));
     }
 }

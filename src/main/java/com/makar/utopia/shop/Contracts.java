@@ -67,6 +67,8 @@ public final class Contracts {
         List<Job> rotation = List.of();
         List<Card> last = List.of();
         List<Integer> lastReps = List.of();
+        long nextRefresh=Long.MAX_VALUE, offerSampleAt;
+        List<Long> nextOffers=List.of(), lastNextOffers=List.of();
     }
 
     private Contracts() {}
@@ -175,13 +177,36 @@ public final class Contracts {
         return People.viewing(p);
     }
 
+    private static final String FLOW_COMPLETED="flowCompletedAt_";
+
     private static Session session(ServerPlayer p) {
         var s = sessions.get(p.getUUID());
-        long period = rotationAt(System.currentTimeMillis());
-        // Recompute only on board/request access, with stable random seed and current progression.
+        long now=System.currentTimeMillis(),period=rotationAt(now),end=rotationEnd(period);
+        // Recompute on board/request access. Cooling completed jobs occupy their old slots;
+        // retired jobs are removed only after shuffling the full catalogue.
         var j=PlayerWallet.journal(p);
-        s.period=period;
-        s.rotation=book.rotation(p.getUUID(),period,ContractOutcome.completed(j),t->j.getInt("rep_"+t),job->poolEligible(j,job));
+        s.period=period; s.offerSampleAt=now;
+        s.rotation=book.rotation(p.getUUID(),period,ContractOutcome.completed(j),t->j.getInt("rep_"+t),
+                job->poolEligible(j,job),job->ContractFlow.retired(completed(j,job,period),
+                        j.getLong(FLOW_COMPLETED+job.id()),now,end));
+        var next=new ArrayList<Long>();
+        var active=j.getCompound("active");
+        for (String trader:ContractBook.TRADERS) {
+            long at=end;
+            int tier=offerTier(j,trader);
+            boolean spare=book.jobs().stream().anyMatch(job->!job.story() && trader.equals(job.trader())
+                    && poolEligible(j,job) && ContractFlow.unlocked(QuestType.of(job.id()),tier)
+                    && !active.contains(job.id()) && !completed(j,job,period) && !s.rotation.contains(job));
+            // No spare candidate: the next full rotation is the only advertised refresh.
+            if (spare) for (Job job:s.rotation) {
+                if (!trader.equals(job.trader()) || !completed(j,job,period)) continue;
+                long ready=ContractFlow.readyAt(j.getLong(FLOW_COMPLETED+job.id()),now,end);
+                if (ready>now) at=Math.min(at,ready);
+            }
+            next.add(at);
+        }
+        s.nextOffers=List.copyOf(next);
+        s.nextRefresh=next.stream().mapToLong(Long::longValue).min().orElse(end);
         return s;
     }
 
@@ -527,6 +552,9 @@ public final class Contracts {
 
     static void recordCompletion(CompoundTag journal,String id,CompoundTag run,long now) {
         journal.putLong("done_"+id,id.equals(FieldWork.EVENT)?run.getLong("event"):rotationAt(now));
+        var job=book==null?null:book.find(id);
+        if (job!=null && !job.story() && !id.equals(FieldWork.EVENT) && !id.equals(AMBULANCE))
+            journal.putLong(FLOW_COMPLETED+id,now);
     }
 
     public static void markFound(ItemStack stack) {
@@ -827,7 +855,7 @@ public final class Contracts {
         sessions.get(p.getUUID()).doc.tick(p,now);
         if (p.tickCount%10!=0) return;
         var session=sessions.get(p.getUUID());
-        boolean rotated = session.period != rotationAt(now);
+        boolean rotated = session.period != rotationAt(now) || now>=session.nextRefresh;
         if (now>=session.retryPenaltyAt && !BodyanJobs.settlePenalty(p,now)) session.retryPenaltyAt=now+10000;
         if (now>=session.retryStocksAt && !BodyanJobs.migrateStocks(p,PlayerWallet.journal(p)))
             session.retryStocksAt=now+10000;
@@ -972,7 +1000,7 @@ public final class Contracts {
         var session = session(p);
         var journal = PlayerWallet.journal(p);
         var active = journal.getCompound("active");
-        long now = System.currentTimeMillis();
+        long now = session.offerSampleAt;
         var cards = new ArrayList<Card>();
         Delivery.cards(journal,cards);
         TrustTasks.cards(journal,cards);
@@ -1001,10 +1029,12 @@ public final class Contracts {
         session.attempts=attempts;
         Performance.Snapshot.CONTRACTS.built();
         var reps = ContractBook.TRADERS.stream().map(t -> journal.getInt("rep_"+t)).toList();
-        if (!force && cards.equals(session.last) && reps.equals(session.lastReps)) return;
+        if (!force && cards.equals(session.last) && reps.equals(session.lastReps)
+                && session.nextOffers.equals(session.lastNextOffers)) return;
         session.last = List.copyOf(cards);
         session.lastReps = reps;
-        ContractNetwork.send(p,new Board(++session.revision,reps,session.last,message,now));
+        session.lastNextOffers=session.nextOffers;
+        ContractNetwork.send(p,new Board(++session.revision,reps,session.last,message,now,session.nextOffers));
     }
 
     static boolean admin(ServerPlayer p, String id, boolean give) {
@@ -1034,6 +1064,7 @@ public final class Contracts {
             SupplyContracts.cancel(p,journal,id,active.getCompound(id),plan,false,true);
             remove(journal,id);
             journal.remove("done_"+id);
+            journal.remove(FLOW_COMPLETED+id);
         }
         boolean saved=commit(p,journal,plan,give ? "Выдано • "+HillContracts.definition(job).title() : "Сброшено • "+job.title());
         if (saved && (HillContracts.supported(job) || SupplyContracts.supports(job))) HillContractBlocks.reconcile(p.serverLevel());

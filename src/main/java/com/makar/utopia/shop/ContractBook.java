@@ -295,12 +295,17 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs, int format
 
     List<Job> rotation(UUID player,long period,int completed,java.util.function.ToIntFunction<String> reputation,
                        java.util.function.Predicate<Job> allowed) {
+        return rotation(player,period,completed,reputation,allowed,job->false);
+    }
+
+    List<Job> rotation(UUID player,long period,int completed,java.util.function.ToIntFunction<String> reputation,
+                       java.util.function.Predicate<Job> allowed,java.util.function.Predicate<Job> retired) {
         var result=new ArrayList<Job>();
         for (String trader:TRADERS) {
             var pool=jobs.stream().filter(j->!j.story() && trader.equals(j.trader()) && allowed.test(j)).toList();
             var random=new Random(player.getMostSignificantBits() ^ player.getLeastSignificantBits()
                     ^ (period * 0x9E3779B97F4A7C15L) ^ trader.hashCode());
-            result.addAll(ContractOfferPolicy.select(pool,j->QuestType.of(j.id()),ContractOfferPolicy.tier(completed,reputation.applyAsInt(trader)),random));
+            result.addAll(ContractOfferPolicy.select(pool,j->QuestType.of(j.id()),ContractOfferPolicy.tier(completed,reputation.applyAsInt(trader)),random,retired));
         }
         return List.copyOf(result);
     }
