@@ -30,6 +30,12 @@ public record PlayerProfile(Nickname username,long revision,long balanceCents,Ty
     static UUID canonicalUuid(String s)throws IOException{try{UUID u=UUID.fromString(s);if(u.toString().equals(s))return u;}catch(IllegalArgumentException ignored){}throw new IOException("Invalid UUID");}
     private static void validate(PlayerProfile p)throws IOException{
         var j=TypedNbt.children(p.journal);var b=TypedNbt.children(p.boundary);
+        var statistics=j.get(PlayerStatisticsData.TAG);
+        if(statistics!=null){
+            var fields=new HashMap<String,Long>();
+            for(var e:TypedNbt.children(statistics).entrySet())fields.put(e.getKey(),TypedNbt.number(e.getValue(),4));
+            try{PlayerStatisticsData.decode(fields);}catch(IllegalArgumentException ex){throw new IOException("Invalid player statistics",ex);}
+        }
         if(!BOUNDARY_KEYS.containsAll(b.keySet()))throw new IOException("Unknown boundary key");
         for(var e:b.entrySet())if(e.getValue().type()!= (e.getKey().equals("utopiaPvpVisit")?10:1))throw new IOException("Invalid boundary tag");
         for(var e:j.entrySet())if(e.getKey().startsWith("rep_")&&e.getValue().type()!=3)throw new IOException("Invalid reputation type");

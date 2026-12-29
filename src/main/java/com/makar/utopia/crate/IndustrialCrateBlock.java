@@ -72,6 +72,7 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
             if (startOpening(p.serverLevel(),pos,state)) {
                 if (!p.isCreative()) stack.shrink(1);
                 com.makar.utopia.shop.Contracts.openCrate(p,pos);
+                com.makar.utopia.shop.PlayerStatistics.crateOpened(p);
             }
             return InteractionResult.CONSUME;
         }
@@ -95,6 +96,7 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
 
         crowbar.wearFromOpening(stack, serverPlayer, hand);
         com.makar.utopia.shop.Contracts.openCrate(serverPlayer, pos);
+        com.makar.utopia.shop.PlayerStatistics.crateOpened(serverPlayer);
         if (state.is(Utopia.INDUSTRIAL_CRATE.get())) com.makar.utopia.shop.TutorialService.observed(serverPlayer,
                 com.makar.utopia.tutorial.TutorialRules.Step.CROWBAR);
         return InteractionResult.CONSUME;

@@ -18,9 +18,13 @@ public final class ProfileAdministration {
     private final NamedOwnership.CashObserver cashObserver;
     @FunctionalInterface public interface LivePrepare{TransactionCoordinator.LivePublication prepare(UUID locator,PlayerProfile before,UUID txn,Map<TransactionCoordinator.Store,byte[]> globals)throws IOException;}
     private final LivePrepare livePrepare;
+    @FunctionalInterface public interface LiveCommit { TransactionCoordinator.Outcome commit() throws IOException; }
+    @FunctionalInterface public interface OnlinePrepare { LiveCommit prepare(VerifiedIdentities.Binding binding,PlayerProfile before,PlayerProfile next,UUID txn,Map<TransactionCoordinator.Store,byte[]> globals)throws IOException; }
+    private final OnlinePrepare onlinePrepare;
     private final java.util.function.Consumer<Exception> uncertain;
     public ProfileAdministration(PlayerWalletBackend wallet,NamedOwnership.CashObserver cashObserver){this(wallet,cashObserver,(id,before,txn,images)->()->{},failure->{});}
-    public ProfileAdministration(PlayerWalletBackend wallet,NamedOwnership.CashObserver cashObserver,LivePrepare livePrepare,java.util.function.Consumer<Exception> uncertain){this.wallet=Objects.requireNonNull(wallet);this.cashObserver=Objects.requireNonNull(cashObserver);this.livePrepare=Objects.requireNonNull(livePrepare);this.uncertain=Objects.requireNonNull(uncertain);}
+    public ProfileAdministration(PlayerWalletBackend wallet,NamedOwnership.CashObserver cashObserver,LivePrepare livePrepare,java.util.function.Consumer<Exception> uncertain){this(wallet,cashObserver,livePrepare,uncertain,(binding,before,next,txn,globals)->{throw new IOException("Online adapter unavailable");});}
+    public ProfileAdministration(PlayerWalletBackend wallet,NamedOwnership.CashObserver cashObserver,LivePrepare livePrepare,java.util.function.Consumer<Exception> uncertain,OnlinePrepare onlinePrepare){this.wallet=Objects.requireNonNull(wallet);this.cashObserver=Objects.requireNonNull(cashObserver);this.livePrepare=Objects.requireNonNull(livePrepare);this.uncertain=Objects.requireNonNull(uncertain);this.onlinePrepare=Objects.requireNonNull(onlinePrepare);}
     private static void authorize(Operator op)throws IOException{if(op==null||op.level()<4)throw new IOException("OP level 4 required");}
     public static long parseCents(String input)throws IOException{
         if(input==null||input.length()>22||!input.matches("[0-9]+(?:\\.[0-9]{1,2})?"))throw new IOException("Use nonnegative dollars, up to 2 decimals, dot separator");
@@ -36,26 +40,38 @@ public final class ProfileAdministration {
     public UUID balance(Operator op,Nickname name,long cents,String reason)throws IOException{
         authorize(op);if(cents<0)throw new IOException("Negative balance");return change(op,name,"balanceCents",cents,reason);
     }
+    public UUID adjustBalance(Operator op,Nickname name,long cents,boolean add,String reason)throws IOException{
+        authorize(op);if(cents<=0)throw new IOException("Positive adjustment required");
+        long before=wallet.load(name).balanceCents();
+        final long after;try{after=PlayerStatisticsData.adjustBalance(before,cents,add);}catch(IllegalArgumentException ex){throw new IOException("Balance limit or insufficient funds",ex);}
+        return balance(op,name,after,reason);
+    }
     public UUID reputation(Operator op,Nickname name,String station,int value,String reason)throws IOException{
         authorize(op);if(!STATIONS.contains(station)||value<0)throw new IOException("Invalid station/reputation");return change(op,name,"rep_"+station,value,reason);
     }
     private void ensureAuditClean()throws IOException{if(!wallet.coordinator().pendingAdminAudit().isEmpty())throw new IOException("Unresolved administrative audit; recover before changes");}
     private UUID change(Operator op,Nickname name,String field,long value,String why)throws IOException{
-        why=reason(why);ensureAuditClean();var binding=wallet.offline(name);var old=wallet.load(name);
+        why=reason(why);ensureAuditClean();boolean online=wallet.online(name);var binding=online?wallet.identities().byName(name):wallet.offline(name);var old=wallet.load(name);
         boolean balance=field.equals("balanceCents");var journal=new LinkedHashMap<>(TypedNbt.children(old.journal()));
         var previousTag=journal.get(field);long previous=balance?old.balanceCents():previousTag==null?0:TypedNbt.number(previousTag,3);
         if(previous==value)throw new IOException("No change");if(!balance)journal.put(field,new TypedNbt.Tag(3,(int)value));
         var txn=UUID.randomUUID();var participants=balance?Set.of(TransactionCoordinator.Store.MARKET):Set.<TransactionCoordinator.Store>of();
         var next=wallet.next(old,balance?value:old.balanceCents(),TypedNbt.compound(journal),txn,participants);
-        var coordinator=wallet.coordinator();var image=coordinator.vanillaImage(binding.vanillaId());UUID prior=InventoryReceipt.read(image,binding.vanillaId());
-        byte[] vanilla=receiptImage(image,txn);long now=System.currentTimeMillis();
+        var coordinator=wallet.coordinator();long now=System.currentTimeMillis();
         var globals=balance?Map.of(TransactionCoordinator.Store.MARKET,NamedOwnership.balanceMarket(coordinator.marketImage(),old,value,txn,now,cashObserver)):Map.<TransactionCoordinator.Store,byte[]>of();
         var audit=new LinkedHashMap<String,Object>();audit.put("txn",txn.toString());audit.put("operator",op.name());audit.put("username",old.username().spelling());audit.put("time",now);audit.put("reason",why);audit.put("field",field);audit.put("old",previous);audit.put("new",value);audit.put("revisionBefore",old.revision());audit.put("revisionAfter",next.revision());audit.put("beforeHash",PlayerDataStore.hash(old.encode()));audit.put("afterHash",PlayerDataStore.hash(next.encode()));
         // The live server validates the candidate and freezes RAM publication BEFORE intent.
-        var publish=livePrepare.prepare(binding.vanillaId(),old,txn,globals);Objects.requireNonNull(publish);
+        final LiveCommit commit;
+        if(online)commit=Objects.requireNonNull(onlinePrepare.prepare(binding,old,next,txn,globals));
+        else {
+            var image=coordinator.vanillaImage(binding.vanillaId());UUID prior=InventoryReceipt.read(image,binding.vanillaId());
+            byte[] vanilla=receiptImage(image,txn);
+            var publish=Objects.requireNonNull(livePrepare.prepare(binding.vanillaId(),old,txn,globals));
+            commit=()->wallet.commitBound(binding,txn,prior,old,next,vanilla,globals,publish);
+        }
         try{
             coordinator.auditWrite(txn,false,StrictJson.encode(audit));
-            var result=wallet.commitBound(binding,txn,prior,old,next,vanilla,globals,publish);
+            var result=commit.commit();
             if(result!=TransactionCoordinator.Outcome.COMMITTED)throw new IOException("Administrative commit not confirmed");
             finish(txn,"COMMITTED");return txn;
         }catch(IOException|RuntimeException ex){uncertain.accept(ex);throw ex;}

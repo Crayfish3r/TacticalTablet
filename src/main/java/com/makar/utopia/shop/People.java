@@ -25,7 +25,7 @@ import java.util.*;
 
 @Mod.EventBusSubscriber(modid=Utopia.MOD_ID)
 public final class People {
-    private static final String VERSION="7";
+    private static final String VERSION="8";
     private static final net.minecraftforge.network.simple.SimpleChannel CHANNEL=NetworkRegistry.newSimpleChannel(
             ResourceLocation.fromNamespaceAndPath("utopia","people"),()->VERSION,VERSION::equals,VERSION::equals);
     private static final Map<UUID,Watch> watching=new HashMap<>();
@@ -37,7 +37,7 @@ public final class People {
         DECLINE, STATUS, GOAL, BALANCE, COORDINATES, MESSAGES, INVITES, BLOCK, UNBLOCK,
         SHARE_PIN, ACCEPT_PIN, DECLINE_PIN,
         SOS_LIST, SOS_SEND, SOS_RESPOND, SOS_DECLINE, SOS_END, SOS_INCOMING,
-        MONEY_VIEW, MONEY_INCOMING, MONEY_PREVIEW, MONEY_CONFIRM, MONEY_ASK, MONEY_ACCEPT, MONEY_DECLINE
+        MONEY_VIEW, MONEY_INCOMING, MONEY_PREVIEW, MONEY_CONFIRM, MONEY_ASK, MONEY_ACCEPT, MONEY_DECLINE, STATS_VIEW
     }
     public enum Status { FREE, LOOKING, TRADING, BUSY, SILENT }
     public enum Goal { ANY, LOOT, CONTRACTS, EVENT }
@@ -94,6 +94,22 @@ public final class People {
                          Optional<Settings> settings,Optional<SosNetwork.Update> calls,Optional<MoneyNetwork.Update> payments) {}
     public record Position(UUID id,boolean visible,int x,int z) {}
     public record Positions(UUID stream,long revision,List<Position> changes) {}
+    public record Statistics(UUID stream,long serial,List<List<String>> pages) {
+        public Statistics {
+            if(serial<=0||pages.size()!=4)throw new IllegalArgumentException("Invalid statistics packet");
+            pages=pages.stream().map(List::copyOf).toList();
+            for(var page:pages){if(page.size()>16)throw new IllegalArgumentException("Too many statistics rows");for(var line:page)if(line.length()>160)throw new IllegalArgumentException("Statistics row too long");}
+        }
+    }
+    private static void writeStatistics(Statistics packet,FriendlyByteBuf b){
+        b.writeUUID(packet.stream()).writeVarLong(packet.serial());
+        for(var page:packet.pages()){b.writeVarInt(page.size());for(var line:page)b.writeUtf(line,160);}
+    }
+    private static Statistics readStatistics(FriendlyByteBuf b){
+        var stream=b.readUUID();long serial=b.readVarLong();var pages=new ArrayList<List<String>>();
+        for(int i=0;i<4;i++){int count=b.readVarInt();if(count<0||count>16)throw new IllegalArgumentException("Statistics row count");var page=new ArrayList<String>();for(int n=0;n<count;n++)page.add(b.readUtf(160));pages.add(page);}
+        if(b.isReadable())throw new IllegalArgumentException("Trailing statistics data");return new Statistics(stream,serial,pages);
+    }
     public record Message(UUID id,long time,UUID from,UUID to,String name,String text,boolean notifyRecipient) {}
     private static boolean hasReference(Action action) {
         return action==Action.SHARE_PIN || action==Action.ACCEPT_PIN || action==Action.DECLINE_PIN
@@ -152,6 +168,9 @@ public final class People {
                     b.writeBoolean(r.quote!=null);
                     if (r.quote!=null) MoneyNetwork.offer(b,r.quote);})
                 .decoder(b->new Reply(b.readUUID(),b.readVarLong(),b.readEnum(Result.class),b.readVarLong(),b.readBoolean()?MoneyNetwork.offer(b):null))
+                .consumerMainThread((r,c)->DistExecutor.unsafeRunWhenOn(Dist.CLIENT,()->()->PeoplePanel.accept(r))).add();
+        CHANNEL.messageBuilder(Statistics.class,9,NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(People::writeStatistics).decoder(People::readStatistics)
                 .consumerMainThread((r,c)->DistExecutor.unsafeRunWhenOn(Dist.CLIENT,()->()->PeoplePanel.accept(r))).add();
     }
 
@@ -354,6 +373,14 @@ public final class People {
     private static Result act(ServerPlayer p,Request r,Watch watch) {
         boolean self=p.getUUID().equals(r.target);
         switch (r.action) {
+            case STATS_VIEW -> {
+                if(!self||!PlayerWallet.namedUsable())return Result.DENIED;
+                try{
+                    var data=PlayerStatisticsView.snapshot(p.getUUID(),p);
+                    CHANNEL.send(PacketDistributor.PLAYER.with(()->p),new Statistics(r.stream,r.serial,PlayerStatisticsView.pages(data)));
+                    return Result.OK;
+                }catch(java.io.IOException|RuntimeException ex){PlayerWallet.requireKnownOutcome(ex);PlayerWallet.reportFailure("Player statistics view failed",ex);return Result.SAVE;}
+            }
             case MONEY_VIEW -> {
                 if (!self) return Result.INVALID;
                 syncMoney(p);

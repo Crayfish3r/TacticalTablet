@@ -19,6 +19,7 @@ final class NamedPlayerTransactions {
     // Created on the server thread on first use; released on server stop (integrated server too).
     private static ParticipantScope<ServerPlayer,Participant> scope;
     static void stop(){scope=null;}
+    static boolean adminIdle(){return scope==null||!scope.busy();}
     private static void thread(ServerPlayer p){if(!p.server.isSameThread())throw new IllegalStateException("Wrong transaction thread");}
     private static ParticipantScope<ServerPlayer,Participant> scope(ServerPlayer p){thread(p);if(scope==null)scope=new ParticipantScope<>();return scope;}
     private static Result stage(ServerPlayer p,Participant participant,Supplier<Result> action){

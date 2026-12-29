@@ -42,6 +42,8 @@ enum ContractOutcome {
             else journal.putBoolean("kept_"+id,true);
             journal.putInt("completedCount",counts && count<Integer.MAX_VALUE?count+1:count);
         }
+        PlayerStatistics.outcome(journal,this);
+        if(counts&&id.equals(FieldWork.EVENT))PlayerStatistics.record(journal,com.makar.utopia.persistence.player.PlayerStatisticsData.Key.EVENTS,1);
         Contracts.remove(journal,id);
     }
 }

@@ -39,6 +39,8 @@ public final class Shipment {
             TransactionService.reputation(j,"HILL",-3);
         } else j.putInt(LOAD,n+1);
         String msg=pry?"Груз вскрыт • −"+loss+" репутации у Бодяна":"Груз "+(n+1)+"/3 • Отнесите Бодяну";
+        if(pry)PlayerStatistics.record(j,com.makar.utopia.persistence.player.PlayerStatisticsData.Key.CRATES,1);
+        PlayerStatistics.record(j,com.makar.utopia.persistence.player.PlayerStatisticsData.Key.SHIPMENT_CRATES,1);
         if (!Contracts.save(p,j,plan,PlayerWallet.balance(p),msg)) return false;
         hint(p,msg);
         FieldWork.sound(p,pry?Utopia.ALT:Utopia.NOTICE);

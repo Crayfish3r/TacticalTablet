@@ -1242,6 +1242,30 @@ public final class Market {
             }
         }
         for (var station:missed) modified|=missedContract(next,station,now);
+        if (PlayerWallet.jsonActive() && (trade!=null && trade.payment>=0 || !totals.isEmpty())) {
+            if(journal==null)journal=before.copy();
+            var K=com.makar.utopia.persistence.player.PlayerStatisticsData.Key.SELL_OPERATIONS;
+            if(!totals.isEmpty()) {
+                PlayerStatistics.record(journal,K,1);
+                for(var total:totals.values()) {
+                    PlayerStatistics.record(journal,com.makar.utopia.persistence.player.PlayerStatisticsData.Key.SELL_UNITS,total.units());
+                    PlayerStatistics.record(journal,com.makar.utopia.persistence.player.PlayerStatisticsData.Key.SELL_CENTS,total.cents());
+                    PlayerStatistics.station(journal,total.station(),false,total.cents());
+                }
+            }
+            if(trade!=null&&trade.payment>=0) {
+                boolean buy=trade.units<0;
+                PlayerStatistics.record(journal,buy?com.makar.utopia.persistence.player.PlayerStatisticsData.Key.BUY_OPERATIONS:K,1);
+                PlayerStatistics.record(journal,buy?com.makar.utopia.persistence.player.PlayerStatisticsData.Key.BUY_UNITS:com.makar.utopia.persistence.player.PlayerStatisticsData.Key.SELL_UNITS,Math.abs((long)trade.units));
+                PlayerStatistics.record(journal,buy?com.makar.utopia.persistence.player.PlayerStatisticsData.Key.BUY_CENTS:com.makar.utopia.persistence.player.PlayerStatisticsData.Key.SELL_CENTS,trade.payment);
+                PlayerStatistics.station(journal,trade.owner,buy,trade.payment);
+            }
+        }
+        if(PlayerWallet.jsonActive()&&redemption>0){
+            if(journal==null)journal=before.copy();
+            if("trophy".equals(cashSource))PlayerStatistics.record(journal,com.makar.utopia.persistence.player.PlayerStatisticsData.Key.TROPHY_CENTS,redemption);
+            else if("trainer".equals(cashSource))PlayerStatistics.record(journal,com.makar.utopia.persistence.player.PlayerStatisticsData.Key.TRAINER_CENTS,redemption);
+        }
         if (!modified) return PlayerWallet.jsonActive()?NamedPlayerTransactions.commit(p,changes,balance,journal,store,null,unused->{}):PlayerWallet.persist(p,changes,balance,journal,null);
         // Record only in the candidate ledger. Recovery selects it iff the wallet save commits.
         InfoStats.cash(next.orders,beforeBalance,balance,now);
@@ -1285,12 +1309,22 @@ public final class Market {
         return Result.COMMITTED;
     }
 
-    /** Offline admin mutation: same WAL as gameplay, install validated RAM state inside commit. */
+    /** Admin mutation: same WAL as gameplay, install validated RAM state inside commit. */
     static com.makar.utopia.persistence.player.TransactionCoordinator.LivePublication adminPublication(UUID actor,
             com.makar.utopia.persistence.player.PlayerProfile before,UUID txn,
             Map<com.makar.utopia.persistence.player.TransactionCoordinator.Store,byte[]> globals)throws IOException{
-        if(!PlayerWallet.namedUsable()||state==null||committing||store==null)throw new IOException("Market unavailable");
-        if(PersistenceRuntime.onlineLocator(actor))throw new IOException("Disconnect the target player before administrative mutation");
+        return adminPublication(actor,before,txn,globals,false);
+    }
+    static com.makar.utopia.persistence.player.TransactionCoordinator.LivePublication adminOnlinePublication(UUID actor,
+            com.makar.utopia.persistence.player.PlayerProfile before,UUID txn,
+            Map<com.makar.utopia.persistence.player.TransactionCoordinator.Store,byte[]> globals)throws IOException{
+        return adminPublication(actor,before,txn,globals,true);
+    }
+    private static com.makar.utopia.persistence.player.TransactionCoordinator.LivePublication adminPublication(UUID actor,
+            com.makar.utopia.persistence.player.PlayerProfile before,UUID txn,
+            Map<com.makar.utopia.persistence.player.TransactionCoordinator.Store,byte[]> globals,boolean online)throws IOException{
+        if(!PlayerWallet.namedUsable()||state==null||committing||store==null||!NamedPlayerTransactions.adminIdle())throw new IOException("Market unavailable");
+        if(PersistenceRuntime.onlineLocator(actor)!=online)throw new IOException("Administrative session changed");
         if(globals.isEmpty())return ()->{};
         if(globals.size()!=1||!globals.containsKey(com.makar.utopia.persistence.player.TransactionCoordinator.Store.MARKET))throw new IOException("Unexpected administrative participants");
         var next=store.adminCandidate(globals.get(com.makar.utopia.persistence.player.TransactionCoordinator.Store.MARKET),actor,before.marketReceipt(),txn);

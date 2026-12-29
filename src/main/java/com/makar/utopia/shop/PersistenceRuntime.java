@@ -57,7 +57,7 @@ public final class PersistenceRuntime {
             Utopia.LOGGER.info("Utopia NAME_JSON active: {} admitted profiles, recovery={}, audit={}, durability={}",allowed.size(),recovered,audit,manifest.durability());
         }catch(IOException|RuntimeException ex){poisoned=true;if(c!=null)try{c.close();}catch(IOException close){ex.addSuppressed(close);}throw ex;}
     }
-    static void stopped(){admission=new Admission(null,Map.of());verified.clear();server=null;durability=null;named=false;poisoned=false;}
+    static void stopped(){PlayerStatistics.clear();StatisticsReport.clear();admission=new Admission(null,Map.of());verified.clear();server=null;durability=null;named=false;poisoned=false;}
     public static boolean active(){return named;}
     public static boolean poisoned(){return poisoned;}
     public static boolean usable(){return !named||!poisoned&&PlayerWallet.namedUsable();}
@@ -85,6 +85,7 @@ public final class PersistenceRuntime {
         verified.add(p);
     }
     static boolean onlineLocator(UUID id){var s=server;return s!=null&&s.getPlayerList().getPlayer(id)!=null;}
+    static Map<UUID,String> registeredProfiles(){return admission.registered();}
     static void replaced(ServerPlayer original,ServerPlayer replacement){if(named&&verified.remove(original))verified.add(replacement);}
     /** Main-thread second admission check, before PlayerList loads the player's inventory.
      * The network-thread canPlayerLogin guard remains pure and uses the immutable mapping. */
@@ -126,7 +127,7 @@ public final class PersistenceRuntime {
         if(!p.server.isSameThread()||!PlayerWallet.namedUsable()){poison(new IOException("Vanilla save outside idle coordinator"));return false;}
         if(!verified.contains(p)||!registered(p.getGameProfile()))return false;
         var current=p.server.getPlayerList().getPlayer(p.getUUID());if(current!=null&&current!=p)return false;
-        try{PlayerWallet.flushBoundary(p);return !poisoned;}catch(IOException|RuntimeException ex){poison(ex);return false;}
+        try{PlayerWallet.flushBeforeSave(p);return !poisoned;}catch(IOException|RuntimeException ex){poison(ex);return false;}
     }
     public static boolean beforeWorldSave(MinecraftServer s){
         if(!named||s!=server)return true;

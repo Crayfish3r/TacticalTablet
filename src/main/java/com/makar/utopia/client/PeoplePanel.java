@@ -38,6 +38,7 @@ public final class PeoplePanel {
     private PeopleChat chat;
     private SosPanel sos;
     private MoneyPanel money;
+    private StatisticsPanel statistics;
     private static long listVersion;
     private long source=-1;
     private List<UUID> filtered=List.of();
@@ -99,6 +100,10 @@ public final class PeoplePanel {
         }
     }
 
+    public static void accept(People.Statistics packet) {
+        if(!packet.stream().equals(stream)||packet.serial()!=pending||submitted!=People.Action.STATS_VIEW)return;
+        if(Minecraft.getInstance().screen instanceof TabletPrototypeScreen screen){var panel=screen.map().people;if(panel.statistics!=null){panel.statistics.accept(packet);revision++;}}
+    }
     public static void accept(People.Reply reply) {
         if (!reply.stream().equals(stream) || reply.serial()!=pending) return;
         pending=0;
@@ -169,6 +174,7 @@ public final class PeoplePanel {
         settings=null;
         SosPanel.clear();
         MoneyPanel.clear();
+        if(Minecraft.getInstance().screen instanceof TabletPrototypeScreen tablet)tablet.map().people.statistics=null;
         if (Minecraft.getInstance().screen instanceof TabletPrototypeScreen screen && screen.map().people.money!=null)
             screen.map().people.money=MoneyPanel.history();
         update(List.of(),0);
@@ -226,6 +232,7 @@ public final class PeoplePanel {
         settings=null;
         SosPanel.clear();
         MoneyPanel.clear();
+        if(Minecraft.getInstance().screen instanceof TabletPrototypeScreen tablet)tablet.map().people.statistics=null;
         notice="";
         sequence=0;
         waiting=false;
@@ -302,6 +309,7 @@ public final class PeoplePanel {
         selected=id;
         sos=null;
         money=null;
+        statistics=null;
         chat=null;
         blocks=false;
         revision++;
@@ -326,7 +334,7 @@ public final class PeoplePanel {
         g.fill(0,0,384,h,BG);
         g.fill(0,0,384,23,PANEL);
         g.fill(6,7,8,16,SAND);
-        String back=money!=null?"profile":sos!=null && sos.nested()?"sos.calls":blocks?"profile":chat!=null?chat.backLabel(inbox):"title";
+        String back=money!=null||statistics!=null?"profile":sos!=null && sos.nested()?"sos.calls":blocks?"profile":chat!=null?chat.backLabel(inbox):"title";
         label(g,selected==null && !inbox && sos==null?tr("title"):"< "+tr(back),13,7,79,MINT);
         button(g,313,3,65,17,tr("map")+" >",false);
         if (!notice.isEmpty() || pending!=0) {
@@ -341,6 +349,7 @@ public final class PeoplePanel {
             return;
         }
         refresh(h);
+        if (statistics!=null) { statistics.draw(g,h);return; }
         if (money!=null) { money.draw(g,h); return; }
         if (sos!=null) { sos.draw(g,h); return; }
         if (chat!=null) { chat.draw(g,h); return; }
@@ -395,8 +404,9 @@ public final class PeoplePanel {
         label(g,status(r),206,32,167,SAND);
         label(g,tr("ping",r.ping()),206,45,167,MUTED);
         g.fill(12,59,372,60,FIELD);
+        if(self(r))button(g,277,61,95,16,"Статистика >",false);
         label(g,tr("completed",r.completed()),12,65,188,MUTED);
-        if (r.cents().isPresent()) label(g,Shop.dollars(r.cents().getAsLong()),206,65,166,PAPER);
+        if (r.cents().isPresent()) label(g,Shop.dollars(r.cents().getAsLong()),206,65,self(r)?68:166,PAPER);
         else label(g,tr("hidden"),206,65,166,MUTED);
     }
 
@@ -481,6 +491,7 @@ public final class PeoplePanel {
         }
         if (waiting || settings==null) return;
         refresh(h);
+        if (statistics!=null) { if(pending==0&&statistics.click(x,y,h))request(People.Action.STATS_VIEW,Minecraft.getInstance().player.getUUID());return; }
         if (money!=null) { if (pending==0) money.click(this,x,y,h); return; }
         if (sos!=null) { sos.click(this,x,y,h); return; }
         if (chat!=null) { chat.click(this,x,y,h); return; }
@@ -537,7 +548,8 @@ public final class PeoplePanel {
         }
         if (r==null) return;
         if (self(r)) {
-            if (y>=83 && y<103) {
+            if (x>=277&&x<372&&y>=61&&y<77&&pending==0){statistics=new StatisticsPanel();request(People.Action.STATS_VIEW,selected);revision++;}
+            else if (y>=83 && y<103) {
                 boolean goal=r.presence().status()==People.Status.LOOKING;
                 if (!goal || x<204) request(People.Action.STATUS,selected);
                 else if (x>=208) request(People.Action.GOAL,selected);
@@ -569,7 +581,8 @@ public final class PeoplePanel {
 
     private void refilter() { source=-1; scroll=0; revision++; }
     private void back() {
-        if (money!=null) {
+        if (statistics!=null) {statistics=null;revision++;}
+        else if (money!=null) {
             if (!money.back()) money=null;
             revision++;
         } else if (sos!=null) {
@@ -588,7 +601,8 @@ public final class PeoplePanel {
     }
     void scroll(double delta) {
         int step=delta>0?1:-1;
-        if (money!=null) money.scroll(step);
+        if (statistics!=null) statistics.scroll(step);
+        else if (money!=null) money.scroll(step);
         else if (sos!=null) sos.scroll(step);
         else if (chat!=null) chat.scroll(step);
         else if (inbox) inboxScroll=Math.max(0,inboxScroll-step);

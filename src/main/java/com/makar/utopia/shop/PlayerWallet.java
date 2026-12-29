@@ -65,6 +65,7 @@ final class PlayerWallet {
     static ProfileAdministration administration(){if(!namedUsable())throw new IllegalStateException("Named persistence unavailable");return json.administration();}
     static CompoundTag boundary(ServerPlayer player)throws IOException{if(!namedUsable())throw new IOException("Named persistence unavailable");return json.boundary(player);}
     static void flushBoundary(ServerPlayer player)throws IOException{if(json!=null&&json.attached(player)){if(!namedUsable())throw new IOException("Named persistence unavailable");json.flushBoundary(player);}}
+    static void flushBeforeSave(ServerPlayer player)throws IOException{if(json!=null&&json.attached(player)){if(!namedUsable())throw new IOException("Named persistence unavailable");json.flushBeforeSave(player);}}
     static void commitBoundary(ServerPlayer player,Map<Integer,ItemStack> changes)throws IOException{if(!namedUsable())throw new IOException("Named persistence unavailable");json.commitBoundary(player,changes);}
     static boolean saveNewBaseline(ServerPlayer p){
         if(!namedUsable())return false;
@@ -94,7 +95,7 @@ final class PlayerWallet {
 
     static void logout(ServerPlayer player) {
         if (json==null) return;
-        try { if(!PersistenceRuntime.poisoned())flushBoundary(player);json.detach(player); }
+        try { if(!PersistenceRuntime.poisoned())flushBeforeSave(player);json.detach(player); }
         catch (IOException | RuntimeException ex) { throw PersistenceRuntime.fatal(ex); }
     }
 

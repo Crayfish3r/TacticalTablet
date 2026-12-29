@@ -78,6 +78,8 @@ final class TransactionService {
                 || !id.equals(FieldWork.EVENT) && Contracts.completed(PlayerWallet.journal(player),job,ContractBook.rotationAt(now)))
             return Result.CONFLICT;
         outcome.apply(journal,id,now);
+        PlayerStatistics.record(journal,com.makar.utopia.persistence.player.PlayerStatisticsData.Key.CONTRACT_CENTS,
+                com.makar.utopia.persistence.player.PlayerStatisticsData.balanceIn(PlayerWallet.balance(player),cents));
         if (outcome.advancesStory) {
             var before=TrustStory.state(journal);
             TrustStory.order(journal,job.trader(),now);

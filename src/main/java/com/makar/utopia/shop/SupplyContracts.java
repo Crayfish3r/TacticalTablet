@@ -216,6 +216,7 @@ public final class SupplyContracts {
         var updated=Arrays.copyOf(seen,n+1);updated[n]=pos.asLong();r.putLongArray("seen",updated);
         r.putInt("received",r.getInt("received")+amount);
         if (n+1==boxes) {r.putInt("step",1);r.remove("count");} else r.putInt("count",n+1);
+        PlayerStatistics.record(next,com.makar.utopia.persistence.player.PlayerStatisticsData.Key.CRATES,1);
         if (Contracts.commit(p,next,plan,"Дефицитный груз • "+(n+1)+"/"+boxes)) {
             HillContractBlocks.reconcileSupplyClaim(p.serverLevel(),pos);
             Contracts.openCrate(p,pos);
