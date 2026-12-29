@@ -26,6 +26,15 @@ final class StockBatch {
         return !run.isEmpty() && !legacyDone(run) && !run.hasUUID(ID);
     }
 
+    /** Same batch prerequisites as bind, without a receipt, random draw or world mutation. */
+    static boolean available(ServerLevel level) {
+        var index=CrateDrops.portPines(level);
+        if (index==null) return false;
+        if (index.values().stream().anyMatch(crate->!crate.delivery())) return true;
+        var supply=Incidents.supply(level);
+        return supply!=null && supply.boxes().stream().map(BlockPos::of)
+                .anyMatch(pos->BodyanRules.port(pos.getX(),pos.getZ()));
+    }
     static boolean bind(ServerLevel level,CompoundTag run,boolean migrating) {
         var index=CrateDrops.portPines(level);
         if (index==null) return false;

@@ -63,6 +63,10 @@ public final class SupplyContracts {
         return bound(item) && run.hasUUID(ContractAttempt.KEY) && item.getTag().getUUID(BOUND).equals(run.getUUID(ContractAttempt.KEY));
     }
     private static boolean key(ServerPlayer p,CompoundTag run) { return count(p,run,new ItemStack(QuestItem.MASTER_KEY.item()),true)>=1; }
+    static boolean medicalKeyOnCursor(ServerPlayer p,CompoundTag run) {
+        var cursor=p.containerMenu.getCarried();
+        return active(run) && cursor.is(QuestItem.MASTER_KEY.item()) && belongs(cursor,run);
+    }
     private static int count(ServerPlayer p,CompoundTag run,ItemStack wanted,boolean tagged) {
         if (wanted.isEmpty()) return 0;
         int n=0;
@@ -92,6 +96,15 @@ public final class SupplyContracts {
     }
     private static void discard(ServerPlayer p,CompoundTag run,InventoryPlan plan) {
         for (int i=0;i<p.getInventory().getContainerSize();i++) if (belongs(p.getInventory().getItem(i),run)) plan.set(i,ItemStack.EMPTY);
+    }
+    static boolean offerAvailable(CompoundTag journal,Job job) {
+        if (!supports(job)) return true;
+        return switch(job.id()) {
+            case SUPPLY -> Market.hasDeficitOrder();
+            case MED -> !journal.getBoolean(DEBT) && HospitalBandits.available()
+                    && MEDS.stream().noneMatch(id->medicine(id,1).isEmpty());
+            default -> true;
+        };
     }
     static boolean issue(ServerPlayer p,CompoundTag journal,Job job,InventoryPlan plan,long now) {
         if (!supports(job)) return true;
@@ -190,6 +203,9 @@ public final class SupplyContracts {
         if (!live(SUPPLY,r,now)||r.getInt("step")!=0 || !r.getString("area").equals(CityBoundaries.contractArea(p.serverLevel(),pos.getX()+0.5,pos.getZ()+0.5))) return false;
         var seen=r.getLongArray("seen");
         for (long prior:seen) if (prior==pos.asLong()) { hint(p,"Этот ящик уже учтён в заказе");return true; }
+        if (!Market.supplyClaimAvailable(p.serverLevel(),pos,HillContractBlocks.generation(p.serverLevel(),pos))) {
+            hint(p,"Ящик уже учтён или журнал ящиков заполнен • обратитесь к администратору");return true;
+        }
         int boxes=r.getInt("boxes"),total=r.getInt("total"),n=seen.length;
         var template=goods(r);
         if (template.isEmpty()||boxes<1||boxes>3||n>=boxes||total<boxes) return true;
@@ -201,9 +217,7 @@ public final class SupplyContracts {
         r.putInt("received",r.getInt("received")+amount);
         if (n+1==boxes) {r.putInt("step",1);r.remove("count");} else r.putInt("count",n+1);
         if (Contracts.commit(p,next,plan,"Дефицитный груз • "+(n+1)+"/"+boxes)) {
-            var level=p.serverLevel();var state=level.getBlockState(pos);
-            HillContractBlocks.clearFallen(level,pos);
-            if (state.is(Utopia.INDUSTRIAL_CRATE.get())) level.setBlock(pos,IndustrialCrateBlock.storyState(true,true).setValue(HorizontalDirectionalBlock.FACING,state.getValue(HorizontalDirectionalBlock.FACING)),Block.UPDATE_ALL);
+            HillContractBlocks.reconcileSupplyClaim(p.serverLevel(),pos);
             Contracts.openCrate(p,pos);
         }
         return true;
@@ -309,24 +323,26 @@ public final class SupplyContracts {
     static boolean blocked(ServerPlayer p,Shop.Station station) {
         var j=PlayerWallet.journal(p);if(station==Shop.Station.HILL)return j.getLong(IGNORE)>System.currentTimeMillis();
         if(station!=Shop.Station.MEDICAL)return false;
-        var r=run(j,MED);return j.getBoolean(DEBT)||active(r)&&!key(p,r);
+        var r=run(j,MED);return active(r)&&!key(p,r);
     }
     static boolean beforeTalk(ServerPlayer p,Shop.Station station) {
-        if (!blocked(p,station))return false;
-        if(station==Shop.Station.HILL){hint(p,"Бодян игнорирует вас");return true;}
+        if(station==Shop.Station.HILL){if(!blocked(p,station))return false;hint(p,"Бодян игнорирует вас");return true;}
+        if(station!=Shop.Station.MEDICAL)return false;
         var j=TransactionService.journal(p);var r=run(j,MED);long now=System.currentTimeMillis();var plan=new InventoryPlan(p.getInventory());
         if(active(r)&&!key(p,r)) {
+            if(medicalKeyOnCursor(p,r)){hint(p,"Верните ключ в инвентарь");return true;}
             discard(p,r,plan);j.putBoolean(DEBT,true);ContractOutcome.CANCELLED.apply(j,MED,now);
             if(!Contracts.commit(p,j,plan,"Ключ потерян • долг Доку $150"))return true;
             say(p,"Док: Ключ потерял? $150. Shift + ПКМ, чтобы оплатить.");return true;
         }
-        if (!p.isShiftKeyDown()){hint(p,"Док: Сначала верни $150 • Shift + ПКМ — оплатить");return true;}
-        long balance=PlayerWallet.balance(p);if(balance<15000){hint(p,"Недостаточно денег • долг $150");return true;}
+        if (!j.getBoolean(DEBT))return false;
+        if (!p.isShiftKeyDown()){hint(p,"Док: Долг $150 • Shift + ПКМ — оплатить. Торговля доступна.");return false;}
+        long balance=PlayerWallet.balance(p);if(balance<15000){hint(p,"Долг Доку $150 • торговля доступна до погашения");return false;}
         j.remove(DEBT);Contracts.save(p,j,plan,balance-15000,"Долг Доку погашен −$150");return true;
     }
     static void cancel(ServerPlayer p,CompoundTag j,String id,CompoundTag r,InventoryPlan plan,boolean expiry,boolean admin) {
         if(!active(r))return;
-        if(id.equals(MED)&&!admin&&(expiry||!key(p,r)))j.putBoolean(DEBT,true);
+        if(id.equals(MED)&&ReliabilityRules.medicalDebt(admin,key(p,r)))j.putBoolean(DEBT,true);
         discard(p,r,plan);
         if(id.equals(SUPPLY)&&!admin&&r.getInt("received")>0) {
             j.putLong(IGNORE,System.currentTimeMillis()+10*ContractBook.MINUTE);

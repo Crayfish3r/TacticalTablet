@@ -48,6 +48,8 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
     @Override
     public InteractionResult use(BlockState state, Level level, BlockPos pos, Player player,
                                  InteractionHand hand, BlockHitResult hit) {
+        if (state.is(Utopia.INDUSTRIAL_CRATE.get()) && level instanceof ServerLevel server
+                && com.makar.utopia.shop.HillContractBlocks.reconcileSupplyClaim(server,pos)) return InteractionResult.CONSUME;
         if (state.is(Utopia.INCIDENT_CRATE.get()) && player instanceof ServerPlayer p
                 && !com.makar.utopia.shop.NewPlayerExperience.canStart(p)) {
             com.makar.utopia.shop.NewPlayerExperience.hint(p,com.makar.utopia.shop.NewPlayerExperience.LOCKED);
@@ -129,6 +131,8 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
 
     @Override
     public void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
+        if (state.is(Utopia.INDUSTRIAL_CRATE.get())
+                && com.makar.utopia.shop.HillContractBlocks.reconcileSupplyClaim(level,pos)) return;
         if (state.getValue(LID) != Lid.OPENING) return;
         BlockState opened = state.setValue(LID, Lid.OPEN);
         if (state.is(Utopia.INCIDENT_CRATE.get())) {
@@ -150,6 +154,16 @@ public final class IndustrialCrateBlock extends HorizontalDirectionalBlock {
         }
     }
 
+    /** The WAL already granted the cargo. Project only an empty opened crate, not loot. */
+    public static boolean projectSupplyClaim(ServerLevel level,BlockPos pos) {
+        var current=level.getBlockState(pos);
+        if (!current.is(Utopia.INDUSTRIAL_CRATE.get())) return false;
+        var target=current.setValue(LID,Lid.OPEN);
+        if (current!=target && (!level.setBlock(pos,target,UPDATE_ALL) || level.getBlockState(pos)!=target)) return false;
+        CrateDrops.blockChanged(level,pos,target);
+        OpenCrateTimers.changed(level,pos,true);
+        return true;
+    }
     public static boolean incidentOpening(BlockState state) {
         return state.is(Utopia.INCIDENT_CRATE.get()) && state.getValue(LID)==Lid.OPENING;
     }

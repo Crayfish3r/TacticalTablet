@@ -210,7 +210,7 @@ final class Delivery {
         var list=new ArrayList<>(base.options());
         if (!j.getCompound("deliveryPending").isEmpty()) list.add(line("collect","[Забрать] Отложенные припасы"));
         var s=stage(j);
-        if (!StoryRework.active(j) && s.timed() && s.owner().equals(t.name())) list.add(line("cancel_training","[Отказ] Прервать поручение (−2 реп.)"));
+        if (!StoryRework.enabled(j) && s.timed() && s.owner().equals(t.name())) list.add(line("cancel_training","[Отказ] Прервать поручение (−2 реп.)"));
         return new Scene(base.text(),List.copyOf(list));
     }
 
@@ -240,7 +240,8 @@ final class Delivery {
         switch(action) {
             case "work","family","road" -> j.putString("origin",action);
             case "start" -> {
-                if (!StoryRework.giftLight(p,plan)) return false;
+                // reply31_start is committed with the inventory and the stage, not on the client.
+                if (first && !StoryRework.giftLight(p,plan)) return false;
                 move(j,Stage.DOC);
                 note="Новенький • Бандажи у Дока за стеной";
             }

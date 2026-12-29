@@ -335,7 +335,7 @@ final class MarketStore {
             if (!fields.has("passiveTick")) fields.addProperty("passiveTick",0);
         }
         var orders = ledger.orders();
-        try { PlateStock.validate(orders); LogisticsLedger.validate(orders); Market.validateUsed(ledger); InfoStats.validate(orders); }
+        try { PlateStock.validate(orders); LogisticsLedger.validate(orders); SupplyClaimLedger.validate(orders); Market.validateUsed(ledger); InfoStats.validate(orders); }
         catch (RuntimeException ex) { throw new IOException("Invalid logistics ledger",ex); }
         for (var entry : orders.entrySet()) {
             String key = entry.getKey();

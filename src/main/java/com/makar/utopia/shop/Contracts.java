@@ -182,28 +182,47 @@ public final class Contracts {
     private static Session session(ServerPlayer p) {
         var s = sessions.get(p.getUUID());
         long now=System.currentTimeMillis(),period=rotationAt(now),end=rotationEnd(period);
-        // Recompute on board/request access. Cooling completed jobs occupy their old slots;
-        // retired jobs are removed only after shuffling the full catalogue.
+        // Freeze dynamic eligibility for this projection. Remove unavailable jobs only
+        // after the full static catalogue has been shuffled: do not reroll rarity.
         var j=PlayerWallet.journal(p);
-        s.period=period; s.offerSampleAt=now;
-        s.rotation=book.rotation(p.getUUID(),period,ContractOutcome.completed(j),t->j.getInt("rep_"+t),
-                job->poolEligible(j,job),job->ContractFlow.retired(completed(j,job,period),
-                        j.getLong(FLOW_COMPLETED+job.id()),now,end));
-        var next=new ArrayList<Long>();
         var active=j.getCompound("active");
+        var allowed=new HashSet<Job>();
+        var unavailable=new HashSet<Job>();
+        var cooling=new TreeSet<Long>();
+        var readyByJob=new HashMap<Job,Long>();
+        var blockedTraders=new HashSet<String>();
         for (String trader:ContractBook.TRADERS) {
-            long at=end;
-            int tier=offerTier(j,trader);
-            boolean spare=book.jobs().stream().anyMatch(job->!job.story() && trader.equals(job.trader())
-                    && poolEligible(j,job) && ContractFlow.unlocked(QuestType.of(job.id()),tier)
-                    && !active.contains(job.id()) && !completed(j,job,period) && !s.rotation.contains(job));
-            // No spare candidate: the next full rotation is the only advertised refresh.
-            if (spare) for (Job job:s.rotation) {
-                if (!trader.equals(job.trader()) || !completed(j,job,period)) continue;
+            var station=Shop.Station.valueOf(trader);
+            if ((station==Shop.Station.HILL && PortStore.blocked(p)) || SupplyContracts.blocked(p,station))
+                blockedTraders.add(trader);
+        }
+        for (Job job:book.jobs()) {
+            if (job.story() || !poolEligible(j,job)) continue;
+            allowed.add(job);
+            if (completed(j,job,period)) {
                 long ready=ContractFlow.readyAt(j.getLong(FLOW_COMPLETED+job.id()),now,end);
-                if (ready>now) at=Math.min(at,ready);
-            }
-            next.add(at);
+                readyByJob.put(job,ready);
+                if (ready>now && ready<end) cooling.add(ready);
+            } else if (!active.contains(job.id()) && (blockedTraders.contains(job.trader())
+                    || !offerAvailable(p,j,job,now))) unavailable.add(job);
+        }
+        var projections=new HashMap<Long,List<Job>>();
+        int completedCount=ContractOutcome.completed(j);
+        java.util.function.LongFunction<List<Job>> project=at->projections.computeIfAbsent(at,when->
+                book.rotation(p.getUUID(),period,completedCount,t->j.getInt("rep_"+t),allowed::contains,
+                        job->unavailable.contains(job) || readyByJob.getOrDefault(job,Long.MAX_VALUE)<=when));
+        s.period=period; s.offerSampleAt=now;
+        s.rotation=project.apply(now);
+        var next=new ArrayList<Long>();
+        for (String trader:ContractBook.TRADERS) {
+            java.util.function.Function<List<Job>,Set<String>> visible=jobs->{
+                var ids=new HashSet<String>();
+                for (Job job:jobs) if (trader.equals(job.trader()) && !active.contains(job.id())
+                        && !readyByJob.containsKey(job)) ids.add(job.id());
+                return ids;
+            };
+            next.add(ContractFlow.nextChange(now,end,cooling,visible.apply(s.rotation),
+                    at->visible.apply(project.apply(at))));
         }
         s.nextOffers=List.copyOf(next);
         s.nextRefresh=next.stream().mapToLong(Long::longValue).min().orElse(end);
@@ -234,6 +253,19 @@ public final class Contracts {
         if (j.id().equals("delivery_hill") && SupplyContracts.supports(j)) return true;
         return !ContractBook.PARTNER.containsKey(j.id()) || ContractBook.PARTNER.get(j.id()).equals(journal.getString("supplySide"))
                 && (!j.id().equals("delivery_doc") || net.minecraftforge.fml.ModList.get().isLoaded("moderndamage"));
+    }
+    /** Read-only checks matching issue/accept; active and completed cards are handled separately. */
+    private static boolean offerAvailable(ServerPlayer p,CompoundTag journal,Job job,long now) {
+        if (job.id().equals("stocks") && !StockBatch.available(p.serverLevel())) return false;
+        if (portJob(job)) {
+            var lease=Market.port();
+            if (journal.getBoolean(PortStore.DEBT) || lease!=null && lease.live(now)) return false;
+        }
+        if (job.id().equals(Pressure.ID)) {
+            var pressure=Market.pressure();
+            if (pressure!=null && pressure.live(now)) return false;
+        }
+        return SupplyContracts.offerAvailable(journal,job);
     }
     private static boolean offered(CompoundTag journal, Job j, Session session) {
         if (completed(journal,j,session.period)) return false;
@@ -502,6 +534,9 @@ public final class Contracts {
         switch (request.action()) {
             case CANCEL -> {
                 if (job.story()) return;
+                if (job.id().equals("med_box") && SupplyContracts.medicalKeyOnCursor(p,run)) {
+                    error(p,"Верните ключ Дока в инвентарь");return;
+                }
                 if (job.id().equals("stocks")) {
                     var state=StockBatch.state(p.serverLevel(),run);
                     if (state==StockBatch.State.VERIFYING) { error(p,"Партия ещё проверяется"); return; }
@@ -898,7 +933,7 @@ public final class Contracts {
             if (!message.isEmpty()) { commit(p,next,plan,message); return; }
         }
         if (rotated) sync(p,"");
-        else if (!active.isEmpty() && (tablet(p) || p.containerMenu instanceof ShopMenu) && p.tickCount % 20 == 0)
+        else if ((tablet(p) || p.containerMenu instanceof ShopMenu) && p.tickCount % 20 == 0)
             publish(p,"",false);
     }
 
@@ -920,6 +955,10 @@ public final class Contracts {
         var active=current.getCompound("active");
         var overdue=new ArrayList<>(active.getAllKeys().stream()
                 .filter(id->expired(book.find(id),active.getCompound(id),now)).toList());
+        // The cursor is outside InventoryPlan. Do not mark the held key as lost;
+        // expiry still forbids progress/claim while settlement waits for the real slot.
+        if (overdue.contains("med_box") && SupplyContracts.medicalKeyOnCursor(p,active.getCompound("med_box")))
+            overdue.remove("med_box");
         // A player can reconnect before the port survey finishes. Delay only this
         // settlement, without extending eligibility to count crates or claim a reward.
         if (overdue.contains("stocks")

@@ -39,8 +39,29 @@ public final class EnrollmentTicket {
         boolean fresh=present(paths.fresh,id),used=present(paths.used,id);
         if(fresh&&used)throw new IOException("Conflicting enrollment tickets");return fresh;
     }
-    /** Burn before creation. If power/process fails before the baseline is published, stop and
-     * restore the pre-enrollment copy rather than silently granting a second empty inventory. */
+    @FunctionalInterface public interface BaselineAction { void run() throws IOException; }
+    /** The fresh ticket is an intent; an existing baseline must be verified, never replaced.
+     * After a crash before publication the ticket is still fresh. After publication it
+     * authorizes only finishing the rename. A used ticket never recreates missing data.
+     * Caller holds the world lock and must not admit gameplay until this returns. */
+    public static void completeBaseline(Path world,String name,UUID id,Path baseline,boolean strict,
+                                        BaselineAction publish,BaselineAction verify)throws IOException{
+        boolean fresh=available(world,name,id);
+        if(Files.notExists(baseline,LinkOption.NOFOLLOW_LINKS)){
+            if(!fresh)throw new IOException("Missing first baseline without fresh enrollment");
+            publish.run();
+            if(Files.notExists(baseline,LinkOption.NOFOLLOW_LINKS))throw new IOException("First baseline not published");
+        }
+        if(!fresh)return; // existing baseline already checked by the caller
+        verify.run();
+        // Publisher forces the file. Force the directory too before burning the ticket
+        // when strict mode is configured, including the recovery path.
+        if(strict)try(var directory=FileChannel.open(baseline.getParent(),StandardOpenOption.READ)){
+            directory.force(true);
+        }
+        if(!consume(world,name,id,strict))throw new IOException("Enrollment ticket changed before consumption");
+    }
+    /** Consume only after verified publication of the first baseline. Never recreate a used ticket. */
     public static boolean consume(Path world,String name,UUID id,boolean strict)throws IOException{
         if(!available(world,name,id))return false;
         var p=paths(world,name);

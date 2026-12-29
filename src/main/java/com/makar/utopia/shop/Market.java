@@ -527,6 +527,7 @@ public final class Market {
     }
     private static void validateLogistics(Ledger ledger) {
         LogisticsLedger.validate(ledger.orders);
+        SupplyClaimLedger.validate(ledger.orders);
         validateUsed(ledger);
         PlateStock.validate(ledger.orders);
         // A paid receipt is never silently clipped, even if an administrator lowered capacity.
@@ -551,8 +552,9 @@ public final class Market {
         return new ArrayList<>(products.get(t).stream().filter(p->seen.add(key(t,p))).toList());
     }
     record DeficitOrder(String sku,ItemStack stack,int units) {}
-    static DeficitOrder deficitOrder(boolean rare) {
-        if (state==null) return null;
+    private record DeficitPools(List<DeficitOrder> normal,List<DeficitOrder> special) {}
+    private static DeficitPools deficitPools() {
+        if (state==null) return new DeficitPools(List.of(),List.of());
         var station=Shop.Station.HILL; long now=System.currentTimeMillis();
         var normal=new ArrayList<DeficitOrder>(); var special=new ArrayList<DeficitOrder>();
         for (var item:uniqueProducts(station)) {
@@ -567,7 +569,16 @@ public final class Market {
             if (units<=0) continue;
             (uncommon?special:normal).add(new DeficitOrder(sku,stack.copyWithCount(1),units));
         }
-        var pool=rare && !special.isEmpty()?special:normal;
+        return new DeficitPools(normal,special);
+    }
+    /** A normal candidate must exist so the unchanged 90% normal roll cannot fail. */
+    static boolean hasDeficitOrder() {
+        return state!=null && SupplyClaimLedger.hasRoom(state.orders) && !deficitPools().normal().isEmpty();
+    }
+    static DeficitOrder deficitOrder(boolean rare) {
+        if (state==null || !SupplyClaimLedger.hasRoom(state.orders)) return null;
+        var pools=deficitPools();
+        var pool=rare && !pools.special().isEmpty()?pools.special():pools.normal();
         return pool.isEmpty()?null:pool.get(ThreadLocalRandom.current().nextInt(pool.size()));
     }
 
@@ -937,6 +948,15 @@ public final class Market {
 
     static boolean eventClaimed(long id) { return state.event>=id; }
 
+    static long nextSupplyGeneration(net.minecraft.server.level.ServerLevel level,net.minecraft.core.BlockPos pos) {
+        return state==null?1:SupplyClaimLedger.nextGeneration(state.orders,level.dimension().location().toString(),pos.asLong());
+    }
+    static boolean supplyClaimed(net.minecraft.server.level.ServerLevel level,net.minecraft.core.BlockPos pos,long generation) {
+        return state!=null && SupplyClaimLedger.claimed(state.orders,level.dimension().location().toString(),pos.asLong(),generation);
+    }
+    static boolean supplyClaimAvailable(net.minecraft.server.level.ServerLevel level,net.minecraft.core.BlockPos pos,long generation) {
+        return state!=null && SupplyClaimLedger.canClaim(state.orders,level.dimension().location().toString(),pos.asLong(),generation);
+    }
     static PortLease port() { return state==null?null:state.port; }
     public static PressureRun pressure() { return state==null?null:state.pressure; }
 
@@ -1156,6 +1176,24 @@ public final class Market {
                 restockFood(next,delivered,now);
                 modified=true;
             }
+            // The generation claim and the inventory image are one market/player commit.
+            // A stale saved chunk can never authorize a second grant for the same generation.
+            var oldSupply=SupplyContracts.run(before,"delivery_hill");
+            var newSupply=SupplyContracts.run(journal,"delivery_hill");
+            long[] oldSeen=oldSupply.getLongArray("seen"),newSeen=newSupply.getLongArray("seen");
+            if (SupplyContracts.active(newSupply) && newSeen.length>0 && !Arrays.equals(oldSeen,newSeen)) {
+                if (!SupplyContracts.active(oldSupply) || !oldSupply.hasUUID(ContractAttempt.KEY)
+                        || !ContractAttempt.matches(newSupply,oldSupply.getUUID(ContractAttempt.KEY))
+                        || oldSupply.getInt("step")!=0 || newSeen.length!=oldSeen.length+1
+                        || newSeen.length>3 || !Arrays.equals(oldSeen,Arrays.copyOf(newSeen,oldSeen.length))
+                        || newSupply.getInt("received")<=oldSupply.getInt("received")
+                        || newSupply.getInt("received")>newSupply.getInt("total")) return Result.CONFLICT;
+                long position=newSeen[newSeen.length-1];
+                var pos=net.minecraft.core.BlockPos.of(position); var level=p.serverLevel();
+                if (!SupplyClaimLedger.claim(next.orders,level.dimension().location().toString(),position,
+                        HillContractBlocks.generation(level,pos))) return Result.CONFLICT;
+                modified=true;
+            }
             var receipt=journal.getCompound(SupplyContracts.RECEIPT);
             var previousReceipt=before.getCompound(SupplyContracts.RECEIPT);
             boolean actualSupply=receipt.hasUUID("attempt") && !receipt.equals(previousReceipt);
@@ -1171,8 +1209,11 @@ public final class Market {
                     if (items==null || items.isEmpty() || !sku.startsWith("HILL/")) return Result.CONFLICT;
                     var item=items.get(0); var station=Shop.Station.HILL;
                     int ownedUnits=owned(next,station,item,now);
-                    if (returnedUnits>capacity(station,item)-ownedUnits) return Result.CONFLICT;
-                    movement(next,station,item,quantity(next,station,item,now)+returnedUnits,LogisticsLedger.Reason.CONTRACT,now);
+                    // A previously issued order is an obligation, not a new voluntary sale.
+                    // Keep the entire receipt as shelf overflow. Regular intake/imports still
+                    // respect their configured caps; purchases reduce excess without clipping it.
+                    if (!ReliabilityRules.contractIntake(ownedUnits,returnedUnits,LogisticsLedger.LIMIT)) return Result.CONFLICT;
+                    movement(next,station,item,Math.addExact(quantity(next,station,item,now),returnedUnits),LogisticsLedger.Reason.CONTRACT,now);
                     modified=true;
                 }
             }

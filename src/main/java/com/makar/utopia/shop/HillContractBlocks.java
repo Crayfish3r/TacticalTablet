@@ -66,7 +66,7 @@ public final class HillContractBlocks implements ICapabilitySerializable<ListTag
         return Map.copyOf(map);
     }
     private final Set<BlockPos> installed=new HashSet<>();
-    private final Set<BlockPos> fallingLoot=new HashSet<>();
+    private final Map<BlockPos,Long> fallingLoot=new HashMap<>();
     private final LazyOptional<HillContractBlocks> capability=LazyOptional.of(()->this);
     @SubscribeEvent public static void attach(AttachCapabilitiesEvent<LevelChunk> event) {
         var provider=new HillContractBlocks();
@@ -79,14 +79,21 @@ public final class HillContractBlocks implements ICapabilitySerializable<ListTag
     @Override public ListTag serializeNBT() {
         var list=new ListTag();
         for (var pos:installed) { var entry=new CompoundTag(); entry.putLong("Pos",pos.asLong()); list.add(entry); }
-        for (var pos:fallingLoot) { var entry=new CompoundTag(); entry.putLong("Pos",pos.asLong()); entry.putBoolean("Fallen",true); list.add(entry); }
+        for (var e:fallingLoot.entrySet()) {
+            var entry=new CompoundTag(); entry.putLong("Pos",e.getKey().asLong()); entry.putBoolean("Fallen",true);
+            entry.putLong("Generation",e.getValue()); list.add(entry);
+        }
         return list;
     }
     @Override public void deserializeNBT(ListTag list) {
         installed.clear(); fallingLoot.clear();
         for (Tag tag:list) if (tag instanceof CompoundTag entry && entry.contains("Pos",Tag.TAG_LONG)) {
             var pos=BlockPos.of(entry.getLong("Pos"));
-            if (entry.getBoolean("Fallen")) { if (fallingLoot.size()<65536) fallingLoot.add(pos); }
+            if (entry.getBoolean("Fallen")) {
+                // Old markers have a deterministic first generation across restarts.
+                long generation=entry.contains("Generation",Tag.TAG_LONG)?entry.getLong("Generation"):1;
+                if (fallingLoot.size()<65536) fallingLoot.put(pos,Math.max(1,generation));
+            }
             else if (SITES.containsKey(pos)) installed.add(pos);
         }
     }
@@ -95,14 +102,29 @@ public final class HillContractBlocks implements ICapabilitySerializable<ListTag
     }
     public static void markFallen(ServerLevel level,BlockPos pos) {
         var chunk=loaded(level,pos); if(chunk==null)return;
-        chunk.getCapability(CAP).ifPresent(marker->{ if(marker.fallingLoot.add(pos.immutable()))chunk.setUnsaved(true); });
+        chunk.getCapability(CAP).ifPresent(marker->{
+            // Called by CrateDrops only after a new successful landing.
+            long generation=Market.nextSupplyGeneration(level,pos);
+            Long prior=marker.fallingLoot.put(pos.immutable(),generation);
+            if(prior==null || prior.longValue()!=generation)chunk.setUnsaved(true);
+        });
     }
     public static void clearFallen(ServerLevel level,BlockPos pos) {
         var chunk=loaded(level,pos); if(chunk==null)return;
-        chunk.getCapability(CAP).ifPresent(marker->{ if(marker.fallingLoot.remove(pos))chunk.setUnsaved(true); });
+        chunk.getCapability(CAP).ifPresent(marker->{ if(marker.fallingLoot.remove(pos)!=null)chunk.setUnsaved(true); });
     }
-    public static boolean fallen(ServerLevel level,BlockPos pos) {
-        var chunk=loaded(level,pos); return chunk!=null && chunk.getCapability(CAP).map(c->c.fallingLoot.contains(pos)).orElse(false);
+    public static boolean fallen(ServerLevel level,BlockPos pos) { return generation(level,pos)>0; }
+    static long generation(ServerLevel level,BlockPos pos) {
+        var chunk=loaded(level,pos);
+        return chunk==null?0:chunk.getCapability(CAP).map(c->c.fallingLoot.getOrDefault(pos,0L)).orElse(0L);
+    }
+    /** Reconcile a stale chunk against the authoritative committed claim. Never generate loot.
+     * If projection fails, retain the marker and still consume the interaction. */
+    public static boolean reconcileSupplyClaim(ServerLevel level,BlockPos pos) {
+        long generation=generation(level,pos);
+        if (generation<=0 || !Market.supplyClaimed(level,pos,generation)) return false;
+        if (IndustrialCrateBlock.projectSupplyClaim(level,pos)) clearFallen(level,pos);
+        return true;
     }
     private static BlockState door(Type type,boolean open) {
         return Utopia.JAIL_DOOR.get().defaultBlockState()

@@ -223,7 +223,10 @@ public final class StoryRework {
             // Optional compatibility: never block the story when the external mod is missing.
             if (item==null || item==Items.AIR) continue;
             var stack=new ItemStack(item);
-            if (id.equals("flashlightmod:battery")) TradeCondition.prepareNew(stack);
+            if (id.equals("flashlightmod:battery") && !TradeCondition.prepareNew(stack)) {
+                Utopia.LOGGER.warn("Tutorial battery charge is empty or unsupported: {}",id);
+                continue;
+            }
             if (!plan.add(starter(stack))) return fail(p,"Освободи место для фонарика и батарейки");
         }
         return true;

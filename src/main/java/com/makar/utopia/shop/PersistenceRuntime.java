@@ -111,10 +111,12 @@ public final class PersistenceRuntime {
         ActivationManifest.requireBaseline(world,profile,p.getUUID());
         boolean missing=Files.notExists(file,LinkOption.NOFOLLOW_LINKS);
         if(missing&&prior!=null)throw new IOException("Unexpected live receipt on first login");
-        // Consume even a leftover 06.3 ticket on an existing baseline. Never grant a second empty inventory.
-        boolean consumed=EnrollmentTicket.consume(world,profile.username().spelling(),p.getUUID(),durability==TransactionCoordinator.Durability.REQUIRE_DIRECTORY_FORCE);
-        if(!missing)return;
-        if(!consumed||!PlayerWallet.saveNewBaseline(p))throw new IOException("Cannot create first vanilla baseline; enrollment consumed; restore pre-enrollment copy");
+        // A fresh ticket is the durable authorization/intent. Publish and verify the
+        // baseline before consuming it; Stage03Wallet attaches gameplay only afterwards.
+        EnrollmentTicket.completeBaseline(world,profile.username().spelling(),p.getUUID(),file,
+                durability==TransactionCoordinator.Durability.REQUIRE_DIRECTORY_FORCE,
+                ()->{if(!PlayerWallet.saveNewBaseline(p))throw new IOException("Cannot publish first vanilla baseline");},
+                ()->ActivationManifest.requireBaseline(world,profile,p.getUUID()));
     }
     /** Called at the HEAD of actual PlayerDataStorage.save (including autosave and logout).
      * Never write an old vanilla generation over a pending WAL commit point. */
