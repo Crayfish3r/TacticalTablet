@@ -156,6 +156,7 @@ public final class Market {
     private static LogisticsConfig logistics;
     private static long nextLogisticsAt=Long.MAX_VALUE,retryLogisticsAt;
     private static long nextInfoAt=Long.MAX_VALUE;
+    private static int supplyClaimWarningLevel;
     private static Ledger infoCacheState;
     private static final Map<Shop.Station,EconomyNetwork.Brief> infoCache=new EnumMap<>(Shop.Station.class);
     private static final Map<Shop.Station,List<ShopCatalog.Product>> catalogs=new EnumMap<>(Shop.Station.class);
@@ -361,6 +362,7 @@ public final class Market {
                 }
             }
             validateLogistics(state);
+            changed|=SupplyClaimLedger.indexCount(state.orders);
             if (recovered!=null && migrateStock(state,now)) {
                 validateLogistics(state);
                 store.archiveBeforePolish(recovered);
@@ -377,6 +379,7 @@ public final class Market {
             nextInfoAt=InfoStats.nextSample(now);
             UsedItems.clear();
             retryLogisticsAt=0;
+            Utopia.LOGGER.info("Utopia supply claim ledger: {}/{} positions",SupplyClaimLedger.positionCount(state.orders),SupplyClaimLedger.MAX_POSITIONS);
             rearm();
         } catch (IOException|RuntimeException ex) {
             state=null;
@@ -600,6 +603,12 @@ public final class Market {
     private static void rearm() {
         nextLogisticsAt=Long.MAX_VALUE;
         if (state==null) return;
+        int claims=SupplyClaimLedger.positionCount(state.orders);
+        int warning=SupplyClaimLedger.warningLevel(claims);
+        if (warning>supplyClaimWarningLevel) {
+            Utopia.LOGGER.warn("Utopia supply claim ledger: {}/{} positions; at capacity new deficit jobs are suspended. Do not delete claim records.",claims,SupplyClaimLedger.MAX_POSITIONS);
+            supplyClaimWarningLevel=warning;
+        }
         for (String k:offersByKey.keySet()) {
             long due=LogisticsLedger.due(state.orders,k);
             if (due>0) nextLogisticsAt=Math.min(nextLogisticsAt,due);
@@ -949,7 +958,7 @@ public final class Market {
     static boolean eventClaimed(long id) { return state.event>=id; }
 
     static long nextSupplyGeneration(net.minecraft.server.level.ServerLevel level,net.minecraft.core.BlockPos pos) {
-        return state==null?1:SupplyClaimLedger.nextGeneration(state.orders,level.dimension().location().toString(),pos.asLong());
+        return state==null?0:SupplyClaimLedger.nextGeneration(state.orders,level.dimension().location().toString(),pos.asLong());
     }
     static boolean supplyClaimed(net.minecraft.server.level.ServerLevel level,net.minecraft.core.BlockPos pos,long generation) {
         return state!=null && SupplyClaimLedger.claimed(state.orders,level.dimension().location().toString(),pos.asLong(),generation);
@@ -1298,6 +1307,7 @@ public final class Market {
         policies.clear(); capacities.clear(); config=null; logistics=null; UsedItems.clear(); PriceGuard.clear();
         nextInfoAt=Long.MAX_VALUE; infoCache.clear(); infoCacheState=null;
         nextLogisticsAt=Long.MAX_VALUE; retryLogisticsAt=0;
+        supplyClaimWarningLevel=0;
     }
     private Market() {}
 }

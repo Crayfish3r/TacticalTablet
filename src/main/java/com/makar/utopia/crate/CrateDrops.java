@@ -291,7 +291,9 @@ public final class CrateDrops {
         if (entity == null) return false;
         boolean limited = zone.limited.choose(index.limited(zone), () -> level.random.nextInt(100));
         var flight = new Flight(zone, target, limited);
-        entity.planDrop(flight, chunk.getBlockState(target.below()));
+        long generation=limited?0:com.makar.utopia.shop.HillContractBlocks.planFallenGeneration(level,target);
+        if (!limited && generation<=0) return false;
+        entity.planDrop(flight, chunk.getBlockState(target.below()),generation);
         entity.moveTo(x + 0.5, y + DROP_HEIGHT, z + 0.5,
                 Direction.Plane.HORIZONTAL.getRandomDirection(level.random).toYRot(), 0.0f);
         if (!level.addFreshEntity(entity)) return false;
@@ -322,6 +324,7 @@ public final class CrateDrops {
         Flight flight = crate.flight();
         if (drops == null || flight == null || !flight.equals(drops.index.flights().get(crate.getUUID()))) return false;
         BlockPos pos = flight.target();
+        if (!flight.limited() && !com.makar.utopia.shop.HillContractBlocks.currentFallenGeneration(level,pos,crate.supplyGeneration())) return false;
         return Math.abs(crate.getX() - pos.getX() - 0.5) < LANDING_TOLERANCE
                 && Math.abs(crate.getZ() - pos.getZ() - 0.5) < LANDING_TOLERANCE
                 && crate.getY() >= pos.getY() - LANDING_TOLERANCE
@@ -354,7 +357,7 @@ public final class CrateDrops {
             if (level.setBlock(pos, state, Block.UPDATE_ALL)) {
                 blockChanged(level,pos,level.getBlockState(pos));
                 if (!flight.limited() && level.getBlockState(pos)==state)
-                    com.makar.utopia.shop.HillContractBlocks.markFallen(level,pos);
+                    com.makar.utopia.shop.HillContractBlocks.markFallen(level,pos,crate.supplyGeneration());
             }
         }
         drops.index.release(crate.getUUID());

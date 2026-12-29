@@ -100,11 +100,21 @@ public final class HillContractBlocks implements ICapabilitySerializable<ListTag
     private static LevelChunk loaded(ServerLevel level,BlockPos pos) {
         return level.getChunkSource().getChunkNow(pos.getX()>>4,pos.getZ()>>4);
     }
+    /** Reserve the generation in the flight's own NBT before it can enter the world. */
+    public static long planFallenGeneration(ServerLevel level,BlockPos pos) {
+        return Market.nextSupplyGeneration(level,pos);
+    }
+    public static boolean currentFallenGeneration(ServerLevel level,BlockPos pos,long generation) {
+        return generation>0 && generation==Market.nextSupplyGeneration(level,pos);
+    }
+    /** Compatibility entry for a genuinely new direct placement, never a recovered flight. */
     public static void markFallen(ServerLevel level,BlockPos pos) {
+        markFallen(level,pos,planFallenGeneration(level,pos));
+    }
+    public static void markFallen(ServerLevel level,BlockPos pos,long generation) {
+        if (!currentFallenGeneration(level,pos,generation)) return;
         var chunk=loaded(level,pos); if(chunk==null)return;
         chunk.getCapability(CAP).ifPresent(marker->{
-            // Called by CrateDrops only after a new successful landing.
-            long generation=Market.nextSupplyGeneration(level,pos);
             Long prior=marker.fallingLoot.put(pos.immutable(),generation);
             if(prior==null || prior.longValue()!=generation)chunk.setUnsaved(true);
         });
