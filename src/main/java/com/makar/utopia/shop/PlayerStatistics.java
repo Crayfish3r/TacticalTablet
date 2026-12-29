@@ -36,7 +36,7 @@ public final class PlayerStatistics {
         void add(Key k,long n){increment(delta,k,n);dirty=true;}
     }
     private static Session session(ServerPlayer p){var s=sessions.get(p.getUUID());return s!=null&&s.player==p?s:null;}
-    private static boolean eligible(ServerPlayer p){return p!=null&&p.server.isSameThread()&&!(p instanceof FakePlayer)&&!p.isCreative()&&!p.isSpectator()&&session(p)!=null;}
+    private static boolean eligible(ServerPlayer p){return p!=null&&p.server.isSameThread()&&!(p instanceof FakePlayer)&&!p.isCreative()&&!p.isSpectator()&&!StaffMode.active(p)&&session(p)!=null;}
     static Map<Key,Long> read(CompoundTag journal){
         if(!journal.contains(TAG))return new EnumMap<>(Key.class);
         if(!journal.contains(TAG,Tag.TAG_COMPOUND))throw new IllegalArgumentException("Invalid statistics tag");

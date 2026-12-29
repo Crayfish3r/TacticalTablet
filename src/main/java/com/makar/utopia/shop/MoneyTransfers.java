@@ -26,7 +26,7 @@ final class MoneyTransfers {
     private static Mode mode(ServerPlayer player) {
         if(!PlayerWallet.jsonActive())return Mode.LEGACY;
         if(!Shop.PEOPLE_TRANSFERS.get())return Mode.DISABLED;
-        if(player==null || player instanceof FakePlayer || player.isCreative() || player.isSpectator()
+        if(player==null || player instanceof FakePlayer || player.isCreative() || player.isSpectator() || StaffMode.active(player)
                 || !player.isAlive() || player.hasDisconnected() || !PersistenceRuntime.registered(player.getGameProfile())
                 || player.server.getPlayerList().getPlayer(player.getUUID())!=player || !PlayerWallet.ready(player))
             return Mode.UNAVAILABLE;

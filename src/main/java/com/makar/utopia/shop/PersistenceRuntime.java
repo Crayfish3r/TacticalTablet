@@ -54,10 +54,11 @@ public final class PersistenceRuntime {
             // Admin intents are resolved before any profile can advance or any global store starts.
             int audit=wallet.administration().recoverAudit(new ProfileAdministration.Operator("Startup",4));
             PlayerWallet.installJson(wallet);c=null;admission=new Admission(identities,allowed);
+            StaffAccess.start(s,durability,allowed);
             Utopia.LOGGER.info("Utopia NAME_JSON active: {} admitted profiles, recovery={}, audit={}, durability={}",allowed.size(),recovered,audit,manifest.durability());
         }catch(IOException|RuntimeException ex){poisoned=true;if(c!=null)try{c.close();}catch(IOException close){ex.addSuppressed(close);}throw ex;}
     }
-    static void stopped(){PlayerStatistics.clear();StatisticsReport.clear();admission=new Admission(null,Map.of());verified.clear();server=null;durability=null;named=false;poisoned=false;}
+    static void stopped(){StaffMode.clear();StaffAccess.clear();PlayerStatistics.clear();StatisticsReport.clear();admission=new Admission(null,Map.of());verified.clear();server=null;durability=null;named=false;poisoned=false;}
     public static boolean active(){return named;}
     public static boolean poisoned(){return poisoned;}
     public static boolean usable(){return !named||!poisoned&&PlayerWallet.namedUsable();}
@@ -83,6 +84,8 @@ public final class PersistenceRuntime {
             p.connection.disconnect(Component.literal("Utopia: профиль не допущен или сохранение недоступно"));return;
         }
         verified.add(p);
+        StaffMode.recover(p);
+        StaffAccess.refreshAfterLogin(p);
     }
     static boolean onlineLocator(UUID id){var s=server;return s!=null&&s.getPlayerList().getPlayer(id)!=null;}
     static Map<UUID,String> registeredProfiles(){return admission.registered();}
@@ -135,7 +138,7 @@ public final class PersistenceRuntime {
         if(!s.isSameThread()||!PlayerWallet.namedUsable()){poison(new IOException("Full-world save outside idle coordinator"));return false;}
         return true;
     }
-    public static boolean sessionReady(ServerPlayer p){return !named||!poisoned&&PlayerWallet.ready(p);}
+    public static boolean sessionReady(ServerPlayer p){return !named||!poisoned&&!StaffMode.active(p)&&PlayerWallet.ready(p);}
     /** Only CityBoundaries mutates these three runtime fields; named mode never stores them in ForgeData. */
     public static CompoundTag boundary(ServerPlayer p){
         if(!named)return p.getPersistentData();

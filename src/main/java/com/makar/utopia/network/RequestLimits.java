@@ -37,7 +37,7 @@ public final class RequestLimits {
     private RequestLimits() {}
 
     public static boolean allow(ServerPlayer player,Action action) {
-        if (player==null || player.server.getPlayerList().getPlayer(player.getUUID())!=player) return false;
+        if (player==null || com.makar.utopia.shop.StaffMode.active(player) || player.server.getPlayerList().getPlayer(player.getUUID())!=player) return false;
         int now=player.server.getTickCount();
         var buckets=clients.computeIfAbsent(player.getUUID(),id->new EnumMap<>(Action.class));
         var bucket=buckets.get(action);

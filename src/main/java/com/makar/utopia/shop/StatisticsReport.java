@@ -29,7 +29,7 @@ public final class StatisticsReport {
         int read,online,day,week;BigInteger cash=BigInteger.ZERO,contracts=BigInteger.ZERO,deaths=BigInteger.ZERO,npc=BigInteger.ZERO;
         Job(MinecraftServer server,Map<UUID,String> names){this.server=server;size=names.size();ids=names.keySet().iterator();}
         void one()throws IOException {
-            var id=ids.next();var p=server.getPlayerList().getPlayer(id);if(p!=null&&!PlayerWallet.ready(p))p=null;
+            var id=ids.next();var p=server.getPlayerList().getPlayer(id);if(p!=null&&!PlayerWallet.ready(p))throw new IOException("Online profile unavailable during survey");
             var s=PlayerStatisticsView.snapshot(id,p);read++;if(s.online())online++;
             long seen=s.n(LAST_SEEN);if(s.online()||seen>0&&seen>=start-86_400_000L)day++;if(s.online()||seen>0&&seen>=start-604_800_000L)week++;
             cash=cash.add(BigInteger.valueOf(s.cents()));contracts=contracts.add(BigInteger.valueOf(s.completed()));deaths=deaths.add(BigInteger.valueOf(s.n(DEATHS)));

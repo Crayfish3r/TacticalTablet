@@ -14,7 +14,7 @@ import static com.makar.utopia.persistence.player.PlayerStatisticsData.Key.*;
 /** Read-only projection. Runtime observations are included for the verified online owner. */
 final class PlayerStatisticsView {
     private static final DateTimeFormatter DATE=DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm",Locale.ROOT).withZone(ZoneOffset.UTC);
-    record Snapshot(String name,long cents,boolean online,CompoundTag journal,Map<Key,Long> values) {
+    record Snapshot(String name,long cents,boolean online,CompoundTag journal,Map<Key,Long> values,long revision) {
         long n(Key k){return get(values,k);}
         int completed(){return ContractOutcome.completed(journal);}
     }
@@ -22,7 +22,7 @@ final class PlayerStatisticsView {
     static Snapshot snapshot(UUID id,ServerPlayer online)throws IOException {
         var profile=PlayerWallet.offlineProfile(id);
         var journal=online==null?Stage03Wallet.decode(profile):PlayerWallet.journal(online);
-        return new Snapshot(profile.username().spelling(),profile.balanceCents(),online!=null,journal,PlayerStatistics.observed(online,journal));
+        return new Snapshot(profile.username().spelling(),profile.balanceCents(),online!=null,journal,PlayerStatistics.observed(online,journal),profile.revision());
     }
     static List<List<String>> pages(Snapshot s){
         var j=s.journal();

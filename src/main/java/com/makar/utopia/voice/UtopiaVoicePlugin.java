@@ -17,6 +17,16 @@ public final class UtopiaVoicePlugin implements VoicechatPlugin {
     @Override public void registerEvents(EventRegistration registration){
         registration.registerEvent(VoicechatServerStartedEvent.class,e->VoiceAccess.start(new Adapter(e.getVoicechat())));
         registration.registerEvent(VoicechatServerStoppedEvent.class,e->VoiceAccess.stop());
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.MicrophonePacketEvent.class,UtopiaVoicePlugin::staffFilter);
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.EntitySoundPacketEvent.class,UtopiaVoicePlugin::staffFilter);
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.LocationalSoundPacketEvent.class,UtopiaVoicePlugin::staffFilter);
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.StaticSoundPacketEvent.class,UtopiaVoicePlugin::staffFilter);
+    }
+    private static boolean staffBlocked(de.maxhenkel.voicechat.api.VoicechatConnection connection){
+        return connection!=null&&connection.getPlayer()!=null&&com.makar.utopia.shop.StaffPolicy.voiceBlocked(connection.getPlayer().getUuid());
+    }
+    private static void staffFilter(de.maxhenkel.voicechat.api.events.PacketEvent<?> event){
+        if(staffBlocked(event.getSenderConnection())||staffBlocked(event.getReceiverConnection()))event.cancel();
     }
     private record Adapter(VoicechatServerApi api) implements VoiceAccess.Provider {
         @Override public VoiceAccess.Status status(UUID player){

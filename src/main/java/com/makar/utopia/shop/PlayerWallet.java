@@ -95,13 +95,13 @@ final class PlayerWallet {
 
     static void logout(ServerPlayer player) {
         if (json==null) return;
-        try { if(!PersistenceRuntime.poisoned())flushBeforeSave(player);json.detach(player); }
+        try { if(!PersistenceRuntime.poisoned())flushBeforeSave(player);json.detach(player);StaffMode.left(player); }
         catch (IOException | RuntimeException ex) { throw PersistenceRuntime.fatal(ex); }
     }
 
     static void replacePlayer(ServerPlayer oldPlayer,ServerPlayer newPlayer) {
         if (json==null) return;
-        try { json.transfer(oldPlayer,newPlayer);PersistenceRuntime.replaced(oldPlayer,newPlayer); }
+        try { json.transfer(oldPlayer,newPlayer);PersistenceRuntime.replaced(oldPlayer,newPlayer);StaffMode.rebind(oldPlayer,newPlayer); }
         catch (IOException | RuntimeException ex) { throw PersistenceRuntime.fatal(ex); }
     }
 
@@ -161,6 +161,7 @@ final class PlayerWallet {
     }
 
     static boolean validJournal(CompoundTag journal) {
+        if(!StaffMode.valid(journal))return false;
         if (journal.contains(Delivery.KEY)) {
             try { DeliveryRules.Stage.valueOf(journal.getString(Delivery.KEY)); }
             catch (IllegalArgumentException ex) { return false; }

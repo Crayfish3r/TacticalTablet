@@ -46,7 +46,7 @@ public final class ChatService {
         var scope = SCOPE.get();
         if (scope == null || scope.message() != message || scope.sender() != sender || scope.mode() == ChatMode.GLOBAL)
             return players;
-        return players.stream().filter(p -> p == sender || scope.mode().permits(
+        return players.stream().filter(p -> !p.hasDisconnected() && PersistenceRuntime.sessionReady(p)).filter(p -> p == sender || scope.mode().permits(
                 p.serverLevel() == sender.serverLevel(), sender.distanceToSqr(p))).toList();
     }
 }

@@ -30,6 +30,8 @@ public record PlayerProfile(Nickname username,long revision,long balanceCents,Ty
     static UUID canonicalUuid(String s)throws IOException{try{UUID u=UUID.fromString(s);if(u.toString().equals(s))return u;}catch(IllegalArgumentException ignored){}throw new IOException("Invalid UUID");}
     private static void validate(PlayerProfile p)throws IOException{
         var j=TypedNbt.children(p.journal);var b=TypedNbt.children(p.boundary);
+        if(j.containsKey(StaffCheckpoint.KEY))try{StaffCheckpoint.decode(stringTag(j.get(StaffCheckpoint.KEY)));}
+        catch(IllegalArgumentException ex){throw new IOException("Invalid staff return checkpoint",ex);}
         var statistics=j.get(PlayerStatisticsData.TAG);
         if(statistics!=null){
             var fields=new HashMap<String,Long>();

@@ -1000,7 +1000,7 @@ public final class Market {
 
     private static Result guarded(ServerPlayer p,java.util.function.Supplier<Result> operation) {
         if (committing) return Result.BUSY;
-        if (state==null || !PlayerWallet.ready(p) || !consistent(p)) return Result.WALLET_UNAVAILABLE;
+        if (state==null || StaffMode.active(p) || !PlayerWallet.ready(p) || !consistent(p)) return Result.WALLET_UNAVAILABLE;
         long started=Performance.Time.TRANSACTION.start();
         committing=true;
         try {

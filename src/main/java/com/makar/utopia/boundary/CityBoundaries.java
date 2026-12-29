@@ -649,6 +649,20 @@ public final class CityBoundaries {
         } finally { Performance.Time.SAFE_POSITION_CHECK.end(perfStarted); }
     }
 
+    /** Observation starts only at a checked Hill position, outside combat. Snapshot zone state
+     * before the staff journal checkpoint is committed; never call the respawn kit grant. */
+    public static boolean prepareStaffWatch(ServerPlayer player) {
+        var presence=PLAYERS.get(player.getUUID());
+        if(config==null||presence==null||!isLesetsk(player.serverLevel())||zoneAt(player)!=CityZone.HILL)return false;
+        long now=clock();if(presence.timers.combatRemaining(now)>0||!isSafe(player.serverLevel(),player,player.position(),false))return false;
+        presence.timers.observe(now,CityZone.HILL);saveVisit(player,presence.timers);return true;
+    }
+    public static Vec3 staffReturnPoint(ServerLevel level,ServerPlayer player,Vec3 origin) {
+        if(config==null||!isLesetsk(level))return null;
+        if(insideHill(level,origin.x,origin.z)&&isSafe(level,player,origin,true))return origin;
+        var safe=preferredSpawn(level,player);return safe==null?hillSpawn(level,player):safe;
+    }
+
     private static boolean insideCity(Vec3 position) {
         return config.perimeter().contains(position.x, position.z);
     }

@@ -1,6 +1,8 @@
 package com.makar.utopia.compat.mixin.chat;
 
 import com.makar.utopia.chat.ChatNetwork;
+import com.makar.utopia.chat.ChatMode;
+import com.makar.utopia.shop.PersistenceRuntime;
 import com.makar.utopia.chat.ChatRouteBook;
 import com.makar.utopia.chat.ChatService;
 import net.minecraft.network.chat.ChatType;
@@ -33,19 +35,23 @@ abstract class ServerChatRouteMixin implements ChatNetwork.RouteReceiver {
     private void utopia$validated(ServerboundChatPacket packet, LastSeenMessages lastSeen,
                                   CallbackInfoReturnable<PlayerChatMessage> cir) {
         // Forge's chat decorator and vanilla filter retain this exact signed body instance.
-        utopia$routes.validated(ChatNetwork.key(packet), cir.getReturnValue().signedBody(), System.nanoTime());
+        var player=((ServerGamePacketListenerImpl)(Object)this).player;
+        utopia$routes.validated(ChatNetwork.key(packet), cir.getReturnValue().signedBody(), System.nanoTime(),
+                !player.server.isSameThread() || !PersistenceRuntime.sessionReady(player));
     }
 
     @Group(name = "utopiaChatDispatch", min = 1, max = 1)
     @Redirect(method = "broadcastChatMessage(Lnet/minecraft/network/chat/PlayerChatMessage;)V", require = 0,
             at = @At(value = "INVOKE", target = "Lnet/minecraft/server/players/PlayerList;broadcastChatMessage(Lnet/minecraft/network/chat/PlayerChatMessage;Lnet/minecraft/server/level/ServerPlayer;Lnet/minecraft/network/chat/ChatType$Bound;)V"))
     private void utopia$dispatchDev(PlayerList list, PlayerChatMessage message, ServerPlayer sender, ChatType.Bound bound) {
-        ChatService.broadcast(list, message, sender, bound, utopia$routes.consume(message.signedBody()));
+        ChatMode route=utopia$routes.consume(message.signedBody());
+        if(route!=null)ChatService.broadcast(list, message, sender, bound, route);
     }
     @Group(name = "utopiaChatDispatch", min = 1, max = 1)
     @Redirect(method = "m_243086_(Lnet/minecraft/network/chat/PlayerChatMessage;)V", require = 0,
             at = @At(value = "INVOKE", target = "Lnet/minecraft/server/players/PlayerList;m_243049_(Lnet/minecraft/network/chat/PlayerChatMessage;Lnet/minecraft/server/level/ServerPlayer;Lnet/minecraft/network/chat/ChatType$Bound;)V"))
     private void utopia$dispatchSrg(PlayerList list, PlayerChatMessage message, ServerPlayer sender, ChatType.Bound bound) {
-        ChatService.broadcast(list, message, sender, bound, utopia$routes.consume(message.signedBody()));
+        ChatMode route=utopia$routes.consume(message.signedBody());
+        if(route!=null)ChatService.broadcast(list, message, sender, bound, route);
     }
 }

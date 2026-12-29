@@ -13,7 +13,8 @@
     "NamedWorldSaveMixin",
     "environment.ServerClockMixin",
     "chat.ServerChatRouteMixin",
-    "chat.ChatRecipientMixin"
+    "chat.ChatRecipientMixin",
+    "staff.StaffSpectatorMixin"
   ],
   "client": [
     "RecipeBookMixin",

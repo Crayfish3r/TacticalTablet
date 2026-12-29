@@ -131,7 +131,7 @@ public final class Contracts {
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void login(PlayerEvent.PlayerLoggedInEvent e) {
-        if (e.getEntity() instanceof ServerPlayer p && !(p instanceof FakePlayer) && book != null) {
+        if (e.getEntity() instanceof ServerPlayer p && !(p instanceof FakePlayer) && book != null && !StaffMode.active(p)) {
             long now=System.currentTimeMillis();
             boolean admitted=false;
             try {
@@ -161,7 +161,7 @@ public final class Contracts {
     }
 
     static boolean eligible(ServerPlayer p) {
-        return book != null && sessions.containsKey(p.getUUID()) && p.isAlive() && !p.isSpectator()
+        return book != null && sessions.containsKey(p.getUUID()) && p.isAlive() && !p.isSpectator() && !StaffMode.active(p)
                 && PlayerWallet.jsonSessionReady(p) && CityBoundaries.isLesetsk(p.serverLevel());
     }
 

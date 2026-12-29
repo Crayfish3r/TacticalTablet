@@ -182,12 +182,12 @@ public final class Performance {
     }
     @SubscribeEvent public static void stop(ServerStoppedEvent event) { turnOff(); reset(); }
     public static LiteralArgumentBuilder<CommandSourceStack> command() {
-        var root = Commands.literal("perf").requires(s -> s.hasPermission(2)).executes(c -> report(c.getSource(), false));
+        var root = Commands.literal("perf").requires(s -> s.hasPermission(2) || com.makar.utopia.shop.StaffAccess.canRead(s)).executes(c -> report(c.getSource(), false));
         root.then(Commands.literal("report").executes(c -> report(c.getSource(), false)));
         root.then(Commands.literal("top").executes(c -> report(c.getSource(), true)));
-        root.then(Commands.literal("on").executes(c -> { turnOn(); return status(c.getSource(), "on"); }));
-        root.then(Commands.literal("off").executes(c -> { turnOff(); return status(c.getSource(), "off"); }));
-        root.then(Commands.literal("reset").executes(c -> { reset(); return status(c.getSource(), "reset"); }));
+        root.then(Commands.literal("on").requires(s -> s.hasPermission(2)).executes(c -> { if (!c.getSource().hasPermission(2)) return 0; turnOn(); return status(c.getSource(), "on"); }));
+        root.then(Commands.literal("off").requires(s -> s.hasPermission(2)).executes(c -> { if (!c.getSource().hasPermission(2)) return 0; turnOff(); return status(c.getSource(), "off"); }));
+        root.then(Commands.literal("reset").requires(s -> s.hasPermission(2)).executes(c -> { if (!c.getSource().hasPermission(2)) return 0; reset(); return status(c.getSource(), "reset"); }));
         return root;
     }
     private static int status(CommandSourceStack source, String action) {
@@ -207,6 +207,7 @@ public final class Performance {
                 ticks > 0 ? fmt("%.4f",w.total()/1e6/ticks) : "n/a");
     }
     private static int report(CommandSourceStack source, boolean top) {
+        if(!com.makar.utopia.shop.StaffAccess.auditPerf(source,top?"perf.top":"perf.report"))return 0;
         double seconds = session.elapsed(System.nanoTime())/1e9;
         long ticks = Time.MSPT.window.count();
         StringBuilder out = new StringBuilder("Utopia perf • ").append(enabled ? "on" : "off");
