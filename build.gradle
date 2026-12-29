@@ -17,6 +17,8 @@ java {
 
 def gameRunDirectory = providers.gradleProperty('gameRunDirectory').orElse('run-utopia')
 def tacticalNpcProject = file(providers.gradleProperty('tacticalNpcProject').orElse('../[TACZ] Military NPC/forge-addon').get())
+// Use the original local SVC JAR as compile-only API, never bundle or redistribute it.
+def voicechatJar = file(providers.gradleProperty('voicechatJar').orElse('../voicechat-forge-1.20.1-2.6.28.jar').get())
 
 minecraft {
     mappings channel: 'official', version: minecraft_version
@@ -46,10 +48,22 @@ dependencies {
     minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
     compileOnly fg.deobf('utopia-integration:tacticalnpcai:0.2.0')
     compileOnly fg.deobf('utopia-integration:tacz-forge:1.20.1-1.2.0-hotfix')
+    compileOnly files(voicechatJar)
 }
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+    if (name == 'compileJava') {
+        doFirst {
+            if (!voicechatJar.isFile()) {
+                throw new GradleException('Missing Simple Voice Chat 2.6.28 JAR. Set -PvoicechatJar=<absolute path>')
+            }
+            def actual = java.security.MessageDigest.getInstance('SHA-256').digest(voicechatJar.bytes).encodeHex().toString()
+            if (actual != '05ecf5d963fc1e47eda0e9da2eb02e69a8410a2c0266c1248e5c36886d123638') {
+                throw new GradleException('Simple Voice Chat JAR differs from the verified 2.6.28 build')
+            }
+        }
+    }
 }
 
 def modMetadata = [

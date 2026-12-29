@@ -32,6 +32,7 @@ public final class NewPlayerExperience {
         j.remove(WELCOME);
         if (PlayerWallet.commit(p,Map.of(),PlayerWallet.balance(p),j)) {
             Contracts.sync(p,"Добро пожаловать • Открой планшет клавишей TAB"); TutorialService.sync(p);
+            com.makar.utopia.voice.VoiceCommunication.tutorialHint(p);
         } else StoryRework.sync(p,true);
     }
     static final UUID NONE=new UUID(0,0);
