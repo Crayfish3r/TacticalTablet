@@ -57,6 +57,7 @@ public final class TutorialClient {
     static void marketHistory() {
         if (TutorialRules.done(PROGRESS.effective(),Step.MARKET_DATA)) observe(Step.MARKET_HISTORY);
     }
+    static boolean introReady() { return TutorialRules.introDone(PROGRESS.effective()); }
     public static String shopHint(boolean selling) {
         var mc=Minecraft.getInstance();
         if (!canRender(mc) || !TutorialRules.introDone(PROGRESS.effective())) return "";

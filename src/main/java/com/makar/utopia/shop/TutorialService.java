@@ -29,6 +29,9 @@ public final class TutorialService {
     }
     private static int done(CompoundTag journal) { return journal.getCompound(KEY).getInt("done"); }
     static boolean introDone(CompoundTag journal) { return TutorialRules.introDone(done(journal)); }
+    static void complete(CompoundTag journal) {
+        write(journal,false,done(journal)); Waypoints.clearTrainingPins(journal);
+    }
     private static void write(CompoundTag journal,boolean enabled,int done) {
         var hints=journal.getCompound(KEY).copy();
         hints.putBoolean("enabled",enabled);

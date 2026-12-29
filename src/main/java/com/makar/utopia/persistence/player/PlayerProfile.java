@@ -57,6 +57,11 @@ public record PlayerProfile(Nickname username,long revision,long balanceCents,Ty
             complete=phase==14;
         }
         if(j.containsKey("npe05Completion")&&(!complete||TypedNbt.uuid(j.get("npe05Completion")).equals(new UUID(0,0))))throw new IOException("Invalid completion receipt");
+        if(j.containsKey("npeWelcomePending") && (TypedNbt.number(j.get("npeWelcomePending"),1)!=1 || complete || !"INTRO".equals(stage)
+                || !j.containsKey("story055") || TypedNbt.number(TypedNbt.children(j.get("story055")).get("phase"),3)!=1))
+            throw new IOException("Invalid welcome state");
+        if(j.containsKey("npeCapitalPaid") && (TypedNbt.number(j.get("npeCapitalPaid"),1)!=1 || !complete))
+            throw new IOException("Invalid starter capital receipt");
     }
     private static String stringTag(TypedNbt.Tag t)throws IOException{if(t==null||t.type()!=8)throw new IOException("Expected NBT string");return StrictJson.string(t.value());}
     /** No implicit starting balance, no copy of vanilla inventory or foreign ForgeData. */

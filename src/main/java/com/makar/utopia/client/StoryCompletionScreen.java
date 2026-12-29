@@ -18,7 +18,8 @@ final class StoryCompletionScreen extends Screen {
     private final List<FormattedCharSequence> lines=new ArrayList<>();
     private int left,top,panelWidth,panelHeight,bodyTop,bodyBottom,scroll;
     private static final int PAPER=0xffecece0,OLIVE=0xffb6c6a0,GOLD=0xffd4be86;
-    StoryCompletionScreen(UUID token) { super(Component.literal("Теперь ты сам по себе")); this.token=token; }
+    private final boolean capital;
+    StoryCompletionScreen(UUID token,boolean capital) { super(Component.literal("Обучение завершено")); this.token=token; this.capital=capital; }
     @Override public boolean isPauseScreen() { return false; }
     @Override protected void init() {
         panelWidth=Math.max(1,Math.min(330,width-16));
@@ -28,7 +29,8 @@ final class StoryCompletionScreen extends Screen {
         lines.clear();
         paragraph("Ты познакомился с городом, его людьми и правилами выживания.",PAPER);
         blank();
-        paragraph("Что будет дальше — зависит от тебя.",PAPER);
+        if (capital) paragraph("Стартовый капитал: +$200.00. Деньги уже зачислены на баланс.",GOLD);
+        paragraph("Что будет дальше — зависит от тебя. Репутация у торговцев открывает новые поручения и скидки.",PAPER);
         blank();
         paragraph("Справочник выжившего",OLIVE);
         paragraph("Открой инвентарь и нажми на значок книги рядом с крафтом. Там собраны правила города, экономика, медицина, паркур, контракты и другие механики.",PAPER);

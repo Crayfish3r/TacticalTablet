@@ -17,7 +17,7 @@ import java.util.UUID;
 public final class ShopMenu extends AbstractContainerMenu {
     public enum Result {
         NONE, BOUGHT, SOLD, NO_MONEY, NO_SPACE, REMOVE_ATTACHMENTS, NO_VALUE, CHANGED, INVALID, SAVE_FAILED, BALANCE_LIMIT,
-        EMPTY_GEAR, OUT_OF_STOCK, STOCK_FULL, BOUND_ITEM, SECONDARY_DATA, SECONDARY_FULL;
+        EMPTY_GEAR, OUT_OF_STOCK, STOCK_FULL, BOUND_ITEM, SECONDARY_DATA, SECONDARY_FULL, TRAINING_TOOL;
 
         public String key() {
             return "shop.utopia.result." + name().toLowerCase(java.util.Locale.ROOT);
@@ -63,6 +63,11 @@ public final class ShopMenu extends AbstractContainerMenu {
     record Offer(ItemStack original, Market.Sale sale, Row row) { }
     private record UsedQuote(Market.UsedOffer offer,Result status,long token) {}
     private java.util.Map<Integer,UsedQuote> usedQuotes=java.util.Map.of();
+    private boolean trainingTool;
+    private boolean tutorialBlocked(ShopCatalog.Product product,boolean required) {
+        return !com.makar.utopia.tutorial.FirstImpressionRules.purchaseAllowed(required,trader.shop()==Shop.Station.HILL,
+                product.itemId().toString().equals("utopia:crowbar"));
+    }
 
     private boolean refreshUsed(long cents,Market.RefreshStock refresh) {
         long perfStarted = Performance.Time.SHOP_USED_REFRESH.start();
@@ -91,6 +96,7 @@ public final class ShopMenu extends AbstractContainerMenu {
         } finally { Performance.Time.SHOP_USED_REFRESH.end(perfStarted); }
     }
     private Result usedStatus(Market.UsedOffer offer,long cents) {
+        if (tutorialBlocked(offer.product(),trainingTool)) return Result.TRAINING_TOOL;
         if (cents<offer.cents()) return Result.NO_MONEY;
         return owner.getInventory().getFreeSlot()<0?Result.NO_SPACE:Result.NONE;
     }
@@ -101,6 +107,7 @@ public final class ShopMenu extends AbstractContainerMenu {
                 .filter(o->o.id().equals(displayed.offer().id())).findFirst().orElse(null);
         if (fresh==null || !fresh.equals(displayed.offer())) return Result.CHANGED;
         long balance=PlayerWallet.balance(owner);
+        if (tutorialBlocked(fresh.product(),StoryRework.needsTool(owner,PlayerWallet.journal(owner)))) return Result.TRAINING_TOOL;
         var status=usedStatus(fresh,balance);
         if (status!=Result.NONE) return status;
         var stack=Market.usedStack(fresh);
@@ -365,6 +372,7 @@ public final class ShopMenu extends AbstractContainerMenu {
         if (productId>=UsedStock.FIRST_ID) return buyUsed(productId,expected);
         if (productId>=catalog.size()) return Result.INVALID;
         var product = catalog.get(productId);
+        if (tutorialBlocked(product,StoryRework.needsTool(owner,PlayerWallet.journal(owner)))) return Result.TRAINING_TOOL;
         if (!Market.permitted(trader.shop(),product,special)) return Result.INVALID;
         long balance = PlayerWallet.balance(owner);
         var offer=Market.offer(trader.shop(),product,Contracts.reputation(owner,trader.shop()));
@@ -416,6 +424,7 @@ public final class ShopMenu extends AbstractContainerMenu {
 
     private Result buyStatus(ShopCatalog.Product product, long cents,Market.Offer offer) {
         if (!product.available()) return Result.CHANGED;
+        if (tutorialBlocked(product,trainingTool)) return Result.TRAINING_TOOL;
         if (Safes.product(product) && !Safes.canBuy(owner,trader.shop())) return Result.OUT_OF_STOCK;
         if (offer.lots()==0) return Result.OUT_OF_STOCK;
         if (cents < offer.cents()) return Result.NO_MONEY;
@@ -433,6 +442,7 @@ public final class ShopMenu extends AbstractContainerMenu {
             if (unlocked) special=true;
             lastSyncTick = owner.level().getGameTime();
             long cents = PlayerWallet.balance(owner);
+            trainingTool=StoryRework.needsTool(owner,PlayerWallet.journal(owner));
             int previous = reputation;
             reputation = Contracts.reputation(owner, trader.shop());
             var refresh=Market.refreshStock();

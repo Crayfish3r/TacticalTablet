@@ -89,6 +89,9 @@ public final class StoryClient {
         if (!ready(Minecraft.getInstance()) || phase()!=Phase.RADIO || !state.token().equals(token) || token.equals(lastRadioToken)) return;
         lastRadioToken=token; sound(Utopia.SCAN.get(),0.9f,0.35f);
     }
+    static boolean welcomeValid(UUID token) {
+        return ready(Minecraft.getInstance()) && state.welcome() && token.equals(state.token());
+    }
     static boolean completionValid(UUID token) {
         return ready(Minecraft.getInstance()) && !NONE.equals(token) && token.equals(state.completion());
     }
@@ -107,7 +110,15 @@ public final class StoryClient {
         long now=Util.getMillis();
         if (state==null && now>=nextRequest) { nextRequest=now+5_000; StoryNetwork.request(); }
         if (mc.player.hurtTime>0) safeAfter=now+3000;
-        if (state==null || NONE.equals(state.completion())) return;
+        if (state==null) return;
+        if (state.welcome()) {
+            if (ready(mc) && now>=safeAfter && mc.screen==null && mc.isWindowActive()
+                    && mc.player.containerMenu==mc.player.inventoryMenu && mc.player.inventoryMenu.getCarried().isEmpty()
+                    && mc.getWindow().getGuiScaledHeight()>=110 && mc.getWindow().getGuiScaledWidth()>=180)
+                mc.setScreen(new StoryWelcomeScreen(state.token()));
+            return;
+        }
+        if (NONE.equals(state.completion())) return;
         if (state.completion().equals(confirmedCompletion)) {
             if (now>=nextCompletionAck) { nextCompletionAck=now+5000; StoryNetwork.confirmCompletion(confirmedCompletion); }
             return;
@@ -116,7 +127,7 @@ public final class StoryClient {
                 && !mc.player.isUsingItem() && mc.player.containerMenu==mc.player.inventoryMenu
                 && mc.player.inventoryMenu.getCarried().isEmpty() && mc.getWindow().getGuiScaledHeight()>=110
                 && mc.getWindow().getGuiScaledWidth()>=180)
-            mc.setScreen(new StoryCompletionScreen(state.completion()));
+            mc.setScreen(new StoryCompletionScreen(state.completion(),state.capital()));
     }
     @SubscribeEvent public static void logout(ClientPlayerNetworkEvent.LoggingOut e) {
         state=null; level=null; player=null; model=null; nextRequest=received=warningUntil=0;
@@ -137,6 +148,19 @@ public final class StoryClient {
     static Pin guide() {
         var mc=Minecraft.getInstance();
         if (!ready(mc) || mc.screen!=null || mc.options.hideGui) return null;
+        if (state.guide()!=StoryNetwork.Guide.NONE) {
+            var at=station(state.guide()==StoryNetwork.Guide.DOC?Shop.Station.MEDICAL:Shop.Station.HILL);
+            String title=switch(state.guide()) {
+                case DOC -> "Док • Забери бандажи";
+                case TOOL -> "Бодян • Монтировка";
+                case PARCEL -> "Бодян • Восстанови посылку";
+                case SAMPLE -> "Бодян • Восстанови находку";
+                case BOTTLE -> "Бодян • Восстанови бутылку";
+                case CHOICE -> "Бодян • Один из трёх торговцев";
+                default -> "Бодян • Поговори с торговцем";
+            };
+            return new Pin(at.x(),at.y(),at.z(),0xffa6c58e,title,true);
+        }
         var at=target(phase()); if (at==null) return null;
         String title=switch(phase()) {
             case PORT_WAIT -> "Порт • Место ожидания";
@@ -151,6 +175,7 @@ public final class StoryClient {
     }
     static String title() {
         if (Util.getMillis()<warningUntil && phase()==Phase.PARCEL) return "Опасность • Бандиты";
+        if (state!=null && state.guide()!=StoryNetwork.Guide.NONE && phase()==Phase.INTRO) return "Знакомство с Холмом";
         return switch(phase()) {
             case PORT_WAIT,PORT_FALLING,PORT_READY,PORT_OPEN,RETURN -> "Первая ходка";
             case ROUTE,PARCEL -> "Новый рейс";
@@ -164,17 +189,29 @@ public final class StoryClient {
         var mc=Minecraft.getInstance(); if (!ready(mc)) return null;
         if (Util.getMillis()<warningUntil && phase()==Phase.PARCEL)
             return "На нейтральной территории в любой момент могут встретиться агрессивные бандиты. Будьте начеку.";
+        if (state.welcome() || phase()==Phase.INTRO && !TutorialClient.introReady()) return null;
+        String guide=switch(state.guide()) {
+            case BODYAN -> "Поговорите с Бодяном (ПКМ). Если закрыли диалог, снова подойдите к нему.";
+            case DOC -> "Поговорите с Доком и получите оплаченные бандажи.";
+            case TOOL -> "Нужна монтировка. Идите к Бодяну. Shift + ПКМ — магазин; если нет денег, поговорите с ним.";
+            case PARCEL -> "Посылка потеряна. Вернитесь к Бодяну за новой.";
+            case SAMPLE -> "Учебная находка потеряна. Бодян может один раз восстановить образец.";
+            case BOTTLE -> "Бутылка потеряна. Поговорите с торговцем, чтобы восстановить груз.";
+            case CHOICE -> "Отдайте бутылку одному из трёх торговцев. Метка ведёт к Бодяну; можно выбрать Дока или Спектра.";
+            default -> null;
+        };
+        if (guide!=null) return guide;
         return switch(phase()) {
             case PORT_WAIT -> "Идите на площадку ожидания в Порту. Возьмите монтировку перед вылазкой.";
             case PORT_FALLING -> "Посмотрите вверх в сторону метки: груз спускается на парашюте. Дождитесь приземления.";
             case PORT_READY,WHISKEY_READY -> "Подойдите к ящику, возьмите монтировку в основную руку и нажмите ПКМ по ящику.";
-            case PORT_OPEN,WHISKEY_OPEN -> remaining()>0?"Подождите, пока крышка откроется.":"Нажмите ПКМ по открытому ящику, чтобы забрать добычу.";
+            case PORT_OPEN,WHISKEY_OPEN -> remaining()>0?"Подождите, добыча поступит автоматически.":"Добыча поступит автоматически. Если рюкзак полон, освободите место.";
             case RETURN -> "Вернитесь к Бодяну. Продайте находку через вкладку «Продажа».";
             case ROUTE -> "Поговорите с Бодяном: у него есть ещё одно дело.";
             case PARCEL -> "Отнесите посылку Спектру на Чёрный рынок и спросите про поставки для Холма.";
             case TRAIN -> "Идите к Эдику по метке. Изучите один доступный новый приём за жетон Спектра.";
             case RADIO -> "Ожидайте связь по рации. Закройте меню, чтобы принять вызов.";
-            case CHOICE -> "Отдайте бутылку Бодяну, Доку или Спектру. У любого из них можно выбрать «Оставить себе».";
+            case CHOICE -> "Отдайте бутылку Бодяну, Доку или Спектру.";
             default -> null;
         };
     }
@@ -229,6 +266,6 @@ public final class StoryClient {
             if (!(mc.hitResult instanceof net.minecraft.world.phys.BlockHitResult b) || !b.getBlockPos().equals(block(at))) return;
         }
         event.setCanceled(true); event.setSwingHand(false);
-        if (event.getHand()==net.minecraft.world.InteractionHand.MAIN_HAND) StoryNetwork.use(phase(),state.token());
+        if (!phase().opening() && event.getHand()==net.minecraft.world.InteractionHand.MAIN_HAND) StoryNetwork.use(phase(),state.token());
     }
 }

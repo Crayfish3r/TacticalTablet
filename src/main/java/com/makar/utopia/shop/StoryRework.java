@@ -144,7 +144,8 @@ public final class StoryRework {
     }
     static void afterSale(CompoundTag j) { if (enabled(j) && phase(j)==Phase.RETURN) set(j,Phase.ROUTE); }
     private static boolean sample(ServerPlayer p,ItemStack stack) {
-        var tag=stack.getTag(); return PlayerOwners.tagMatches(tag,SAMPLE,p);
+        var tag=stack.getTag(); return stack.is(Items.GUNPOWDER) && tag!=null && tag.contains(SAMPLE)
+                && PlayerOwners.tagMatches(tag,SAMPLE,p);
     }
     static boolean portSale(ServerPlayer p,ItemStack stack) {
         if (phase(PlayerWallet.journal(p))!=Phase.RETURN) return false;
@@ -180,7 +181,7 @@ public final class StoryRework {
         if (station==HILL) {
             if (phase==Phase.INTRO) return say("Витя не напугал? В Порту скоро сбросят ящик с припасами. Дождись его на отмеченной площадке. Нужна монтировка; если своя есть, вторую не покупай.",option("story_port","[Взять] Схожу в Порт."));
             if (phase.port()) return say("Дождись сброса на метке, вскрой ящик монтировкой и забери находку. Если потерял инструмент, проверь магазин.",option("story_tool","Проверить монтировки."));
-            if (phase==Phase.RETURN) return say("Вот теперь продай находку. За первую ходку $15 и +7 репутации. Потерял находку или склад заполнен — продай другой обычный товар.",option("sell","[Продать] Покажи, что купишь."));
+            if (phase==Phase.RETURN) return say("Вот теперь продай находку. За первую ходку $15 и +7 репутации. Потерял находку или склад заполнен — продай другой обычный товар.",option("sell","[Продать] Покажи, что купишь."),option("story_recover_sample","[Вернуть] Находка потеряна."));
             if (phase==Phase.ROUTE) return say("Есть тут один торгаш в зоне Чёрного рынка. Псевдоним — Спектр. Сходи к нему, отдай посылку, а заодно спроси, нет ли поблизости поставок для нашего Холма.",option("story_parcel","[Взять] Отнесу посылку Спектру."));
             if (phase==Phase.PARCEL) return say("Отнеси посылку Спектру и спроси про поставки. Если потерял её, скажи мне.",option("story_reissue","[Восстановить] Посылка потеряна."));
         }
@@ -196,7 +197,7 @@ public final class StoryRework {
             };
             return say(speech+"\n"+side.terms()+". Решение окончательное.",
                     option("story_give_"+station.name(),"[Передать] Бутылка твоя."),
-                    option("story_keep","[Оставить] Заберу Jack Daniels себе."),
+                    // The retired FREE/cache branch is readable in old saves, not offered.
                     option("story_recover_bottle","[Восстановить] Бутылка потеряна."));
         }
         return say(switch(station) {
@@ -245,7 +246,8 @@ public final class StoryRework {
         return stack.getTag()!=null && stack.getTag().contains(TRAIN_TOOL);
     }
     private static boolean validTool(CompoundTag j,ItemStack stack) {
-        if (!stack.is(Utopia.CROWBAR.get())) return false;
+        if (stack.isEmpty() || !stack.is(Utopia.CROWBAR.get())
+                || stack.isDamageableItem() && stack.getDamageValue()>=stack.getMaxDamage()) return false;
         if (!tutorialTool(stack)) return true;
         return stack.getTag().hasUUID(TRAIN_TOOL) && data(j).hasUUID(TRAIN_TOOL)
                 && stack.getTag().getUUID(TRAIN_TOOL).equals(data(j).getUUID(TRAIN_TOOL));
@@ -265,7 +267,51 @@ public final class StoryRework {
         return Market.usedOffers(HILL,rep,special).stream().anyMatch(o->o.product().itemId().toString().equals("utopia:crowbar") && o.cents()<=balance);
     }
     private static boolean toolPhase(Phase phase) {
-        return phase==Phase.PORT_WAIT || phase==Phase.PORT_READY || phase==Phase.WHISKEY_READY;
+        return phase==Phase.INTRO || phase==Phase.PORT_WAIT || phase==Phase.PORT_READY || phase==Phase.WHISKEY_READY;
+    }
+    static boolean needsTool(ServerPlayer p,CompoundTag j) {
+        Phase phase=phase(j);
+        return !p.isCreative() && !p.isSpectator() && toolPhase(phase) && (phase!=Phase.INTRO || Delivery.stage(j)!=Stage.INTRO) && !crowbar(p,j);
+    }
+    static boolean welcomeToken(CompoundTag j,UUID token) {
+        return token!=null && !ZERO.equals(token) && data(j).hasUUID("token") && token.equals(data(j).getUUID("token"));
+    }
+    private static boolean hasSample(ServerPlayer p) {
+        for (int i=0;i<p.getInventory().getContainerSize();i++) if (sample(p,p.getInventory().getItem(i))) return true;
+        return sample(p,p.containerMenu.getCarried());
+    }
+    private static ItemStack sampleStack(ServerPlayer p) {
+        var item=new ItemStack(Items.GUNPOWDER);
+        PlayerOwners.put(item.getOrCreateTag(),SAMPLE,p.getUUID()); Contracts.markFound(item); return item;
+    }
+    private static StoryNetwork.Guide guidance(ServerPlayer p,CompoundTag j) {
+        if (!NewPlayerExperience.training(j) || NewPlayerExperience.welcome(j)) return StoryNetwork.Guide.NONE;
+        Phase phase=phase(j);
+        if (phase==Phase.INTRO) return switch(Delivery.stage(j)) {
+            case DOC -> StoryNetwork.Guide.DOC;
+            case OFFER -> needsTool(p,j)?StoryNetwork.Guide.TOOL:StoryNetwork.Guide.BODYAN;
+            default -> StoryNetwork.Guide.BODYAN;
+        };
+        if (needsTool(p,j)) return StoryNetwork.Guide.TOOL;
+        if (phase==Phase.PARCEL && !hasCargo(p,j,QuestItem.SPECIAL_CASE.item())) return StoryNetwork.Guide.PARCEL;
+        if (phase==Phase.RETURN && !hasSample(p) && !data(j).getBoolean("sampleRecovery")) return StoryNetwork.Guide.SAMPLE;
+        if (phase==Phase.CHOICE) return hasCargo(p,j,Supplies.JACK_DANIELS.get())?StoryNetwork.Guide.CHOICE:StoryNetwork.Guide.BOTTLE;
+        if (phase==Phase.LEGACY && Delivery.stage(j)==Stage.CARRY) return StoryNetwork.Guide.CHOICE;
+        return StoryNetwork.Guide.NONE;
+    }
+    /** Project the authoritative tutorial objective onto its current card, even before accepting a dialogue. */
+    static void guideCards(ServerPlayer p,CompoundTag j,List<Card> cards) {
+        if (!NewPlayerExperience.training(j) || NewPlayerExperience.welcome(j)) return;
+        var guide=guidance(p,j);
+        for (int i=0;i<cards.size();i++) {
+            var card=cards.get(i);
+            if (card.chapter()<=0 || card.status()==Status.DONE) continue;
+            var at=guide==StoryNetwork.Guide.NONE?null:station(guide==StoryNetwork.Guide.DOC?MEDICAL:HILL);
+            int x=at==null?card.x():at.x(),z=at==null?card.z():at.z(),radius=at==null?card.radius():4;
+            cards.set(i,new Card(card.id(),card.trader(),card.title(),card.brief(),card.chapter(),card.status(),card.step(),
+                    card.lines(),card.reward(),card.expires(),radius>0,x,z,radius,card.attempt(),card.cancellation()));
+            break;
+        }
     }
     private static boolean needsGift(ServerPlayer p,CompoundTag j) {
         return !crowbar(p,j) && (data(j).getBoolean("toolGiven") || !affordableCrowbar(p));
@@ -286,12 +332,15 @@ public final class StoryRework {
                 case "story_tool" -> { /* added below only while a tool is needed */ }
                 case "story_reissue" -> { if (missingParcel) list.add(option(o.id(),"[Вернуть] Посылка потеряна")); }
                 case "story_recover_bottle" -> { if (missingBottle) list.add(option(o.id(),"[Вернуть] Бутылка потеряна")); }
-                case "story_keep" -> { if (!missingBottle) list.add(o); }
+                case "story_keep" -> { /* retired */ }
+                case "story_recover_sample" -> {
+                    if (station==HILL && phase==Phase.RETURN && !hasSample(p) && !data(j).getBoolean("sampleRecovery")) list.add(o);
+                }
                 case "story_deliver" -> { if (!missingParcel) list.add(o); }
                 default -> { if (!o.id().startsWith("story_give_") || !missingBottle) list.add(o); }
             }
         }
-        if (station==HILL && toolPhase(phase) && !crowbar(p,j))
+        if (station==HILL && needsTool(p,j))
             list.add(option("story_tool",needsGift(p,j)?"[Вернуть] Нужна монтировка":"Купить монтировку"));
         String speech=scene.text();
         if (missingParcel && station==MARKET) speech="Посылки нет. Вернись к Бодяну — он выдаст новую.";
@@ -331,7 +380,7 @@ public final class StoryRework {
         switch(action) {
             case "story_port","story_tool" -> {
                 boolean start=phase==Phase.INTRO && Delivery.stage(j)==Stage.OFFER && action.equals("story_port");
-                if (station!=HILL || !start && (!action.equals("story_tool") || !toolPhase(phase) || crowbar(p,j))) return false;
+                if (station!=HILL || !start && (!action.equals("story_tool") || !needsTool(p,j))) return false;
                 boolean gift=needsGift(p,j);
                 if (!start && !gift) {
                     if (p.containerMenu instanceof ShopMenu menu) menu.refreshConversation();
@@ -364,7 +413,13 @@ public final class StoryRework {
                 if (p.containerMenu instanceof ShopMenu menu) menu.epilogue(MARKET,List.of(new Conversation.Line("Спасибо, посылку получил. А про поставки для Холма — ничего не слышал. Держи десять долларов, жетон тренера и три энергетика. Загляни к Эдику, он научит тебя полезному приёму.","Ладно, найду Эдика.")));
                 return true;
             }
-            case "story_keep" -> { return finish(p,j,Side.FREE); }
+            case "story_keep" -> { return false; }
+            case "story_recover_sample" -> {
+                if (station!=HILL || phase!=Phase.RETURN || hasSample(p) || data(j).getBoolean("sampleRecovery")) return false;
+                if (!plan.add(sampleStack(p))) return fail(p,"Освободи место под учебный образец");
+                data(j).putBoolean("sampleRecovery",true);
+                return save(p,j,plan,"Учебный образец восстановлен • Продай его Бодяну");
+            }
             case "story_recover_bottle" -> {
                 if (phase!=Phase.CHOICE || station==EDIK || hasCargo(p,j,Supplies.JACK_DANIELS.get())) return fail(p,"Бутылка уже у тебя.");
                 data(j).remove(ContractItems.CARGO); set(j,Phase.WHISKEY_READY);
@@ -377,14 +432,11 @@ public final class StoryRework {
         }
     }
     private static boolean finish(ServerPlayer p,CompoundTag j,Side side) {
-        if (phase(j)!=Phase.CHOICE || j.contains("supplySide")) return false;
+        if (side==Side.FREE || phase(j)!=Phase.CHOICE || j.contains("supplySide")) return false;
         int slot=cargoSlot(p,j,Supplies.JACK_DANIELS.get());
         if (slot<0) return fail(p,"Нужна бутылка из ящика Спектра.");
         var plan=new InventoryPlan(p.getInventory());
-        if (side==Side.FREE) {
-            var keep=p.getInventory().getItem(slot).copy(); keep.removeTagKey(BOUND); keep.removeTagKey(ContractItems.CARGO);
-            plan.set(slot,keep);
-        } else plan.set(slot,ItemStack.EMPTY);
+        plan.set(slot,ItemStack.EMPTY);
         data(j).remove(ContractItems.CARGO);
         for (int i=0;i<p.getInventory().getContainerSize();i++) {
             var stack=p.getInventory().getItem(i);
@@ -401,12 +453,13 @@ public final class StoryRework {
             case HILL -> { Delivery.reward(j,"utopia:canned_salo",2); Delivery.reward(j,"utopia:energy_drink",1); }
             case MEDICAL -> { Delivery.reward(j,"moderndamage:israeli_bandage",4); Delivery.reward(j,"moderndamage:nar_mfak_kit",1); }
             case MARKET -> Delivery.reward(j,"utopia:energy_drink",1);
-            case FREE -> Delivery.move(j,Stage.CACHE);
+            case FREE -> throw new IllegalStateException("Retired choice");
         }
         NewPlayerExperience.markCompletion(j);
-        // Same pending reward handling as Delivery; the consumed/retained bottle is in the same inventory plan.
-        if (!Delivery.grant(p,j,side.cash,side==Side.FREE?"Бутылка остаётся у тебя • Личный тайник":"Выбор сделан • "+side.title,plan)) return false;
-        sync(p,false); TutorialService.sync(p); return true;
+        int cash=NewPlayerExperience.finalReward(j,side.cash);
+        // Money, completion, consumed bottle and deferred items use the same WAL commit.
+        if (!Delivery.grant(p,j,cash,"Обучение завершено • Стартовый капитал $200 • "+side.title,plan)) return false;
+        sync(p,false); TutorialService.sync(p); Waypoints.sync(p); return true;
     }
     /** Called inside the existing Edik skill purchase before its one and only commit. */
     static boolean trained(CompoundTag j) {
@@ -416,13 +469,17 @@ public final class StoryRework {
     }
     static void alreadyTrained(ServerPlayer p,int supported) {
         var j=PlayerWallet.journal(p);
-        if (phase(j)!=Phase.TRAIN || supported==0) return;
-        boolean any=false;
-        for (var skill:TrainingSkill.values()) if (skill.parent!=null && (supported&(1<<skill.ordinal()))!=0) {
-            any=true; if (!TrainingProgress.learned(j,skill)) return;
+        if (phase(j)!=Phase.TRAIN) return;
+        // Assume one token when checking the skill tree: merely losing a token must NOT skip training.
+        for (var skill:TrainingSkill.values()) if ((supported&(1<<skill.ordinal()))!=0
+                && skill.canLearn(s->TrainingProgress.learned(j,s),1)) return;
+        var next=j.copy(); var plan=new InventoryPlan(p.getInventory());
+        // Unsupported or fully learned tree: finish the lesson without granting a fictitious skill.
+        for (int i=0;i<p.getInventory().getContainerSize();i++) {
+            var item=p.getInventory().getItem(i);
+            if (item.hasTag() && item.getTag().contains(TRAIN_TOKEN) && validTrainingToken(j,item)) plan.set(i,ItemStack.EMPTY);
         }
-        if (!any) return;
-        var next=j.copy(); if (trained(next)) save(p,next,new InventoryPlan(p.getInventory()),"Эдик • Все доступные приёмы уже изучены");
+        if (trained(next)) save(p,next,plan,"Эдик • Нет доступных новых приёмов. Продолжай сюжет, жди радиовызов.");
     }
     private static BlockPos pos(Point point) { return new BlockPos(point.x(),point.y(),point.z()); }
     private static Point crate(Phase phase) { return phase.port()?PORT:WHISKEY; }
@@ -445,27 +502,31 @@ public final class StoryRework {
                 || !p.inventoryMenu.getCarried().isEmpty()) return;
         var current=PlayerWallet.journal(p); var live=phase(current);
         if (!live.crate() || !data(current).hasUUID("token") || !interaction(live,requested,data(current).getUUID("token").equals(token),true,canReach(p,crate(live)))) return;
+        if (live.opening()) return; // A second click cannot collect or wear the tool again.
         var j=current.copy(); var plan=new InventoryPlan(p.getInventory());
-        if (!live.opening()) {
+        {
             var stack=p.getMainHandItem();
             if (!validTool(j,stack)) { fail(p,"Нужна действующая монтировка в основной руке. Потерял — к Бодяну."); return; }
             plan.set(p.getInventory().selected,CrowbarItem.plannedOpening(stack));
             set(j,live.opened()); data(j).putLong("openAt",System.currentTimeMillis()+OPEN_MS);
             TutorialService.observeServer(j,Step.CROWBAR);
-            if (save(p,j,plan,"Ящик открывается • Подожди и забери добычу")) FieldWork.sound(p,Utopia.CRATE_OPEN_1);
-            return;
+            if (save(p,j,plan,"Ящик открывается • Добыча поступит автоматически")) FieldWork.sound(p,Utopia.CRATE_OPEN_1);
         }
-        if (!reached(System.currentTimeMillis(),data(j).getLong("openAt"))) return;
+    }
+    private static boolean collectOpened(ServerPlayer p,CompoundTag current,Phase live,long now) {
+        if (!live.opening() || !com.makar.utopia.tutorial.FirstImpressionRules.rewardDue(now,data(current).getLong("openAt"),
+                p.containerMenu==p.inventoryMenu && p.inventoryMenu.getCarried().isEmpty())) return false;
+        var j=current.copy(); var plan=new InventoryPlan(p.getInventory());
+        // Persisted OPEN phase is the one-use claim. The tool was paid at the first click.
+        // A failed/full inventory plan leaves OPEN intact; neither wear nor loot is duplicated.
         if (live==Phase.PORT_OPEN) {
-            var sample=new ItemStack(Items.GUNPOWDER); PlayerOwners.put(sample.getOrCreateTag(),SAMPLE,p.getUUID()); Contracts.markFound(sample);
-            if (!plan.add(sample)) { fail(p,"Освободи место для находки"); return; }
+            if (!plan.add(sampleStack(p))) return fail(p,"Освободи место для находки • Ящик уже открыт");
             j.putBoolean("trainingFound",true); set(j,Phase.RETURN);
-            save(p,j,plan,"Первая ходка • Продай находку Бодяну");
-        } else {
-            set(j,Phase.CHOICE);
-            if (!issue(p,j,plan,new ItemStack(Supplies.JACK_DANIELS.get()))) return;
-            save(p,j,plan,"Jack Daniels • Отдай одному из торговцев или оставь себе");
+            return save(p,j,plan,"Первая ходка • Продай находку Бодяну");
         }
+        set(j,Phase.CHOICE);
+        if (!issue(p,j,plan,new ItemStack(Supplies.JACK_DANIELS.get()))) return false;
+        return save(p,j,plan,"Jack Daniels • Отдай одному из трёх торговцев");
     }
     private static Runtime runtime(ServerPlayer p) {
         var r=runs.computeIfAbsent(p.getUUID(),id->new Runtime());
@@ -487,19 +548,35 @@ public final class StoryRework {
         } else if (phase.opening()) remaining=StoryRules.remaining(System.currentTimeMillis(),data(j).getLong("openAt"),OPEN_MS);
         UUID token=data(j).hasUUID("token")?data(j).getUUID("token"):ZERO;
         var packet=new StoryNetwork.Snapshot(p.level().dimension().location().toString(),phase,token,remaining,data(j).getBoolean("bandits"),
-                NewPlayerExperience.training(j),NewPlayerExperience.completion(j));
+                NewPlayerExperience.training(j),NewPlayerExperience.completion(j),NewPlayerExperience.welcome(j),
+                j.getBoolean(NewPlayerExperience.CAPITAL),guidance(p,j));
         Performance.Snapshot.STORY.built();
         var old=r.sent;
         // Timer changes alone never produce traffic; on reconnect/request send remaining time.
         if (force || old==null || old.phase()!=packet.phase() || !old.token().equals(packet.token()) || old.warned()!=packet.warned()
                 || old.onboarding()!=packet.onboarding() || !old.completion().equals(packet.completion())
-                || !old.dimension().equals(packet.dimension())) { StoryNetwork.send(p,packet); r.sent=packet; }
+                || old.welcome()!=packet.welcome() || old.capital()!=packet.capital() || old.guide()!=packet.guide()
+                || !old.dimension().equals(packet.dimension())) {
+            StoryNetwork.send(p,packet); r.sent=packet;
+            if (old!=null && old.guide()!=packet.guide()) Contracts.refresh(p);
+        }
     }
     static void tick(ServerPlayer p,long now) {
         var j=PlayerWallet.journal(p); Phase phase=phase(j);
-        if (!phase.active() || p.isCreative() || !PlayerWallet.ready(p)) return;
+        if (p.isCreative() || !PlayerWallet.ready(p)) return;
+        if (NewPlayerExperience.training(j)) sync(p,false); // inventory loss can change the guide without a transaction
+        if (!phase.active()) return;
         var r=runtime(p); if (now<r.retryAt) return;
+        if (phase.opening()) {
+            if (reached(now,data(j).getLong("openAt")) && p.containerMenu==p.inventoryMenu
+                    && p.inventoryMenu.getCarried().isEmpty() && !collectOpened(p,j,phase,now)) r.retryAt=now+2000;
+            return;
+        }
         if (phase==Phase.PORT_WAIT) {
+            if (needsTool(p,j)) {
+                if (r.landTick!=0) { r.landTick=0; sync(p,false); }
+                return;
+            }
             if (!site(p,PORT)) {
                 if (near(p.getX(),p.getY(),p.getZ(),WATCH,12) && p.tickCount%100==0) fail(p,"Площадка сброса недоступна: проверь 83 70 178");
                 if (r.landTick!=0) { r.landTick=0; sync(p,false); }
@@ -562,13 +639,9 @@ public final class StoryRework {
         card(j,out,RADIO_ID,5,2,"Груз Спектра","Прими вызов по рации. Найди и вскрой личный ящик монтировкой.",List.of("Принять вызов Спектра","Вскрыть ящик и забрать Jack Daniels"),"Jack Daniels",phase==Phase.RADIO?0:1,phase.ordinal()<Phase.CHOICE.ordinal()?Status.ACTIVE:Status.DONE,WHISKEY,phase==Phase.RADIO?0:3,0);
         if (phase.ordinal()<Phase.CHOICE.ordinal()) return true;
         boolean done=phase==Phase.DONE;
-        card(j,out,"ties",6,0,"Цена выживания","Передай бутылку одному торговцу или оставь себе. Решение окончательное.",
-                done?List.of(Side.valueOf(j.getString("supplySide")).title):List.of("Бодян • $32, еда • +22 / −3 / −2","Док • $28, медицина • −4 / +24 / −3","Спектр • $40, энергетик • −5 / −4 / +22","Оставить себе • $0, тайник • −2 / +4 / −3"),
-                done?Side.valueOf(j.getString("supplySide")).title:"Один окончательный выбор",0,done?Status.DONE:Status.ACTIVE,hill,0,0);
-        if (stage==Stage.CACHE || stage==Stage.CACHE_OFFER) {
-            var site=Delivery.site("personal"); Point at=stage.offer()?hill:new Point(site.x(),site.y(),site.z());
-            card(j,out,"personal_cache",6,0,"Личный тайник","Забери припасы один раз.",List.of(stage.offer()?"Поговорить с Бодяном":"ПКМ по сундуку "+site.coords()),"ИРП, еда, бандажи и инструмент",0,stage.offer()?Status.OFFER:Status.ACTIVE,at,4,j.getLong(Delivery.UNTIL));
-        }
+        card(j,out,"ties",6,0,"Цена выживания",done?"Выбор сохранён. Вступительная история завершена.":"Передай бутылку одному из трёх торговцев. После выбора получишь $200 стартового капитала.",
+                done?List.of(Side.valueOf(j.getString("supplySide")).title):List.of("Бодян • $32, еда • +22 / −3 / −2","Док • $28, медицина • −4 / +24 / −3","Спектр • $40, энергетик • −5 / −4 / +22"),
+                done?Side.valueOf(j.getString("supplySide")).title:"Один окончательный выбор • +$200",0,done?Status.DONE:Status.ACTIVE,hill,4,0);
         return true;
     }
 }

@@ -99,10 +99,11 @@ public final class TrainingMenu extends AbstractContainerMenu {
         for (var skill : TrainingSkill.values()) {
             if (ParCoolCompat.available(owner, skill)) supported |= 1 << skill.ordinal();
         }
+        boolean storyTraining=StoryRework.phase(PlayerWallet.journal(owner))==com.makar.utopia.tutorial.StoryRules.Phase.TRAIN;
         StoryRework.alreadyTrained(owner,supported);
         if (StoryRework.phase(PlayerWallet.journal(owner))==com.makar.utopia.tutorial.StoryRules.Phase.TRAIN)
-            reply(supported==0?"Приёмы ParCool сейчас недоступны. Проверьте установленную версию.":"Спектр дал тебе жетон? Выбери доступный приём в дереве. Один новый приём стоит один жетон.");
-        else reply(greeting);
+            reply(supported==0?"Приёмы ParCool недоступны. Повтори разговор после проверки сохранения.":"Спектр дал тебе жетон? Выбери доступный приём в дереве. Один новый приём стоит один жетон.");
+        else reply(storyTraining?"Новых доступных приёмов сейчас нет. Продолжай путь — скоро Спектр свяжется по рации.":greeting);
     }
 
     private TrainingSnapshot capture(int version, String speech) {

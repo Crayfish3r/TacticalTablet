@@ -49,6 +49,7 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
     private boolean sell;
     private int scroll;
     private ShopMenu.Category category = ShopMenu.Category.GEAR;
+    private boolean trainingTool;
     private ShopListing.Entry chosen;
     private ShopListing listing;
     private final Map<Integer,ShopMenu.Purchase> offers = new HashMap<>();
@@ -166,6 +167,8 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
                 journal=false;
                 sell=page.view()==Conversation.View.SELL;
                 scroll=0;
+                if (page.view()==Conversation.View.BUY && trainingTool && chosen!=null && listing!=null)
+                    scroll=Math.max(0,listing.position(chosen.id()));
             }
         }
         if (view!=null && multi) receiveQuote();
@@ -224,7 +227,22 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
                     item.used(),ShopListing.inStock(item.lots(),item.units(),item.count()),item.cents()));
         }
         entries = List.copyOf(indexed);
+        boolean required=trader==0 && view.catalog().stream().anyMatch(item->item.status()==ShopMenu.Result.TRAINING_TOOL);
+        boolean focus=required && !trainingTool;
+        trainingTool=required;
+        if (focus) {
+            category=ShopMenu.Category.GEAR; stockOnly=affordableOnly=usedOnly=false;
+            if (search!=null && !search.getValue().isBlank()) search.setValue("");
+            chosen=indexed.stream().filter(e->offers.get(e.id()).icon().is(com.makar.utopia.Utopia.CROWBAR.get()))
+                    .min(java.util.Comparator.comparing((ShopListing.Entry e)->offers.get(e.id()).status()!=ShopMenu.Result.NONE)
+                            .thenComparing(ShopListing.Entry::used).thenComparingLong(ShopListing.Entry::cents)).orElse(null);
+            if (chosen!=null && chosen.used()) expanded.add(chosen.key());
+            infoPage=0;
+        }
         rebuild(true);
+        if (focus && chosen!=null && listing.position(chosen.id())>=0) {
+            scroll=listing.position(chosen.id()); clampScroll();
+        }
     }
 
     private void refilter() {
@@ -411,6 +429,8 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         boolean hover = inside(mx,my,x,y,w,ROW_HEIGHT-2);
         g.fill(x,y,x+w,y+ROW_HEIGHT-2,selected || hover ? SELECTED : SURFACE);
         if (selected) g.fill(x,y,x+2,y+ROW_HEIGHT-2,ACCENT);
+        if (trainingTool && item!=null && item.icon().is(com.makar.utopia.Utopia.CROWBAR.get()))
+            g.renderOutline(x,y,w,ROW_HEIGHT-2,ACCENT);
         if (!row.child()) {
             boolean star = favorites!=null && favorites.keys().contains(row.key());
             text(g,Component.literal(star?"★":"☆"),x+25,y+5,14,star || (hover && mx>=x+23 && mx<x+40)?ACCENT:MUTED);
@@ -466,8 +486,10 @@ final class ShopScreen extends AbstractContainerScreen<ShopMenu> {
         scrollbar(graphics, x + w, items.size());
         var selected = purchaseSelection();
         renderInfo(graphics, selected, x, w);
+        if (trainingTool && !hasFeedback())
+            text(graphics,Component.literal("Обучение • Сначала монтировка. Нет денег — поговори с Бодяном."),x,bottomButtonY()-13,w,ACCENT);
         if (selected == null) return;
-        if (!hasFeedback() && selected.status() != ShopMenu.Result.NONE) {
+        if (!trainingTool && !hasFeedback() && selected.status() != ShopMenu.Result.NONE) {
             text(graphics, Component.translatable(selected.status().key()), x, bottomButtonY() - 13, w, ERROR);
         }
         right(graphics,label(selected.used()?"browse.lot_price":"browse.pack_price"),x+w,bottomButtonY()+6,w-156,MUTED);

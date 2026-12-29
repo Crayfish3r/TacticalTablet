@@ -198,7 +198,11 @@ public final class ContractPanel {
     }
 
     static Card tracked() {
-        if (board!=null) for (Card c:board.cards()) if (active(c) && c.tracked()) return c;
+        if (board!=null) {
+            if (StoryClient.onboarding()) for (Card c:board.cards())
+                if (c.chapter()>0 && c.status()!=Status.DONE && c.tracked() && c.radius()>0) return c;
+            for (Card c:board.cards()) if (active(c) && c.tracked()) return c;
+        }
         return null;
     }
 

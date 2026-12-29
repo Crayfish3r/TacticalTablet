@@ -27,21 +27,22 @@ public final class TutorialRules {
         public final String title,text;
         Step(int bit,boolean client,String title,String text) { this.bit=bit;this.client=client;this.title=title;this.text=text; }
         public boolean map() { return this==PAN || this==ZOOM || this==MARKER; }
-        public boolean retired() { return this==RECENTER || this==MARKET; }
+        public boolean retired() { return this==RECENTER || this==MARKET || this==MARKET_DATA
+                || this==MARKET_HISTORY || this==REPUTATION; }
     }
     public static final int ALL=(1<<19)-1;
     public static final int CLIENT=Step.TABLET.bit|Step.PAN.bit|Step.ZOOM.bit|Step.RECENTER.bit|Step.CONTRACTS.bit
             |Step.REPUTATION.bit|Step.MARKET.bit|Step.HILL_SHOP.bit|Step.MARKET_DATA.bit|Step.MARKET_HISTORY.bit;
-    public static final int INTRO=Step.TABLET.bit|Step.PAN.bit|Step.ZOOM.bit|Step.MARKER.bit|Step.CONTRACTS.bit|Step.REPUTATION.bit;
-    public static final int ACTIVE=ALL & ~(Step.RECENTER.bit|Step.MARKET.bit);
+    public static final int INTRO=Step.TABLET.bit|Step.PAN.bit|Step.ZOOM.bit|Step.MARKER.bit|Step.CONTRACTS.bit;
+    public static final int ACTIVE=ALL & ~(Step.RECENTER.bit|Step.MARKET.bit|Step.MARKET_DATA.bit|Step.MARKET_HISTORY.bit|Step.REPUTATION.bit);
     public static final int COUNT=Integer.bitCount(ACTIVE);
-    private static final Step[] FIRST={Step.PAN,Step.ZOOM,Step.MARKER,Step.CONTRACTS,Step.REPUTATION};
+    private static final Step[] FIRST={Step.PAN,Step.ZOOM,Step.MARKER,Step.CONTRACTS};
     private TutorialRules() {}
     public static boolean validClient(int mask) { return (mask & ~CLIENT)==0; }
     public static boolean validSnapshot(int mask) { return (mask & ~ALL)==0; }
     public static int mergeClient(int before,int observed) {
         if (!validClient(observed)) throw new IllegalArgumentException("Invalid tutorial observations");
-        return before|observed;
+        return before|(observed&ACTIVE);
     }
     public static boolean done(int mask,Step step) { return (mask & step.bit)!=0; }
     public static boolean introDone(int mask) { return (mask&INTRO)==INTRO; }
@@ -53,11 +54,7 @@ public final class TutorialRules {
             if (!done(mask,Step.TABLET)) return Step.TABLET;
             for (var s:FIRST) if (!done(mask,s)) return s;
         }
-        if (tablet) {
-            if (!done(mask,Step.HILL_SHOP)) return Step.HILL_SHOP;
-            if (!done(mask,Step.MARKET_DATA)) return Step.MARKET_DATA;
-            if (!done(mask,Step.MARKET_HISTORY)) return Step.MARKET_HISTORY;
-        }
+        if (tablet && !done(mask,Step.HILL_SHOP)) return Step.HILL_SHOP;
         return null;
     }
     public static Step world(int mask,boolean docChapter,boolean portChapter,boolean holdingCrowbar,
@@ -69,8 +66,6 @@ public final class TutorialRules {
         if (portChapter && !done(mask,Step.CROWBAR)) return Step.CROWBAR;
         if (saleChapter && !done(mask,Step.SELL)) return Step.SELL;
         if (holdingCrowbar && !done(mask,Step.CROWBAR)) return Step.CROWBAR;
-        if (!done(mask,Step.MARKET_DATA)) return Step.MARKET_DATA;
-        if (!done(mask,Step.MARKET_HISTORY)) return Step.MARKET_HISTORY;
         if (trainerAvailable && !done(mask,Step.SKILL) && (trainerResources || done(mask,Step.SELL))) {
             if (!done(mask,Step.EDIK) || trainerResources) return Step.EDIK;
         }

@@ -41,7 +41,7 @@ final class Delivery {
     }
 
     static boolean expired(CompoundTag j,long now) {
-        return !StoryRework.active(j) && stage(j).timed() && ContractBook.deadlinePassed(j.getLong(UNTIL),now);
+        return !StoryRework.enabled(j) && stage(j).timed() && ContractBook.deadlinePassed(j.getLong(UNTIL),now);
     }
 
     static void restart(CompoundTag j) {
@@ -52,7 +52,14 @@ final class Delivery {
 
     static boolean migrate(ServerPlayer p) {
         var old=PlayerWallet.journal(p);
-        if (old.contains(KEY)) return StoryRework.migrate(p,old);
+        if (old.contains(KEY)) {
+            // Old FREE saves stay valid, but the retired optional cache must not block play.
+            if (stage(old)==Stage.CACHE || stage(old)==Stage.CACHE_OFFER) {
+                var next=old.copy(); move(next,Stage.END);
+                return PlayerWallet.commit(p,Map.of(),PlayerWallet.balance(p),next);
+            }
+            return StoryRework.migrate(p,old);
+        }
         var j=old.copy();
         int completed=0,active=0,step=0;
         var runs=j.getCompound("active");
@@ -69,6 +76,9 @@ final class Delivery {
         Stage start=DeliveryRules.migrate(completed,active,step);
         move(j,start);
         StoryRework.mark(j);
+        // Fresh NAME_JSON registration starts with an empty journal. Do not replay a welcome
+        // for an existing player whose legacy journal is being migrated.
+        if (old.isEmpty() && start==Stage.INTRO) j.putBoolean(NewPlayerExperience.WELCOME,true);
         return PlayerWallet.initialize(p) && PlayerWallet.commit(p,Map.of(),PlayerWallet.balance(p),j);
     }
 
@@ -120,8 +130,8 @@ final class Delivery {
         var s=stage(j);
         if (s==Stage.RECOVER && t==MARKET)
             return say("На этот раз постарайся довезти партию вовремя.",line("recover_run","[Взять] Попробую ещё раз."));
-        if (s==Stage.CACHE_OFFER && t==HILL)
-            return say("Могу снова открыть тебе доступ к запасу.",line("cache_retry","[Взять] Заберу припасы."));
+        if (s==Stage.CACHE_OFFER || s==Stage.CACHE)
+            return say("Вступительная история завершена. За новой работой загляни в контракты.");
         if (s==Stage.CARRY) {
             var side=Side.valueOf(t.name());
             String pitch=switch(t) {
@@ -170,7 +180,7 @@ final class Delivery {
         }
         if (t==MARKET && s==Stage.MARKET) {
             var take=line("locate","[Взять груз] Где искать?");
-            String hint="Партия в «Тишине». Я оплатил дорогу. Уйду в минус — следующей машины может не быть. Платим я, Бодян или Док. Не доверяешь никому — есть общий запас у Холма, там денег не дадут.";
+            String hint="Партия в «Тишине». Я оплатил дорогу. Уйду в минус — следующей машины может не быть. Платим я, Бодян или Док.";
             if (j.getBoolean("askedMarket")) return say(hint,take);
             return say(hint+" Мы уже однажды спорили из-за больничного груза.",take,line("past","Давно вы не ладите?"));
         }
@@ -210,7 +220,8 @@ final class Delivery {
 
     static boolean choose(ServerPlayer p,Shop.Station t,String action) {
         var j=PlayerWallet.journal(p).copy();
-        if (!j.contains(KEY) || options(p,j,t).options().stream().noneMatch(o->o.id().equals(action))) return false;
+        if (!j.contains(KEY) || NewPlayerExperience.welcome(j)
+                || options(p,j,t).options().stream().noneMatch(o->o.id().equals(action))) return false;
         if (expired(j,System.currentTimeMillis())) return false;
         if (action.startsWith("story_")) return StoryRework.choose(p,j,t,action);
         if (action.equals("cancel_training")) {
@@ -266,7 +277,7 @@ final class Delivery {
                 note="Партия в «Тишине» • ПКМ по отмеченной бочке";
             }
             case "recover_run" -> move(j,Stage.CARRY);
-            case "cache_retry" -> move(j,Stage.CACHE);
+            case "cache_retry" -> { return false; }
             default -> { return false; }
         }
         boolean granted=grant(p,j,cash,note,plan);
@@ -276,10 +287,10 @@ final class Delivery {
 
     private static boolean finish(ServerPlayer p,Side side) {
         var j=PlayerWallet.journal(p).copy();
-        if (stage(j)!=Stage.CARRY || j.contains("supplySide") || expired(j,System.currentTimeMillis())) return false;
+        if (side==Side.FREE || stage(j)!=Stage.CARRY || j.contains("supplySide") || expired(j,System.currentTimeMillis())) return false;
         j.putString("supplySide",side.name());
         for (int i=0;i<3;i++) rep(j,Shop.Station.valueOf(ContractBook.TRADERS.get(i)),side.rep.get(i));
-        move(j,side==Side.FREE ? Stage.CACHE : Stage.END);
+        move(j,Stage.END);
         switch(side) {
             case HILL -> { reward(j,CAN,2); reward(j,ENERGY,1); }
             case MEDICAL -> { reward(j,BAND,4); reward(j,KIT,1); }
@@ -287,7 +298,10 @@ final class Delivery {
             case FREE -> { }
         }
         NewPlayerExperience.markCompletion(j);
-        return grant(p,j,side.cash,side.title+" • "+side.terms());
+        int cash=NewPlayerExperience.finalReward(j,side.cash);
+        boolean granted=grant(p,j,cash,"Обучение завершено • Стартовый капитал $200 • "+side.title);
+        if (granted) { TutorialService.sync(p); Waypoints.sync(p); }
+        return granted;
     }
 
     static boolean portSale(ServerPlayer p,ItemStack sold) {
@@ -355,8 +369,7 @@ final class Delivery {
         return switch(s) {
             case PORT -> "training";
             case PICKUP -> "shipment";
-            case CARRY -> "reserve";
-            case CACHE -> "personal";
+            case CARRY,CACHE -> "";
             default -> "";
         };
     }
@@ -398,21 +411,9 @@ final class Delivery {
             case PORT -> { return false; } // No chest fallback: use the crowbar on a crate.
             case PICKUP -> {
                 move(j,Stage.CARRY);
-                grant(p,j,0,"Еда и лекарства получены • Выбери один из четырёх маршрутов");
+                grant(p,j,0,"Еда и лекарства получены • Выбери одного из трёх торговцев");
             }
-            case CARRY -> {
-                if (!Contracts.confirmReserve(p,shift)) {
-                    p.sendSystemMessage(Component.literal("Общий запас • Кто заберёт припасы, неизвестно. "+Side.FREE.terms()+
-                            ". Для окончательной передачи нажми ПКМ без Shift, затем Shift + ПКМ в течение 15 секунд."));
-                } else finish(p,Side.FREE);
-            }
-            case CACHE -> {
-                boolean tool=java.util.stream.IntStream.range(0,p.getInventory().getContainerSize()).anyMatch(i -> p.getInventory().getItem(i).is(Utopia.CROWBAR.get()));
-                reward(j,tool?"utopia:energy_drink":"utopia:crowbar",1);
-                reward(j,BAND,2); reward(j,"utopia:irp",1); reward(j,CAN,2);
-                move(j,Stage.END);
-                grant(p,j,0,"Личный тайник • Припасы получены");
-            }
+            case CARRY,CACHE -> { return false; }
             default -> { return false; }
         }
         return true;
@@ -472,14 +473,13 @@ final class Delivery {
                 }
                 default -> {
                     reward=finished?chosen:"Еда и лекарства • один получатель";
-                    target=site("reserve").pin();
-                    info=finished?"Выбор сохранён. Личная поставка завершена.":"Выбери один путь. Изменения репутации в порядке Бодян / Док / Спектр. Минимум 0. Для общего запаса осмотри сундук.";
-                    lines=finished ? List.of(Side.valueOf(j.getString("supplySide")).terms()) :
+                    target=pin(HILL);
+                    info=finished?"Выбор сохранён. Личная поставка завершена.":"Выбери торговца. После финального выбора получишь $200 стартового капитала дополнительно.";
+                    lines=finished ? List.of(chosen) :
                         List.of("Передать партию лично",
                                 "Бодян 60 22 • $32, еда • +22 / −3 / −2",
                                 "Док 53 21 • $28, медицина • −4 / +24 / −3",
-                                "Спектр −304 −223 • $40, энергетик • −5 / −4 / +22",
-                                "Запас "+site("reserve").coords()+" • $0, тайник • −2 / +4 / −3");
+                                "Спектр −304 −223 • $40, энергетик • −5 / −4 / +22");
                     if (s==Stage.RECOVER) {
                         trader=2;
                         target=pin(MARKET);
@@ -497,17 +497,11 @@ final class Delivery {
                 case RETURN,PICKUP -> 2;
                 default -> 0;
             };
-            long until=!done && s.timed()?j.getLong(UNTIL):0;
-            if (!done && s.offer()) reward+=" • "+s.minutes()+" мин";
+            long until=!done && !StoryRework.enabled(j) && s.timed()?j.getLong(UNTIL):0;
+            if (!done && !StoryRework.enabled(j) && s.offer()) reward+=" • "+s.minutes()+" мин";
             out.add(new Card(id,trader,titles.get(c-1),info,c,done?Status.DONE:s.offer()?Status.OFFER:Status.ACTIVE,index,lines,reward,until,
                     !done && id.equals(j.getString("track")),target.x(),target.z(),target.radius()));
         }
-        if (s==Stage.CACHE || s==Stage.CACHE_OFFER) {
-            var pos=s.offer()?pin(HILL):site("personal").pin();
-            out.add(new Card(s.id(),0,"Личный тайник","Забери припасы один раз. Если уже есть монтировка, получишь энергетик.",4,
-                    s.offer()?Status.OFFER:Status.ACTIVE,0,List.of(s.offer()?"Поговорить с Бодяном":"ПКМ по сундуку "+site("personal").coords()),
-                    "ИРП, еда, бандажи и инструмент"+(s.offer()?" • "+s.minutes()+" мин":""),j.getLong(UNTIL),
-                    s.id().equals(j.getString("track")),pos.x(),pos.z(),pos.radius()));
-        }
+        // CACHE/CACHE_OFFER remain recognized save values for old profiles only.
     }
 }

@@ -1003,6 +1003,7 @@ public final class Contracts {
         long now = session.offerSampleAt;
         var cards = new ArrayList<Card>();
         Delivery.cards(journal,cards);
+        StoryRework.guideCards(p,journal,cards);
         TrustTasks.cards(journal,cards);
         FieldWork.broadcast(cards,journal,now);
         RefugeeQuest.cards(p,journal,cards,now);

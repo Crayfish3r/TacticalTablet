@@ -369,6 +369,7 @@
   "shop.utopia.result.bound_item": "Квестовый предмет нельзя перепродать",
   "shop.utopia.result.secondary_data": "Невозможно безопасно сохранить данные предмета",
   "shop.utopia.result.secondary_full": "Нет места для уникальных партий",
+  "shop.utopia.result.training_tool": "Сначала приобретите монтировку",
   "shop.utopia.used.title": "С рук: %s",
   "shop.utopia.recycle.title": "Переработка: %s",
   "shop.utopia.recycle.detail": "На переработку • не поступит на склад",

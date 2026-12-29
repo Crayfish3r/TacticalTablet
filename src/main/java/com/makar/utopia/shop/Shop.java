@@ -45,8 +45,8 @@ public final class Shop {
         var builder = new ForgeConfigSpec.Builder();
         STARTING_CENTS = builder.comment("Initial balance for a new wallet, in cents.")
                 .defineInRange("startingCents", 1000L, 0L, Long.MAX_VALUE);
-        PEOPLE_TRANSFERS = builder.comment("Experimental online transfers for NAME_JSON. Leave off until pair recovery acceptance.")
-                .define("peopleTransfers",false);
+        PEOPLE_TRANSFERS = builder.comment("Online transfers for NAME_JSON. Disable to suspend player payments; existing worlds keep their configured value.")
+                .define("peopleTransfers",true);
         DarknessServer.define(builder);
         CONFIG = builder.build();
     }

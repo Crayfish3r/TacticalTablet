@@ -13,6 +13,27 @@ import java.util.UUID;
 public final class NewPlayerExperience {
     private NewPlayerExperience() {}
     static final String COMPLETION="npe05Completion";
+    static final String WELCOME="npeWelcomePending";
+    static final String CAPITAL="npeCapitalPaid";
+    static boolean welcome(CompoundTag journal) {
+        return journal.getBoolean(WELCOME) && training(journal) && Delivery.stage(journal)==DeliveryRules.Stage.INTRO;
+    }
+    /** Only call on the same detached journal that transitions to DONE; never on ACK. */
+    static int finalReward(CompoundTag journal,int sideDollars) {
+        if (!canStart(journal)) throw new IllegalStateException("Capital before completion");
+        int dollars=com.makar.utopia.tutorial.FirstImpressionRules.finalDollars(sideDollars,journal.getBoolean(CAPITAL));
+        journal.putBoolean(CAPITAL,true); journal.remove(WELCOME); TutorialService.complete(journal);
+        return dollars;
+    }
+    static void begin(ServerPlayer p,UUID token) {
+        if (!Contracts.eligible(p) || p.isCreative() || !PlayerWallet.ready(p)) return;
+        var j=PlayerWallet.journal(p).copy();
+        if (!welcome(j) || !StoryRework.welcomeToken(j,token)) { StoryRework.sync(p,true); return; }
+        j.remove(WELCOME);
+        if (PlayerWallet.commit(p,Map.of(),PlayerWallet.balance(p),j)) {
+            Contracts.sync(p,"Добро пожаловать • Открой планшет клавишей TAB"); TutorialService.sync(p);
+        } else StoryRework.sync(p,true);
+    }
     static final UUID NONE=new UUID(0,0);
     public static final String LOCKED="Дополнительные контракты и события доступны после обучения";
     public static final String PROTECTED="Защита новичка действует до завершения вступительной истории";
@@ -52,6 +73,10 @@ public final class NewPlayerExperience {
         return canStart(journal) && journal.hasUUID(COMPLETION)?journal.getUUID(COMPLETION):NONE;
     }
     static boolean validCompletion(CompoundTag journal) {
+        if (journal.contains(WELCOME) && (!journal.contains(WELCOME,Tag.TAG_BYTE) || !welcome(journal)
+                || StoryRework.phase(journal)!=com.makar.utopia.tutorial.StoryRules.Phase.INTRO)) return false;
+        if (journal.contains(CAPITAL) && (!journal.contains(CAPITAL,Tag.TAG_BYTE) || !journal.getBoolean(CAPITAL)
+                || !canStart(journal))) return false;
         return !journal.contains(COMPLETION) || journal.hasUUID(COMPLETION) && !NONE.equals(completion(journal));
     }
     static void acknowledge(ServerPlayer p,UUID token) {
