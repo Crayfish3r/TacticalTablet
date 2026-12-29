@@ -1,4 +1,8 @@
 {
+  "utopia.chat.local": "Local · 15 blocks",
+  "utopia.chat.global": "Global · server",
+  "utopia.chat.local.tooltip": "Only players within 15 blocks in this dimension. Click for global chat.",
+  "utopia.chat.global.tooltip": "All connected players can read your messages. Click for local chat.",
   "tablet.utopia.time.waiting": "Waiting for server data",
   "tablet.utopia.time.day": "Day %s",
   "tablet.utopia.time.stopped": "Daylight cycle paused",

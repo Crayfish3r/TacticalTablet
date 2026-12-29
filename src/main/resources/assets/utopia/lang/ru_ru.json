@@ -1,4 +1,8 @@
 {
+  "utopia.chat.local": "Локальный · 15",
+  "utopia.chat.global": "Общий · сервер",
+  "utopia.chat.local.tooltip": "Только игроки в радиусе 15 блоков в этом измерении. Нажми для общего чата.",
+  "utopia.chat.global.tooltip": "Сообщения увидят все игроки сервера. Нажми для локального чата.",
   "tablet.utopia.time.waiting": "Ожидание данных сервера",
   "tablet.utopia.time.day": "Сутки %s",
   "tablet.utopia.time.stopped": "Ход времени остановлен",

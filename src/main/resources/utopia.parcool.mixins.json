@@ -11,13 +11,16 @@
     "PlayerDataSaveMixin",
     "NamedLoginMixin",
     "NamedWorldSaveMixin",
-    "environment.ServerClockMixin"
+    "environment.ServerClockMixin",
+    "chat.ServerChatRouteMixin",
+    "chat.ChatRecipientMixin"
   ],
   "client": [
     "RecipeBookMixin",
     "AdvancementToastMixin",
     "darkness.LightTextureMixin",
-    "environment.ClientClockMixin"
+    "environment.ClientClockMixin",
+    "chat.ClientChatSendMixin"
   ],
   "injectors": {
     "defaultRequire": 1

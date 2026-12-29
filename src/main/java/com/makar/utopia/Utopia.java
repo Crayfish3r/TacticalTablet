@@ -134,6 +134,7 @@ public final class Utopia {
         bus.addListener(this::addCreativeItems);
         MapNetwork.register();
         com.makar.utopia.shop.People.register();
+        com.makar.utopia.chat.ChatNetwork.register();
         com.makar.utopia.shop.ContractNetwork.register();
         com.makar.utopia.shop.EconomyNetwork.register();
         com.makar.utopia.shop.TutorialNetwork.register();
