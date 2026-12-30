@@ -245,7 +245,7 @@ public final class Contracts {
         return ContractOfferPolicy.tier(ContractOutcome.completed(journal),journal.getInt("rep_"+trader));
     }
     static boolean broadcastEligible(CompoundTag journal) {
-        return NewPlayerExperience.canStart(journal) && offerTier(journal,"MARKET")>=1;
+        return NewPlayerExperience.canStart(journal);
     }
     private static boolean poolEligible(CompoundTag journal,Job j) {
         if (j.id().equals(AMBULANCE) || j.id().equals(FieldWork.EVENT) || j.id().equals(Pressure.ID) && !Pressure.enabled) return false;

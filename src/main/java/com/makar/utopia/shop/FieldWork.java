@@ -235,7 +235,7 @@ final class FieldWork {
                     && "TISHINA".equals(CityBoundaries.contractArea(level,pos.getX(),pos.getZ())));
             if (shared && !Contracts.broadcastEligible(journal)) {
                 // Preserve an already accepted personal order on a roof also used by the broadcast.
-                if (!personal) { NewPlayerExperience.hint(p,"Эфир доступен после 5 контрактов и 50 репутации Спектра"); return true; }
+                if (!personal) { NewPlayerExperience.hint(p,"Открытый эфир доступен после завершения обучения"); return true; }
                 shared=false;
             }
             String key=scanKey(journal,shared);
