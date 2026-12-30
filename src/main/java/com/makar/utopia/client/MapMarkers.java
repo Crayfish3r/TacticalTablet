@@ -76,7 +76,7 @@ public final class MapMarkers {
         return pins;
     }
     boolean open() { return current!=null; }
-    void close() { current=null; selectedPlayer=null; revision++; }
+    void close() { current=null; selectedPlayer=null; name=""; editing=false; revision++; }
     void resetHits() { hits.clear(); }
     void hit(int x,int y,int wx,int wz,String title,int rgb,boolean mine) {
         playerHit(x,y,wx,wz,title,rgb,null);
@@ -88,7 +88,7 @@ public final class MapMarkers {
     void playerHit(int x,int y,int wx,int wz,String title,int rgb,UUID player) {
         if (title.isBlank()) return;
         var pin=saved.stream().filter(p->p.x()==wx && p.z()==wz).findFirst().orElse(null);
-        hits.add(new Hit(x,y,pin==null?new Pin(wx,wz,rgb,title.substring(0,Math.min(title.length(),32)),false):pin,pin!=null,pin!=null?null:player));
+        hits.add(new Hit(x,y,pin==null?new Pin(wx,wz,rgb,title.substring(0,Math.min(title.length(),32)),false):pin,pin!=null,player));
     }
 
     void menu(int x,int y,int wx,int wz,int height) {
@@ -233,13 +233,19 @@ public final class MapMarkers {
             int y=base>=26?base-21:base+11;
             for (int[] box:used)
                 if (Math.abs(x-box[0])<w+box[2] && Math.abs(y-box[1])<15) y=box[1]-16;
-            if (y>=3) {
+            if (x-w<122 && y<28) {
+                y=28;
+                for (int[] box:used)
+                    if (Math.abs(x-box[0])<w+box[2]) y=Math.max(y,box[1]+16);
+            }
+            if (y>=3 && y+11<g.guiHeight()) {
                 used.add(new int[]{x,y,w});
                 g.fill(x-w,y-3,x+w,y+11,0xd809151c);
                 g.fill(x-w,y-3,x-w+2,y+11,point.pin.color());
                 g.drawCenteredString(font,title,x,y,point.pin.color());
             }
-            g.drawCenteredString(font,"◆",anchor,base-4,point.pin.color());
+            if (anchor>=122 || base>=28)
+                g.drawCenteredString(font,"◆",anchor,base-4,point.pin.color());
         }
     }
 }

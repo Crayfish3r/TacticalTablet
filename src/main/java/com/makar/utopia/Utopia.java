@@ -132,6 +132,8 @@ public final class Utopia {
         Shop.register(context);
         Supplies.register(bus);
         bus.addListener(this::addCreativeItems);
+        if (ModList.get().isLoaded("tacz"))
+            net.minecraftforge.common.MinecraftForge.EVENT_BUS.register(com.makar.utopia.boundary.CityBoundaries.GunProtection.class);
         MapNetwork.register();
         com.makar.utopia.shop.People.register();
         com.makar.utopia.chat.ChatNetwork.register();

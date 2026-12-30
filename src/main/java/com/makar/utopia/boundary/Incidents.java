@@ -488,18 +488,18 @@ public final class Incidents {
         var s=state;
         MapNetwork.Incident info=s.phase==Phase.WAIT?new MapNetwork.Incident(null,"","","",0,0):
                 new MapNetwork.Incident(s.area,s.site.title(),switch (s.phase) {
-                    case WARNING -> "До начала";
+                    case WARNING -> "Скоро начнётся";
                     case SUPPLY -> "PvP • Ящиков: "+(s.boxes.size()-Long.bitCount(Market.collected(s.id)));
                     case LOOT -> "Ящики • PvP";
                     default -> "PvP • "+(s.total-s.alive.size())+"/"+s.total+" • $"+s.site.price();
-                }+" • "+String.format(Locale.ROOT,"%02d:%02d",s.seconds/60,s.seconds%60),
+                },
                         s.phase==Phase.LOOT?"Откройте промышленные ящики монтировкой":consequence(),
                         s.site.center().get(0),s.site.center().get(2));
         Performance.Snapshot.INCIDENT.built();
         Set<UUID> current=new HashSet<>();
         for (var player:level.players()) {
             if (player instanceof FakePlayer) continue;
-            MapNetwork.sendIncident(player,info);
+            CityBoundaries.syncIncident(player,info);
             if (inside(level,player.getX(),player.getZ())) {
                 current.add(player.getUUID());
                 if (visitors.add(player.getUUID()))

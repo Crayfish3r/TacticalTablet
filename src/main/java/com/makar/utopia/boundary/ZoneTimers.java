@@ -1,61 +1,57 @@
 package com.makar.utopia.boundary;
 
-/** One timed visit and combat tag, measured by the connected player's monotonic server clock. */
+/** One excursion clock. Offline time never spends combat or earns sanctuary recovery. */
 final class ZoneTimers {
     static final int COMBAT_MILLIS=90_000;
-    private CityZone zone = CityZone.OUTSIDE;
-    private long updatedAt,combatUntil;
-    private int remaining;
-    private boolean noticePending;
+    private static final int RECOVERY=120_000;
+    private CityZone zone=CityZone.OUTSIDE;
+    private long updatedAt, combatUntil, safeSince=-1;
+    private int spent;
+    private boolean locked;
 
-    ZoneTimers(long now) {
-        updatedAt = now;
-    }
+    ZoneTimers(long now) { updatedAt=now; }
 
     CityZone zone() { return zone; }
-    int remaining() { return remaining; }
-    boolean noticePending() { return noticePending; }
-
-    int remaining(CityZone queried) {
-        if (combatRemaining(updatedAt)>0) return 0;
-        return zone == queried ? remaining : queried.gracePeriod();
-    }
-
-    int combatRemaining(long now) {
-        return (int)Math.max(0,Math.min(COMBAT_MILLIS,combatUntil-now));
-    }
+    int spent() { return spent; }
+    boolean locked() { return locked; }
+    int remaining() { return locked ? 0 : Math.max(0,zone.gracePeriod()-spent); }
+    boolean protectedNow() { return zone.sanctuary() || remaining()>0; }
+    int combatRemaining(long now) { return (int)Math.max(0,Math.min(COMBAT_MILLIS,combatUntil-now)); }
+    long combatUntil() { return combatUntil; }
     boolean inCombat() { return combatRemaining(updatedAt)>0; }
-    void resumeCombat(int millis,long now) {
-        combatUntil=millis<=0?0:now+Math.min(millis,COMBAT_MILLIS);
+
+    void resume(int elapsed,boolean exhausted,int combat,long now) {
+        spent=Math.max(0,Math.min(elapsed,CityZone.TIMED_PROTECTION_MILLIS));
+        combatUntil=now+Math.max(0,Math.min(combat,COMBAT_MILLIS));
+        locked=exhausted || combat>0 || spent>=CityZone.TIMED_PROTECTION_MILLIS;
     }
+
     void tagCombat(long now) {
         combatUntil=now+COMBAT_MILLIS;
-        // A timed zone entered during combat is consumed for this visit, even after expiry.
-        if (zone.gracePeriod()>0) { remaining=0; noticePending=false; }
+        locked=true;
+        safeSince=-1;
     }
     void clearCombat() { combatUntil=0; }
+    void interruptRecovery() { safeSince=-1; }
 
-    void resume(CityZone savedZone, int savedRemaining, boolean pending) {
-        zone = savedZone;
-        remaining = combatRemaining(updatedAt)>0?0:Math.max(0, Math.min(savedRemaining, zone.gracePeriod()));
-        noticePending = remaining == 0 && pending;
-    }
-
-    void observe(long now, CityZone current) {
-        if (current != zone) {
-            zone = current;
-            remaining = combatRemaining(now)>0?0:current.gracePeriod();
-            noticePending = false;
-        } else if (remaining > 0) {
-            remaining = combatRemaining(now)>0?0:(int) Math.max(0, remaining - Math.max(0, now - updatedAt));
-            if (remaining == 0) noticePending = true;
+    void observe(long now,CityZone current) {
+        // Charge the old zone first, including the last interval before crossing its edge.
+        if (zone.gracePeriod()>0 && !locked) {
+            spent=(int)Math.min(zone.gracePeriod(),spent+Math.max(0,now-updatedAt));
+            if (spent>=zone.gracePeriod()) locked=true;
         }
-        updatedAt = now;
-    }
-
-    boolean consumeNotice() {
-        boolean pending = noticePending;
-        noticePending = false;
-        return pending;
+        if (zone.sanctuary() && safeSince>=0 && now-safeSince>=RECOVERY) {
+            spent=0;
+            locked=false;
+        }
+        if (current.sanctuary()) {
+            if (safeSince<0) safeSince=Math.max(now,combatUntil);
+        } else {
+            safeSince=-1;
+            // RED, active events and departures from the city have no grace.
+            if (spent>=current.gracePeriod() || combatRemaining(now)>0) locked=true;
+        }
+        zone=current;
+        updatedAt=now;
     }
 }

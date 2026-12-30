@@ -129,7 +129,8 @@ public final class TutorialClient {
                 || SpawnCurtain.active() || !mc.isWindowActive()) { NewPlayerHud.clear(surface); return; }
         boolean protectedPlayer=StoryClient.onboarding();
         if (protectedPlayer) NewPlayerHud.protection(g); // independent of Smart Hints
-        int y=protectedPlayer?27:8;
+        else if (!mc.options.renderDebug) TabletMapState.renderProtection(g);
+        int y=27;
         if (!PROGRESS.active() || mc.player.isUsingItem()) { NewPlayerHud.clear(surface); return; }
         long now=Util.getMillis();
         boolean holding=holdingBandage(mc) && !TutorialRules.done(PROGRESS.effective(),Step.MED_USE);

@@ -23,7 +23,9 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageTypes;
+import net.minecraft.world.entity.TraceableEntity;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.OwnableEntity;
 import net.minecraft.world.entity.Pose;
@@ -91,6 +93,9 @@ public final class CityBoundaries {
         private int spawnRetry;
         private CityZone sentZone;
         private boolean sentTimedExhausted, sentCombat;
+        private long sentCombatUntil, nextCombatSync;
+        private int lastCombatTick=-1;
+        private MapNetwork.Incident sentIncident;
 
         private Presence(ZoneTimers timers) {
             this.timers = timers;
@@ -157,22 +162,20 @@ public final class CityBoundaries {
         if (!(event.getEntity() instanceof ServerPlayer player) || config == null || !PersistenceRuntime.sessionReady(player)) return;
         long now = clock();
         Presence presence = new Presence(new ZoneTimers(now));
+        resumeVisit(player,presence.timers,now);
         PLAYERS.put(player.getUUID(), presence);
         if ((PersistenceRuntime.boundary(player).getBoolean(PENDING_HILL_SPAWN) || firstJoin(player))
                 && !spawnOnHill(player, presence)) return;
-        beginVisit(player, presence, now);
+        beginVisit(player, presence, clock());
     }
 
     private static void beginVisit(ServerPlayer player, Presence presence, long now) {
-        resumeVisit(player, presence.timers,now);
         if (!observeWithBoundary(player, presence, now)) return;
         MapNetwork.arrived(player);
         MapNetwork.sendGeometry(player, geometry, status(presence.timers));
+        presence.sentIncident=null;
         markSent(presence);
-        notifyPvp(player, presence.timers);
         saveVisit(player, presence.timers);
-        int combat=presence.timers.combatRemaining(now);
-        if (combat>0) player.displayClientMessage(Component.literal("Бой • ещё "+((combat+999)/1000)+" сек."),true);
     }
 
     @SubscribeEvent
@@ -189,6 +192,7 @@ public final class CityBoundaries {
             }
             // PlayerList fires this event before the connection switches to the new ServerPlayer.
             // Keep the request on the new player so even a disconnect before tick one is recoverable.
+            if (presence!=null) saveVisit(player,presence.timers);
             PersistenceRuntime.boundary(player).putBoolean(PENDING_HILL_SPAWN, true);
             PersistenceRuntime.boundary(player).putBoolean(PENDING_DEATH_KIT, true);
             PersistenceRuntime.flushBoundary(player);
@@ -257,66 +261,92 @@ public final class CityBoundaries {
         synchronize(player, presence, false);
     }
 
-    /** Tag only positive, non-cancelled damage after the normal attack/hurt checks.
-     * Creative/admin hits, friends and protected newcomers never create a combat tag. */
+    private static boolean bypass(DamageSource source) {
+        return config==null || runningAdminDamage || source.is(DamageTypes.GENERIC_KILL);
+    }
+
+    private static ServerPlayer owner(DamageSource source) {
+        var attacker=playerOwner(source.getEntity());
+        return attacker!=null?attacker:playerOwner(source.getDirectEntity());
+    }
+
+    // All damage stages use the same live decision. Only final positive damage tags combat.
+    private static boolean blocked(ServerPlayer attacker,ServerPlayer victim) {
+        if (attacker==null || attacker==victim || victim.isCreative()) return false;
+        if (com.makar.utopia.shop.StaffMode.active(attacker) || com.makar.utopia.shop.StaffMode.active(victim)
+                || com.makar.utopia.shop.People.friends(victim,attacker)) return true;
+        if (attacker.isCreative()) return false;
+        if (attacker.isSpectator() || victim.isSpectator() || attacker.serverLevel()!=victim.serverLevel()
+                || !PersistenceRuntime.sessionReady(attacker) || !PersistenceRuntime.sessionReady(victim)
+                || newPlayerPvp(attacker,victim)) return true;
+        long now=clock();
+        boolean from=pvpProtected(attacker,now);
+        boolean to=pvpProtected(victim,now);
+        return from || to;
+    }
+
     @SubscribeEvent(priority=EventPriority.LOWEST)
     public static void combatDamage(net.minecraftforge.event.entity.living.LivingDamageEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer victim) || config==null
-                || event.isCanceled() || !(event.getAmount()>0) || runningAdminDamage
-                || event.getSource().is(DamageTypes.GENERIC_KILL) || victim.isCreative() || victim.isSpectator()
-                || !isLesetsk(victim.serverLevel()) || !PersistenceRuntime.sessionReady(victim)) return;
-        var source=event.getSource();
-        ServerPlayer attacker=playerOwner(source.getEntity());
-        if (attacker==null) attacker=playerOwner(source.getDirectEntity());
-        if (attacker==null || attacker==victim || attacker.isCreative() || attacker.isSpectator()
-                || attacker.serverLevel()!=victim.serverLevel() || !PersistenceRuntime.sessionReady(attacker)
-                || com.makar.utopia.shop.People.friends(victim,attacker)
-                || NewPlayerRules.pvpBlocked(NewPlayerExperience.protectedPlayer(attacker),NewPlayerExperience.protectedPlayer(victim))) return;
-        var a=PLAYERS.get(attacker.getUUID()); var v=PLAYERS.get(victim.getUUID());
-        if (a==null || v==null || pvpProtected(victim,zoneAt(victim)) || pvpProtected(attacker,zoneAt(attacker))) return;
+        if (!(event.getEntity() instanceof ServerPlayer victim) || bypass(event.getSource())) return;
+        var attacker=owner(event.getSource());
+        if (blocked(attacker,victim)) { event.setCanceled(true); return; }
+        if (attacker==null || attacker==victim || attacker.isCreative() || victim.isCreative()
+                || !(event.getAmount()>0) || !isLesetsk(victim.serverLevel())) return;
         long now=clock();
-        tagCombat(attacker,a,now); tagCombat(victim,v,now);
+        tagCombat(attacker,now);
+        tagCombat(victim,now);
     }
 
-    private static void tagCombat(ServerPlayer player,Presence presence,long now) {
-        var timers=presence.timers;
-        timers.observe(now,zoneAt(player));
-        boolean fresh=timers.combatRemaining(now)==0;
-        timers.tagCombat(now);
+    private static void tagCombat(ServerPlayer player,long now) {
+        var presence=PLAYERS.get(player.getUUID());
+        // TaCZ can report both armor and normal damage within one server tick.
+        int tick=player.server.getTickCount();
+        if (presence.lastCombatTick==tick && presence.timers.inCombat()) return;
+        presence.lastCombatTick=tick;
+        presence.timers.tagCombat(now);
         synchronize(player,presence,false);
-        if (fresh) player.displayClientMessage(Component.literal("Бой • 90 сек. Временная защита зон отключена"),true);
     }
 
-    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    @SubscribeEvent(priority=EventPriority.HIGHEST)
     public static void damage(LivingAttackEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player) || config == null || player.isCreative()) return;
-        Presence presence = PLAYERS.get(player.getUUID());
-        CityZone zone = zoneAt(player);
-        if (presence != null) {
-            presence.timers.observe(clock(), zone);
-            synchronize(player, presence, false);
-        }
-        var source = event.getSource();
-        if (runningAdminDamage || source.is(DamageTypes.GENERIC_KILL)) return;
+        var source=event.getSource();
+        if (!(event.getEntity() instanceof ServerPlayer player) || bypass(source) || player.isCreative()) return;
+        var attacker=owner(source);
+        if (blocked(attacker,player) || attacker==null && zoneAt(player).sanctuary()
+                && !source.is(DamageTypes.STARVE) && !source.is(DamageTypes.FALL)
+                && !source.is(Supplies.ALCOHOL_OVERDOSE)) event.setCanceled(true);
+    }
 
-        ServerPlayer attacker = playerOwner(source.getEntity());
-        if (attacker == null) attacker = playerOwner(source.getDirectEntity());
-        if (attacker!=null && com.makar.utopia.shop.People.friends(player,attacker)) {
-            event.setCanceled(true);
-            return;
-        }
-        if (attacker != null && attacker.isCreative()) return;
-        if (attacker != null && attacker != player) {
-            if (newPlayerPvp(attacker,player)) { event.setCanceled(true); return; }
-            if (pvpProtected(player, zone) || pvpProtected(attacker, zoneAt(attacker))) event.setCanceled(true);
-        } else if (zone.sanctuary() && attacker != player && !source.is(DamageTypes.STARVE)
-                && !source.is(DamageTypes.FALL) && !source.is(Supplies.ALCOHOL_OVERDOSE)) {
-            event.setCanceled(true);
+    @SubscribeEvent(priority=EventPriority.HIGHEST)
+    public static void explosion(net.minecraftforge.event.level.ExplosionEvent.Detonate event) {
+        if (!(event.getLevel() instanceof ServerLevel) || bypass(event.getExplosion().getDamageSource())) return;
+        var blast=event.getExplosion();
+        var attacker=owner(blast.getDamageSource());
+        if (attacker==null) attacker=playerOwner(blast.getDirectSourceEntity());
+        if (attacker==null) attacker=playerOwner(blast.getIndirectSourceEntity());
+        if (attacker==null) return;
+        var shooter=attacker;
+        event.getAffectedEntities().removeIf(e->e instanceof ServerPlayer target && blocked(shooter,target));
+    }
+
+    @SubscribeEvent(priority=EventPriority.HIGHEST)
+    public static void impact(net.minecraftforge.event.entity.ProjectileImpactEvent event) {
+        if (config!=null && !runningAdminDamage && event.getRayTraceResult() instanceof net.minecraft.world.phys.EntityHitResult hit
+                && hit.getEntity() instanceof ServerPlayer victim && blocked(playerOwner(event.getProjectile()),victim))
+            event.setImpactResult(net.minecraftforge.event.entity.ProjectileImpactEvent.ImpactResult.SKIP_ENTITY);
+    }
+
+    /** Loaded only when TaCZ is installed. Pre precedes ignition and both damage parts. */
+    public static final class GunProtection {
+        @SubscribeEvent(priority=EventPriority.HIGHEST)
+        public static void beforeHit(com.tacz.guns.api.event.common.EntityHurtByGunEvent.Pre event) {
+            if (config==null || runningAdminDamage || !(event.getHurtEntity() instanceof ServerPlayer victim)) return;
+            var shooter=playerOwner(event.getAttacker());
+            if (blocked(shooter!=null?shooter:playerOwner(event.getBullet()),victim)) event.setCanceled(true);
         }
     }
 
     private static boolean newPlayerPvp(ServerPlayer attacker,ServerPlayer victim) {
-        if (attacker==victim || attacker.isCreative() || victim.isCreative()) return false;
         if (!NewPlayerRules.pvpBlocked(NewPlayerExperience.protectedPlayer(attacker),NewPlayerExperience.protectedPlayer(victim))) return false;
         NewPlayerExperience.hint(attacker,NewPlayerExperience.PROTECTED);
         return true;
@@ -334,8 +364,7 @@ public final class CityBoundaries {
                 || !(event.getEntity().level() instanceof ServerLevel level) || !isLesetsk(level)
                 || !Incidents.eventNpc(event.getEntity())) return;
         var source=event.getSource();
-        ServerPlayer attacker=playerOwner(source.getEntity());
-        if (attacker==null) attacker=playerOwner(source.getDirectEntity());
+        ServerPlayer attacker=owner(source);
         if (attacker!=null && !attacker.isCreative() && !NewPlayerExperience.canStart(attacker)) {
             event.setCanceled(true); NewPlayerExperience.hint(attacker,NewPlayerExperience.LOCKED);
         }
@@ -343,13 +372,15 @@ public final class CityBoundaries {
 
     @SubscribeEvent(priority=EventPriority.HIGHEST)
     public static void onboardingHurt(LivingHurtEvent event) {
-        if (runningAdminDamage || event.getSource().is(DamageTypes.GENERIC_KILL)
-                || !(event.getEntity().level() instanceof ServerLevel level) || !isLesetsk(level)) return;
         var source=event.getSource();
-        ServerPlayer attacker=playerOwner(source.getEntity());
-        if (attacker==null) attacker=playerOwner(source.getDirectEntity());
+        if (bypass(source) || !(event.getEntity().level() instanceof ServerLevel level)) return;
+        ServerPlayer attacker=owner(source);
+        if (event.getEntity() instanceof ServerPlayer player && blocked(attacker,player)) {
+            event.setCanceled(true);
+            return;
+        }
+        if (!isLesetsk(level)) return;
         if (event.getEntity() instanceof ServerPlayer victim) {
-            if (attacker!=null && newPlayerPvp(attacker,victim)) { event.setCanceled(true); return; }
             if (attacker==null && (tacticalNpc(source.getEntity()) || tacticalNpc(source.getDirectEntity()))
                     && NewPlayerExperience.protectedPlayer(victim))
                 event.setAmount(NewPlayerRules.npcDamage(event.getAmount(),true));
@@ -362,19 +393,20 @@ public final class CityBoundaries {
     }
 
     private static ServerPlayer playerOwner(Entity entity) {
-        if (entity instanceof ServerPlayer player) return player;
-        if (entity instanceof Projectile projectile && projectile.getOwner() instanceof ServerPlayer player) return player;
-        if (entity instanceof OwnableEntity owned && owned.getOwner() instanceof ServerPlayer player) return player;
+        for (int depth=0;entity!=null && depth<8;depth++) {
+            if (entity instanceof ServerPlayer player) return player;
+            if (entity instanceof TraceableEntity traced) entity=traced.getOwner();
+            else if (entity instanceof OwnableEntity owned) entity=owned.getOwner();
+            else break;
+        }
         return null;
     }
 
-    private static boolean pvpProtected(ServerPlayer player, CityZone zone) {
-        if (zone.sanctuary()) return true;
-        if (zone.gracePeriod() == 0 || Incidents.inside(player.serverLevel(),player.getX(),player.getZ())) return false;
-        Presence presence = PLAYERS.get(player.getUUID());
-        if (presence == null) return true;
-        presence.timers.observe(clock(), zone);
-        return presence.timers.remaining() > 0;
+    private static boolean pvpProtected(ServerPlayer player,long now) {
+        var presence=PLAYERS.get(player.getUUID());
+        if (presence==null) return true;
+        presence.timers.observe(now,zoneAt(player));
+        return presence.timers.protectedNow();
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
@@ -395,43 +427,57 @@ public final class CityBoundaries {
         return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
     }
 
+    public static void afterTeleport(ServerPlayer player) {
+        if (!player.server.isSameThread() || config==null) return;
+        var presence=PLAYERS.get(player.getUUID());
+        if (presence!=null && PersistenceRuntime.sessionReady(player) && player.isAlive())
+            presence.timers.observe(clock(),zoneAt(player));
+    }
+
     private static boolean observeWithBoundary(ServerPlayer player, Presence presence, long now) {
         CityZone zone = zoneAt(player);
         presence.timers.observe(now, zone);
         if (player.isAlive() && !enforce(player, presence)) return false;
         // The hard perimeter can move a player straight back into a different zone.
-        if (zone == CityZone.OUTSIDE) presence.timers.observe(now, zoneAt(player));
+        if (zone == CityZone.OUTSIDE) presence.timers.observe(clock(), zoneAt(player));
         return true;
     }
 
     private static void resumeVisit(ServerPlayer player, ZoneTimers timers,long now) {
-        CompoundTag data = PersistenceRuntime.boundary(player);
-        CompoundTag visit = data.getCompound(PVP_VISIT);
-        CityZone current = zoneAt(player);
-        if (!cityDimension.location().toString().equals(visit.getString("Dimension"))) return;
-        // Combat time is paused offline; zone changes do not discard it.
-        if (visit.contains("CombatRemaining",Tag.TAG_INT)) timers.resumeCombat(visit.getInt("CombatRemaining"),now);
-        if (current.name().equals(visit.getString("Zone")) && current.gracePeriod() != 0
-                && visit.contains("Remaining", Tag.TAG_INT)) {
-            timers.resume(current, visit.getInt("Remaining"), visit.getBoolean("NoticePending"));
+        var visit=PersistenceRuntime.boundary(player).getCompound(PVP_VISIT);
+        if (visit.isEmpty()) return;
+        int combat=visit.getInt("CombatRemaining");
+        boolean moved=!cityDimension.location().toString().equals(visit.getString("Dimension"));
+        if (visit.contains("Spent",Tag.TAG_INT)) {
+            timers.resume(visit.getInt("Spent"),moved || visit.getBoolean("Locked"),combat,now);
+            return;
         }
+        // Old visits counted down from 10 or 5 minutes. Preserve elapsed time across upgrades.
+        int oldLimit=switch (visit.getString("Zone")) {
+            case "NEUTRAL" -> 600_000;
+            case "PORT","TISHINA" -> 300_000;
+            default -> 0;
+        };
+        int left=Math.max(0,Math.min(oldLimit,visit.getInt("Remaining")));
+        int spent=oldLimit-left;
+        timers.resume(spent,moved || left==0 || spent>=(oldLimit==600_000
+                ?CityZone.NEUTRAL_PROTECTION_MILLIS:CityZone.TIMED_PROTECTION_MILLIS),combat,now);
     }
 
     private static void saveVisit(ServerPlayer player, ZoneTimers timers) {
-        CompoundTag data = PersistenceRuntime.boundary(player);
-        int combat=timers.combatRemaining(clock());
-        if (timers.zone().gracePeriod() == 0 && combat==0) {
-            data.remove(PVP_VISIT);
-            return;
+        var data=PersistenceRuntime.boundary(player);
+        var visit=data.getCompound(PVP_VISIT);
+        if (!visit.contains("Spent",Tag.TAG_INT)) {
+            visit.putString("Dimension",cityDimension.location().toString());
+            visit.remove("NoticePending");
+            data.put(PVP_VISIT,visit);
         }
-        CompoundTag visit = data.getCompound(PVP_VISIT);
-        visit.putString("Dimension", cityDimension.location().toString());
-        visit.putString("Zone", timers.zone().name());
-        visit.putInt("Remaining", timers.remaining());
-        visit.putBoolean("NoticePending", timers.noticePending());
-        if (combat>0) visit.putInt("CombatRemaining",combat);
-        else visit.remove("CombatRemaining");
-        data.put(PVP_VISIT, visit);
+        if (!timers.zone().name().equals(visit.getString("Zone"))) visit.putString("Zone",timers.zone().name());
+        if (!visit.contains("Spent") || visit.getInt("Spent")!=timers.spent()) visit.putInt("Spent",timers.spent());
+        if (visit.getBoolean("Locked")!=timers.locked()) visit.putBoolean("Locked",timers.locked());
+        if (visit.getInt("Remaining")!=timers.remaining()) visit.putInt("Remaining",timers.remaining());
+        int combat=timers.combatRemaining(clock());
+        if (visit.getInt("CombatRemaining")!=combat) visit.putInt("CombatRemaining",combat);
     }
 
     private static boolean enforce(ServerPlayer player, Presence presence) {
@@ -655,7 +701,10 @@ public final class CityBoundaries {
         var presence=PLAYERS.get(player.getUUID());
         if(config==null||presence==null||!isLesetsk(player.serverLevel())||zoneAt(player)!=CityZone.HILL)return false;
         long now=clock();if(presence.timers.combatRemaining(now)>0||!isSafe(player.serverLevel(),player,player.position(),false))return false;
-        presence.timers.observe(now,CityZone.HILL);saveVisit(player,presence.timers);return true;
+        presence.timers.observe(now,CityZone.HILL);
+        presence.timers.interruptRecovery();
+        saveVisit(player,presence.timers);
+        return true;
     }
     public static Vec3 staffReturnPoint(ServerLevel level,ServerPlayer player,Vec3 origin) {
         if(config==null||!isLesetsk(level))return null;
@@ -668,7 +717,11 @@ public final class CityBoundaries {
     }
 
     private static CityZone zoneAt(ServerPlayer player) {
-        return player.isAlive() ? zoneAt(player.serverLevel(), player.getX(), player.getZ()) : CityZone.OUTSIDE;
+        if (!player.isAlive()) return CityZone.OUTSIDE;
+        CityZone area=zoneAt(player.serverLevel(),player.getX(),player.getZ());
+        if (area.gracePeriod()>0 && Incidents.inside(player.serverLevel(),player.getX(),player.getZ()))
+            return CityZone.RED;
+        return area;
     }
 
     static boolean allowsBandits(ServerLevel level, double x, double z) {
@@ -715,15 +768,23 @@ public final class CityBoundaries {
         } finally { Performance.Time.ZONE_LOOKUP.end(perfStarted); }
     }
 
+    static void syncIncident(ServerPlayer player,MapNetwork.Incident info) {
+        var presence=PLAYERS.get(player.getUUID());
+        if (presence==null || info.equals(presence.sentIncident)) return;
+        MapNetwork.sendIncident(player,info);
+        presence.sentIncident=info;
+    }
+
     private static void synchronize(ServerPlayer player, Presence presence, boolean force) {
+        if (force) presence.sentIncident=null;
         ZoneTimers timers = presence.timers;
         boolean combat=timers.inCombat();
         if (force || presence.sentZone != timers.zone()
-                || presence.sentTimedExhausted != (timers.remaining() == 0) || presence.sentCombat!=combat) {
+                || presence.sentTimedExhausted != (timers.remaining() == 0) || presence.sentCombat!=combat
+                || combat && timers.combatUntil()!=presence.sentCombatUntil && clock()>=presence.nextCombatSync) {
             MapNetwork.sendStatus(player, status(timers));
             markSent(presence);
         }
-        notifyPvp(player, timers);
         saveVisit(player, timers);
     }
 
@@ -731,13 +792,15 @@ public final class CityBoundaries {
         presence.sentZone = presence.timers.zone();
         presence.sentTimedExhausted = presence.timers.remaining() == 0;
         presence.sentCombat=presence.timers.inCombat();
+        presence.sentCombatUntil=presence.timers.combatUntil();
+        presence.nextCombatSync=clock()+1000;
     }
 
     private static MapNetwork.Status status(ZoneTimers timers) {
-        return new MapNetwork.Status(timers.zone(), timers.remaining(CityZone.PORT), timers.remaining(CityZone.TISHINA));
-    }
-
-    private static void notifyPvp(ServerPlayer player, ZoneTimers timers) {
-        if (timers.consumeNotice()) player.displayClientMessage(Component.translatable("message.utopia.damage_enabled"), true);
+        int combat=timers.combatRemaining(clock());
+        var mode=combat>0?MapNetwork.Protection.COMBAT:
+                timers.zone().sanctuary()?MapNetwork.Protection.SAFE:
+                timers.remaining()>0?MapNetwork.Protection.TIMED:MapNetwork.Protection.PVP;
+        return new MapNetwork.Status(timers.zone(),mode,combat>0?combat:timers.remaining());
     }
 }

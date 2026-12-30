@@ -60,7 +60,7 @@ final class TabletMapView implements AutoCloseable {
 
     private final TabletTerrain terrain;
     final MapMarkers markers=new MapMarkers();
-    private record Contact(int x,int z,int color,String title,UUID player) {}
+    private record Contact(int x,int z,int color,String title) {}
     private List<Contact> contacts=List.of();
     private Projection displayed;
     final PeoplePanel people=new PeoplePanel();
@@ -79,8 +79,7 @@ final class TabletMapView implements AutoCloseable {
     }
 
     record Frame(double centerX, double centerZ, double scale, Vec3 marker, Vec3 player, float yaw,
-                 MapNetwork.Geometry geometry, CityZone zone, int portSeconds, int tishinaSeconds,
-                 int pierSeconds, int factorySeconds, List<ShopPin> shops, ShopPin hoveredShop,
+                 MapNetwork.Geometry geometry, CityZone zone, List<ShopPin> shops, ShopPin hoveredShop,
                  MapNetwork.Incident incident, boolean overIncident, long peopleRevision,long markerRevision,List<Contact> contacts,long terrainRevision, long contractsRevision,List<MapNetwork.SafePin> safes,
                  TabletTimePanel.View clock) { }
 
@@ -195,8 +194,6 @@ final class TabletMapView implements AutoCloseable {
     }
 
     void invalidatePlayer(UUID id) {
-        if (contacts.stream().anyMatch(c->id.equals(c.player)))
-            contacts=contacts.stream().filter(c->!id.equals(c.player)).toList();
         markers.invalidatePlayer(id);
     }
 
@@ -207,17 +204,15 @@ final class TabletMapView implements AutoCloseable {
             for (var entity:level.entitiesForRendering()) {
                 if (entity==player || !entity.isAlive() || entity.isInvisibleTo(player)
                         || Math.hypot(entity.getX()-player.getX(),entity.getZ()-player.getZ())>128) continue;
-                if (entity instanceof net.minecraft.world.entity.player.Player other && !other.isSpectator()) {
-                    if (PeoplePanel.nearby(other.getUUID()))
-                        next.add(new Contact(other.getBlockX(),other.getBlockZ(),0xff8fc7ff,other.getGameProfile().getName(),other.getUUID()));
-                } else if (entity instanceof net.minecraft.world.entity.LivingEntity
+                if (entity instanceof net.minecraft.world.entity.player.Player) continue;
+                if (entity instanceof net.minecraft.world.entity.LivingEntity
                         && !(entity instanceof com.makar.utopia.shop.ShopTrader)) {
                     var type=net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getKey(entity.getType());
                     if (type!=null && type.getNamespace().contains("npc") && entity.hasCustomName()
                             && "Художник".equals(entity.getCustomName().getString())) continue;
                     if (entity instanceof net.minecraft.world.entity.monster.Enemy
                             || type!=null && (type.getNamespace().contains("npc") || type.getPath().contains("npc")))
-                        next.add(new Contact(entity.getBlockX(),entity.getBlockZ(),0xffff674e,"NPC",null));
+                        next.add(new Contact(entity.getBlockX(),entity.getBlockZ(),0xffff674e,"NPC"));
                 }
                 if (next.size()>=96) break;
             }
@@ -251,15 +246,10 @@ final class TabletMapView implements AutoCloseable {
             centerZ = marker.z;
         }
         clampToMap(height);
-        var waves = geometry == null ? null : TabletMapState.waves();
         var projection = new Projection(centerX, centerZ, mapCenterY(height), scale);
         var shops = geometry == null ? List.<ShopPin>of() : shopPins(projection, height);
         return new Frame(centerX, centerZ, scale, marker, player.position(), player.getViewYRot(partialTick), geometry,
                 status == null ? CityZone.OUTSIDE : status.zone(),
-                status == null || geometry.port() == null ? -1 : status.portSeconds(),
-                status == null || !geometry.districts().containsKey(MapDistrict.TISHINA) ? -1 : status.tishinaSeconds(),
-                waves == null ? -1 : waves.seconds(waves.timers().pierTicks()),
-                waves == null ? -1 : waves.seconds(waves.timers().factoryTicks()),
                 shops, hoveredShop(shops, pointer, height),
                 geometry==null?null:TabletMapState.incident,
                 TabletMapState.incident!=null && overMap(pointer,height)
@@ -280,12 +270,6 @@ final class TabletMapView implements AutoCloseable {
         markers.resetHits();
         float markerX = projection.x(frame.marker.x);
         float markerY = projection.y(frame.marker.z);
-        String portTimer = formatTimer(frame.portSeconds);
-        String tishinaTimer = formatTimer(frame.tishinaSeconds);
-        String pierTimer = formatTimer(frame.pierSeconds);
-        String factoryTimer = formatTimer(frame.factorySeconds);
-        boolean portTimerOnMap = false;
-        boolean tishinaTimerOnMap = false;
         graphics.fill(0, 0, WIDTH, height, BACKGROUND);
         if (terrain != null) graphics.fill(MAP_LEFT, MAP_TOP, MAP_RIGHT, bottom, UNLOADED);
         graphics.flush();
@@ -302,27 +286,19 @@ final class TabletMapView implements AutoCloseable {
             }
             if (frame.geometry != null) {
                 drawZoneLabel(graphics, frame.geometry.hill(), Component.translatable("tablet.utopia.hill"),
-                        null, HILL_LINE, projection, bottom, markerX, markerY, frame.shops);
+                        HILL_LINE, projection, bottom, markerX, markerY, frame.shops);
                 if (frame.geometry.port() != null) {
-                    portTimerOnMap = drawTimedZoneLabel(graphics, frame.geometry.port(),
-                            Component.translatable("tablet.utopia.port"), portTimer, PORT_LINE,
+                    drawZoneLabel(graphics, frame.geometry.port(),
+                            Component.translatable("tablet.utopia.port"), PORT_LINE,
                             projection, bottom, markerX, markerY, frame.shops);
                 }
                 for (var entry : frame.geometry.districts().entrySet()) {
                     var district = entry.getKey();
                     if (frame.incident!=null && frame.incident.area().equals(entry.getValue())) continue;
                     Component name = Component.translatable("tablet.utopia.zone." + district.id());
-                    String timer = switch (district) {
-                        case TISHINA -> tishinaTimer;
-                        case PIER -> pierTimer;
-                        case FACTORY -> factoryTimer;
-                        default -> null;
-                    };
-                    boolean timerOnMap = drawTimedZoneLabel(graphics, entry.getValue(), name, timer,
-                            district.color(), projection, bottom, markerX, markerY, frame.shops);
-                    if (district == MapDistrict.TISHINA) tishinaTimerOnMap = timerOnMap;
+                    drawZoneLabel(graphics,entry.getValue(),name,district.color(),projection,bottom,markerX,markerY,frame.shops);
                 }
-                for (var friend:PeoplePanel.rows()) if (friend.visible()
+                for (var friend:PeoplePanel.rows()) if (friend.friend() && friend.visible()
                         && Math.hypot(friend.x()-frame.marker.x,friend.z()-frame.marker.z)<=128) {
                     int x=Math.round(projection.x(friend.x()+0.5)),y=Math.round(projection.y(friend.z()+0.5));
                     markers.playerHit(x,y,friend.x(),friend.z(),friend.name(),0xff57faca,friend.id());
@@ -335,8 +311,7 @@ final class TabletMapView implements AutoCloseable {
                 int x=Math.round(projection.x(contact.x+.5)),y=Math.round(projection.y(contact.z+.5));
                 graphics.fill(x-2,y-2,x+3,y+3,0xff071214);
                 graphics.fill(x-1,y-1,x+2,y+2,contact.color);
-                if (contact.player==null) markers.hit(x,y,contact.x,contact.z,contact.title,contact.color,false);
-                else markers.playerHit(x,y,contact.x,contact.z,contact.title,contact.color,contact.player);
+                markers.hit(x,y,contact.x,contact.z,contact.title,contact.color,false);
             }
             graphics.flush();
         } finally {
@@ -462,13 +437,6 @@ final class TabletMapView implements AutoCloseable {
             default -> 0xffd9e5e3;
         };
         graphics.drawCenteredString(font, coordinates, 184, 8, coordinatesColor);
-        boolean showTishina = frame.zone == CityZone.TISHINA || portTimer == null;
-        String headerTimer = showTishina ? tishinaTimer : portTimer;
-        boolean headerTimerOnMap = showTishina ? tishinaTimerOnMap : portTimerOnMap;
-        if (headerTimer != null && !headerTimerOnMap) {
-            graphics.drawString(font, headerTimer, 17 + font.width(title), 8,
-                    showTishina ? MapDistrict.TISHINA.color() : PORT_LINE);
-        }
         graphics.fill(RECENTER_LEFT, 4, RECENTER_RIGHT, 20, 0xff2a454b);
         graphics.drawCenteredString(font, Component.translatable("tablet.utopia.recenter"),
                 (RECENTER_LEFT + RECENTER_RIGHT) / 2, 8, 0xffe5f4f2);
@@ -703,29 +671,16 @@ final class TabletMapView implements AutoCloseable {
         }
     }
 
-    private boolean drawZoneLabel(GuiGraphics graphics, Polygon polygon, Component name, String timer, int color,
+    private void drawZoneLabel(GuiGraphics graphics, Polygon polygon, Component name, int color,
                                   Projection projection, int bottom, float markerX, float markerY, List<ShopPin> shops) {
         Font font = Minecraft.getInstance().font;
-        int width = timer == null ? font.width(name) : Math.max(font.width(name), font.width(timer));
-        int labelHeight = font.lineHeight * (timer == null ? 1 : 2);
+        int width = font.width(name);
+        int labelHeight = font.lineHeight;
         Label label = findLabel(polygon, projection, bottom, width, labelHeight, markerX, markerY, shops);
-        if (label == null) return false;
+        if (label == null) return;
         markers.hit(label.x,label.y+4,(int)Math.floor(projection.worldX(label.x)),
                 (int)Math.floor(projection.worldZ(label.y+4)),name.getString(),color,false);
         graphics.drawCenteredString(font, name, label.x, label.y, color);
-        if (timer != null) graphics.drawCenteredString(font, timer, label.x, label.y + font.lineHeight, color);
-        return true;
-    }
-
-    private boolean drawTimedZoneLabel(GuiGraphics graphics, Polygon polygon, Component name, String timer, int color,
-                                       Projection projection, int bottom, float markerX, float markerY, List<ShopPin> shops) {
-        if (drawZoneLabel(graphics, polygon, name, timer, color, projection, bottom, markerX, markerY, shops)) return timer != null;
-        if (timer != null) drawZoneLabel(graphics, polygon, name, null, color, projection, bottom, markerX, markerY, shops);
-        return false;
-    }
-
-    private static String formatTimer(int seconds) {
-        return seconds < 0 ? null : String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60);
     }
 
     private Label findLabel(Polygon polygon, Projection projection, int bottom, int width, int height,

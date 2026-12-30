@@ -93,7 +93,7 @@ public final class Performance {
         private void clear() { last = peak = 0; seen = false; }
     }
     public enum Snapshot {
-        PEOPLE_FULL, PEOPLE_DELTA, FRIEND_POSITIONS, CONTRACTS, SHOP, WAYPOINTS, MAP, MAP_STATUS, INCIDENT, WAVES, STORY;
+        PEOPLE_FULL, PEOPLE_DELTA, FRIEND_POSITIONS, CONTRACTS, SHOP, WAYPOINTS, MAP, MAP_STATUS, INCIDENT, STORY;
         private long built, sent;
         public void built() { if (enabled()) built++; }
         public void sent() { if (enabled()) sent++; }

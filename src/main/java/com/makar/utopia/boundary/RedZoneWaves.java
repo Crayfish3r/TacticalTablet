@@ -1,7 +1,6 @@
 package com.makar.utopia.boundary;
 
 import com.makar.utopia.Utopia;
-import com.makar.utopia.network.MapNetwork;
 import com.tacz.guns.api.item.gun.FireMode;
 import dev.zuma.tacticalnpc.api.SpawnMemberSpec;
 import dev.zuma.tacticalnpc.api.TacticalNpcWorldApi;
@@ -19,7 +18,6 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.util.FakePlayer;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.LivingDropsEvent;
-import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
@@ -36,7 +34,6 @@ public final class RedZoneWaves {
             ResourceLocation.fromNamespaceAndPath(Utopia.MOD_ID, "textures/entity/military_2.png")
     };
     private static final long UPDATE_TICKS = 20;
-    private static final long SYNC_TICKS = 100;
     private static final int PLACEMENT_ATTEMPTS = 48;
     private static RedZoneWaves active;
 
@@ -96,15 +93,12 @@ public final class RedZoneWaves {
         long now = level.getGameTime();
         if (active == null) {
             active = new RedZoneWaves(level);
-            active.sync();
         }
         if (now % UPDATE_TICKS != 0) return;
-        boolean advanced = false;
-        for (var zone : active.zones.values()) advanced |= active.update(zone, now);
-        if (advanced || now % SYNC_TICKS == 0) active.sync();
+        for (var zone : active.zones.values()) active.update(zone, now);
     }
 
-    private boolean update(Defence zone, long now) {
+    private void update(Defence zone, long now) {
         zone.defenders.removeIf(id -> {
             var guard = level.getEntity(id);
             if (guard == null || !guard.isAlive()) return true;
@@ -112,8 +106,8 @@ public final class RedZoneWaves {
             TacticalNpcWorldApi.remove(level, zone.encounter, id);
             return true;
         });
-        boolean advanced = zone.cadence.advance(now, zone.defenders.size(), zone.capacity);
-        if (!zone.cadence.needsDefender(zone.defenders.size(), zone.capacity)) return advanced;
+        zone.cadence.advance(now, zone.defenders.size(), zone.capacity);
+        if (!zone.cadence.needsDefender(zone.defenders.size(), zone.capacity)) return;
 
         var random = level.getRandom();
         for (int attempt = 0; attempt < PLACEMENT_ATTEMPTS
@@ -139,7 +133,6 @@ public final class RedZoneWaves {
                 Utopia.LOGGER.warn("Could not equip red-zone defender: {}", result.diagnostic());
             }
         }
-        return advanced;
     }
 
     private boolean allowsSpawn(Defence zone, Vec3 point) {
@@ -164,28 +157,6 @@ public final class RedZoneWaves {
             if (!zone.defenders.remove(npc.getUUID())) return;
             BanditLoot.drop(event,zone.encounter,entry.getKey()==MapDistrict.PIER?BanditLoot.Reward.PIER:BanditLoot.Reward.FACTORY);
             return;
-        }
-    }
-
-    private int remaining(MapDistrict district) {
-        var zone = zones.get(district);
-        return zone == null ? -1 : zone.cadence.remaining(level.getGameTime());
-    }
-
-    private MapNetwork.WaveTimers timers() {
-        com.makar.utopia.Performance.Snapshot.WAVES.built();
-        return new MapNetwork.WaveTimers(remaining(MapDistrict.PIER), remaining(MapDistrict.FACTORY));
-    }
-
-    private void sync() {
-        var timers = timers();
-        for (ServerPlayer player : level.getServer().getPlayerList().getPlayers()) MapNetwork.sendWaves(player, timers);
-    }
-
-    @SubscribeEvent
-    public static void login(PlayerEvent.PlayerLoggedInEvent event) {
-        if (active != null && event.getEntity() instanceof ServerPlayer player) {
-            MapNetwork.sendWaves(player, active.timers());
         }
     }
 

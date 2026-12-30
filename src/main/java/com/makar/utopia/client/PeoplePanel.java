@@ -58,7 +58,7 @@ public final class PeoplePanel {
             if (Minecraft.getInstance().screen instanceof TabletPrototypeScreen screen) {
                 for (var old:previous) {
                     var next=roster.get(old.id());
-                    if (old.visible() && (next==null || !next.visible()) || old.nearby() && (next==null || !next.nearby()))
+                    if (old.visible() && (next==null || !next.friend() || !next.visible()))
                         screen.map().invalidatePlayer(old.id());
                 }
             }
@@ -255,10 +255,6 @@ public final class PeoplePanel {
     public static void removeOffer(UUID token,UUID to,Connection source) { PeopleMail.remove(token,to,source); }
 
     private static boolean self(People.Row r) { return r.id().equals(Minecraft.getInstance().player.getUUID()); }
-    static boolean nearby(UUID id) {
-        var row=roster.get(id);
-        return row!=null && row.nearby();
-    }
     static boolean blocked(UUID id) {
         return settings!=null && settings.blocks().stream().anyMatch(entry->entry.id().equals(id));
     }

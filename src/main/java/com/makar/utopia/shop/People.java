@@ -25,7 +25,7 @@ import java.util.*;
 
 @Mod.EventBusSubscriber(modid=Utopia.MOD_ID)
 public final class People {
-    private static final String VERSION="8";
+    private static final String VERSION="9";
     private static final net.minecraftforge.network.simple.SimpleChannel CHANNEL=NetworkRegistry.newSimpleChannel(
             ResourceLocation.fromNamespaceAndPath("utopia","people"),()->VERSION,VERSION::equals,VERSION::equals);
     private static final Map<UUID,Watch> watching=new HashMap<>();
@@ -68,11 +68,11 @@ public final class People {
         public Reply(UUID stream,long serial,Result result,long revision) { this(stream,serial,result,revision,null); }
     }
     public record Row(UUID id,String name,int completed,OptionalLong cents,int ping,boolean sent,boolean received,
-                      Presence presence,boolean nearby,boolean visible,int x,int z) {
+                      Presence presence,boolean visible,int x,int z) {
         public boolean friend() { return sent && received; }
         public Row move(Position pos) {
             boolean show=pos.visible && friend();
-            return new Row(id,name,completed,cents,ping,sent,received,presence,nearby,show,show?pos.x:0,show?pos.z:0);
+            return new Row(id,name,completed,cents,ping,sent,received,presence,show,show?pos.x:0,show?pos.z:0);
         }
     }
 
@@ -86,7 +86,7 @@ public final class People {
             return new Row(row.id,(mask&NAME)!=0?row.name:old.name,(mask&COMPLETED)!=0?row.completed:old.completed,
                     (mask&BALANCE)!=0?row.cents:old.cents,(mask&PING)!=0?row.ping:old.ping,
                     links?row.sent:old.sent,links?row.received:old.received,
-                    (mask&PRESENCE)!=0?row.presence:old.presence,links?row.nearby:old.nearby,
+                    (mask&PRESENCE)!=0?row.presence:old.presence,
                     show,show?old.x:0,show?old.z:0);
         }
     }
@@ -230,7 +230,7 @@ public final class People {
                 r.cents.ifPresent(b::writeVarLong);
             }
             if ((mask&PING)!=0) b.writeVarInt(r.ping);
-            if ((mask&LINKS)!=0) b.writeBoolean(r.sent).writeBoolean(r.received).writeBoolean(r.nearby);
+            if ((mask&LINKS)!=0) b.writeBoolean(r.sent).writeBoolean(r.received);
             if ((mask&PRESENCE)!=0) {
                 b.writeEnum(r.presence.status);
                 b.writeEnum(r.presence.goal);
@@ -270,11 +270,10 @@ public final class People {
             OptionalLong money=(mask&BALANCE)!=0 && b.readBoolean()?OptionalLong.of(b.readVarLong()):OptionalLong.empty();
             int ping=(mask&PING)!=0?b.readVarInt():0;
             boolean sent=(mask&LINKS)!=0 && b.readBoolean(),received=(mask&LINKS)!=0 && b.readBoolean();
-            boolean nearby=(mask&LINKS)!=0 && b.readBoolean();
             var presence=(mask&PRESENCE)!=0?new Presence(b.readEnum(Status.class),b.readEnum(Goal.class)):Presence.DEFAULT;
             boolean visible=full && b.readBoolean();
             if (visible && !(sent && received)) throw new IllegalArgumentException("Invalid friend coordinates");
-            changes.add(new Change(mask,new Row(id,name,quests,money,ping,sent,received,presence,nearby,visible,
+            changes.add(new Change(mask,new Row(id,name,quests,money,ping,sent,received,presence,visible,
                     visible?b.readInt():0,visible?b.readInt():0)));
         }
         return new Roster(stream,revision,full,loads,List.copyOf(changes),List.copyOf(removed),settings,calls,payments);
@@ -563,9 +562,6 @@ public final class People {
             boolean sent=viewer!=other && mine.wants(theirs);
             boolean received=viewer!=other && theirs.wants(mine);
             boolean friends=sent && received;
-            // The existing local radar uses entities already tracked by Minecraft. It must not
-            // recreate a hidden friend marker or disclose a block reason to the viewer.
-            boolean nearby=viewer!=other && !friends && theirs.coordinates() && !mine.blocked(theirs);
             OptionalLong cents=viewer==other || theirs.balance() && theirs.sharesWith(mine)
                     ?OptionalLong.of(profile.cents):OptionalLong.empty();
             boolean allowed=friends && canLocate(viewer,mine,other,theirs);
@@ -576,13 +572,13 @@ public final class People {
                 if (!old.cents.equals(cents)) mask|=BALANCE;
                 if (old.ping!=profile.ping) mask|=PING;
                 if (!old.presence.equals(profile.presence)) mask|=PRESENCE;
-                if (old.sent!=sent || old.received!=received || old.nearby!=nearby || old.visible && !allowed) mask|=LINKS;
+                if (old.sent!=sent || old.received!=received || old.visible && !allowed) mask|=LINKS;
             }
             if (mask==0) return;
             if (friends) mutual.add(id);
             else mutual.remove(id);
             boolean visible=allowed && (full || (mask&LINKS)==0 && old!=null && old.visible);
-            var row=new Row(id,profile.name,profile.completed,cents,profile.ping,sent,received,profile.presence,nearby,visible,
+            var row=new Row(id,profile.name,profile.completed,cents,profile.ping,sent,received,profile.presence,visible,
                     visible?(full?other.getBlockX():old.x):0,visible?(full?other.getBlockZ():old.z):0);
             changes.add(new Change(mask,row));
             rows.put(id,row);

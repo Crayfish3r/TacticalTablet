@@ -233,7 +233,6 @@
   "tablet.utopia.zone.black_market": "Black Market",
   "tablet.utopia.recenter": "Recenter",
   "tablet.utopia.north": "N ↑",
-  "message.utopia.damage_enabled": "PvP damage is enabled.",
   "disconnect.utopia.no_safe_return": "Utopia could not find a safe return point inside Lesetsk. Contact the server administrator.",
   "disconnect.utopia.no_safe_hill_spawn": "Utopia could not find a safe spawn point on the Hill. Contact the server administrator.",
   "entity.utopia.hill_trader": "Bodyan",

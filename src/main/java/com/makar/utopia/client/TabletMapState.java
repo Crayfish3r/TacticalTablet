@@ -10,7 +10,6 @@ import net.minecraft.client.multiplayer.ClientLevel;
 public final class TabletMapState {
     private static MapNetwork.Geometry geometry;
     private static Sample sample;
-    private static WaveSample waves;
     static MapNetwork.Incident incident;
     private static MapNetwork.SafePins safePins;
     public static void setSafePins(MapNetwork.SafePins packet) { safePins=packet; }
@@ -22,28 +21,37 @@ public final class TabletMapState {
         incident=packet.area()==null?null:packet;
     }
 
-    record WaveSample(MapNetwork.WaveTimers timers, long receivedAt) {
-        int seconds(int ticks) {
-            long millis = ticks * 50L - (Util.getMillis() - receivedAt);
-            return ticks < 0 ? -1 : (int) ((Math.max(0, millis) + 999) / 1000);
-        }
-    }
-
     record Sample(ClientLevel level, MapNetwork.Status status, long receivedAt) {
         CityZone zone() { return status.zone(); }
 
-        int portSeconds() {
-            return seconds(CityZone.PORT, status.portRemainingMillis());
+        String countdown() {
+            long seconds=(Math.max(0,status.remainingMillis()-(Util.getMillis()-receivedAt))+999)/1000;
+            return "0"+seconds/60+":"+(seconds%60<10?"0":"")+seconds%60;
         }
+    }
 
-        int tishinaSeconds() {
-            return seconds(CityZone.TISHINA, status.tishinaRemainingMillis());
-        }
-
-        private int seconds(CityZone timedZone, int remainingMillis) {
-            long elapsed = status.zone() == timedZone ? Util.getMillis() - receivedAt : 0;
-            return (int) ((Math.max(0, remainingMillis - elapsed) + 999) / 1000);
-        }
+    static void renderProtection(net.minecraft.client.gui.GuiGraphics g) {
+        var mc=Minecraft.getInstance();
+        var current=status(mc.level);
+        if (current==null || g.guiHeight()<40) return;
+        var state=current.status();
+        String label=switch (state.mode()) {
+            case COMBAT -> "В БОЮ • "+current.countdown();
+            case SAFE -> "ЗАЩИТА АКТИВНА";
+            case TIMED -> "ЗАЩИТА • "+current.countdown();
+            case PVP -> "PVP АКТИВНО";
+        };
+        int color=switch (state.mode()) {
+            case COMBAT, PVP -> 0xffff7970;
+            case SAFE -> 0xff99db9e;
+            case TIMED -> 0xffffd477;
+        };
+        int width=mc.font.width(label)+16;
+        if (width+16>g.guiWidth()) return;
+        g.fill(8,8,8+width,23,0xe8151d19);
+        g.renderOutline(8,8,width,15,0xff40504a);
+        g.fill(8,8,10,23,color);
+        g.drawString(mc.font,label,17,12,color,false);
     }
 
     private TabletMapState() { }
@@ -55,15 +63,9 @@ public final class TabletMapState {
     }
 
     public static void setStatus(MapNetwork.Status status) {
-        sample = new Sample(Minecraft.getInstance().level, status, Util.getMillis());
-    }
-
-    public static void setWaves(MapNetwork.WaveTimers timers) {
-        waves = new WaveSample(timers, Util.getMillis());
-    }
-
-    static WaveSample waves() {
-        return waves;
+        var level=Minecraft.getInstance().level;
+        discardStale(level);
+        sample = new Sample(level, status, Util.getMillis());
     }
 
     static MapNetwork.Geometry geometry() {
@@ -76,13 +78,15 @@ public final class TabletMapState {
     }
 
     static void discardStale(ClientLevel level) {
-        if (sample != null && sample.level != level) sample = null;
+        if (sample != null && sample.level != level) {
+            sample=null;
+            incident=null;
+        }
     }
 
     static void clear() {
         geometry = null;
         sample = null;
-        waves = null;
         incident = null;
         safePins = null;
     }

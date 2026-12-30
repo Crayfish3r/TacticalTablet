@@ -10,6 +10,7 @@
     "IncidentDropMergeMixin",
     "PlayerDataSaveMixin",
     "NamedLoginMixin",
+    "ProtectionTeleportMixin",
     "NamedWorldSaveMixin",
     "environment.ServerClockMixin",
     "chat.ServerChatRouteMixin",

@@ -5,7 +5,6 @@ import com.makar.utopia.Performance;
 import com.makar.utopia.boundary.CityZone;
 import com.makar.utopia.boundary.MapDistrict;
 import com.makar.utopia.boundary.Polygon;
-import com.makar.utopia.boundary.WaveSchedule;
 import com.makar.utopia.client.TabletMapState;
 import com.makar.utopia.darkness.DarknessClient;
 import com.makar.utopia.environment.EnvironmentSettings;
@@ -28,7 +27,7 @@ public final class MapNetwork {
     public static final int MAX_DIMENSION_LENGTH = 128;
     private static final int MAX_DISTRICT_ID_LENGTH = 32;
     private static final int MAX_DISTRICTS = MapDistrict.values().length;
-    private static final String VERSION = "11";
+    private static final String VERSION = "12";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(Utopia.MOD_ID, "map"), () -> VERSION, VERSION::equals, VERSION::equals);
 
@@ -38,10 +37,8 @@ public final class MapNetwork {
             districts = Map.copyOf(districts);
         }
     }
-    public record Status(CityZone zone, int portRemainingMillis, int tishinaRemainingMillis) { }
-    /** A negative value means that district is unavailable in this world. */
-    public record WaveTimers(int pierTicks, int factoryTicks) { }
-
+    public enum Protection { SAFE, TIMED, PVP, COMBAT }
+    public record Status(CityZone zone, Protection mode, int remainingMillis) { }
     public record Incident(Polygon area,String title,String status,String detail,int x,int z) {}
     public static void sendIncident(ServerPlayer player,Incident info) {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),info);
@@ -120,15 +117,6 @@ public final class MapNetwork {
                 .consumerMainThread((packet, context) -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                         () -> () -> TabletMapState.setStatus(packet)))
                 .add();
-        CHANNEL.messageBuilder(WaveTimers.class, 2, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder(Performance.measurePayload(Performance.Snapshot.WAVES, (packet, buffer) -> {
-                    buffer.writeVarInt(packet.pierTicks());
-                    buffer.writeVarInt(packet.factoryTicks());
-                }))
-                .decoder(buffer -> new WaveTimers(readWaveTicks(buffer), readWaveTicks(buffer)))
-                .consumerMainThread((packet, context) -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
-                        () -> () -> TabletMapState.setWaves(packet)))
-                .add();
     }
 
     public static void sendDarkness(ServerPlayer player, EnvironmentSettings settings) {
@@ -146,17 +134,6 @@ public final class MapNetwork {
         Performance.Snapshot.MAP_STATUS.built();
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), status);
         Performance.Snapshot.MAP_STATUS.sent();
-    }
-
-    public static void sendWaves(ServerPlayer player, WaveTimers timers) {
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), timers);
-        Performance.Snapshot.WAVES.sent();
-    }
-
-    private static int readWaveTicks(FriendlyByteBuf buffer) {
-        int ticks = buffer.readVarInt();
-        if (ticks < -1 || ticks > WaveSchedule.PERIOD_TICKS) throw new IllegalArgumentException("Invalid wave timer");
-        return ticks;
     }
 
     private static void encodeSnapshot(Snapshot packet, FriendlyByteBuf buffer) {
@@ -192,21 +169,22 @@ public final class MapNetwork {
 
     private static void writeStatus(Status status, FriendlyByteBuf buffer) {
         buffer.writeEnum(status.zone);
-        buffer.writeVarInt(status.portRemainingMillis);
-        buffer.writeVarInt(status.tishinaRemainingMillis);
+        buffer.writeEnum(status.mode);
+        buffer.writeVarInt(status.remainingMillis);
     }
 
     private static Status readStatus(FriendlyByteBuf buffer) {
         CityZone zone = buffer.readEnum(CityZone.class);
-        return new Status(zone, readRemaining(buffer), readRemaining(buffer));
-    }
-
-    private static int readRemaining(FriendlyByteBuf buffer) {
-        int remaining = buffer.readVarInt();
-        if (remaining < 0 || remaining > CityZone.TIMED_PROTECTION_MILLIS) {
-            throw new IllegalArgumentException("Invalid protection timer: " + remaining);
-        }
-        return remaining;
+        Protection mode=buffer.readEnum(Protection.class);
+        int remaining=buffer.readVarInt();
+        int max=switch (mode) {
+            case SAFE, PVP -> 0;
+            case TIMED -> CityZone.TIMED_PROTECTION_MILLIS;
+            case COMBAT -> 90_000;
+        };
+        if (remaining<0 || remaining>max || max>0 && remaining==0)
+            throw new IllegalArgumentException("Invalid protection timer: "+remaining);
+        return new Status(zone,mode,remaining);
     }
 
     private static void writePolygon(FriendlyByteBuf buffer, Polygon polygon) {

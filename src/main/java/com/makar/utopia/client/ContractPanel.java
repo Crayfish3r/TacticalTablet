@@ -174,7 +174,7 @@ public final class ContractPanel {
     public static void hud(RenderGuiEvent.Post event) {
         var mc=Minecraft.getInstance();
         if (mc.screen!=null || mc.options.hideGui || Util.getMillis()>=timeout) return;
-        int x=event.getWindow().getGuiScaledWidth()-208;
+        int x=Math.max(122,event.getWindow().getGuiScaledWidth()-208);
         var g=event.getGuiGraphics();
         var lines=font().split(Component.literal(notice),180);
         g.fill(x,9,x+198,34+lines.size()*10,0xef101c20);

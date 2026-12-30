@@ -9,9 +9,9 @@ public enum CityZone {
     CAMP,
     RED;
 
-    public static final int TIMED_PROTECTION_MILLIS = 5 * 60 * 1000;
+    public static final int TIMED_PROTECTION_MILLIS = 4 * 60 * 1000;
     public static final int PORT_PROTECTION_MILLIS = TIMED_PROTECTION_MILLIS;
-    static final int NEUTRAL_PROTECTION_MILLIS = 10 * 60 * 1000;
+    static final int NEUTRAL_PROTECTION_MILLIS = 2 * 60 * 1000;
 
     int gracePeriod() {
         return switch (this) {
