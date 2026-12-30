@@ -17,15 +17,31 @@ import java.util.ArrayList;
 import java.util.List;
 
 public final class ContractNetwork {
+    private static final String VERSION="5";
+    // Up to 96 configured jobs, built-ins and separate story, trust and event cards.
+    // A preview replaces a catalogue entry, never duplicates it.
+    private static final int MAX_CARDS=128, MAX_LINES=8;
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
-            ResourceLocation.fromNamespaceAndPath("utopia","contracts"), () -> "4", "4"::equals, "4"::equals);
+            ResourceLocation.fromNamespaceAndPath("utopia","contracts"), () -> VERSION, VERSION::equals, VERSION::equals);
 
     public enum Action { OPEN, TAKE, CANCEL, CLAIM, TRACK }
-    public enum Status { OFFER, ACTIVE, READY, DONE }
+    public enum Status { OFFER, ACTIVE, READY, DONE, LOCKED }
+
+    public static int categoryBit(int trader,QuestType type) {
+        return 1 << (trader*2+(type==QuestType.HARD?1:0));
+    }
     public record Request(Action action, String id, long revision) {}
     public record Card(String id, int trader, String title, String brief, int chapter, Status status, int step,
                        List<String> lines, String reward, long expires, boolean tracked, int x, int z, int radius,
                        long attempt,String cancellation) {
+        public Card {
+            if (lines.isEmpty() || lines.size()>MAX_LINES || trader<0 || trader>=3 || step<0 || step>lines.size())
+                throw new IllegalArgumentException("Invalid contract card");
+            if (status==Status.LOCKED && (chapter!=0 || step!=0 || tracked || x!=0 || z!=0 || radius!=0
+                    || expires!=0 || attempt!=0 || !cancellation.isEmpty() || lines.size()!=2
+                    || QuestType.of(id)!=QuestType.RARE && QuestType.of(id)!=QuestType.HARD))
+                throw new IllegalArgumentException("Invalid preview");
+        }
         public Card(String id,int trader,String title,String brief,int chapter,Status status,int step,
                     List<String> lines,String reward,long expires,boolean tracked,int x,int z,int radius) {
             this(id,trader,title,brief,chapter,status,step,lines,reward,expires,tracked,x,z,radius,0,"");
@@ -35,11 +51,16 @@ public final class ContractNetwork {
         }
     }
     public record Board(long revision, List<Integer> reps, List<Card> cards, String notice, long now,
-                        List<Long> nextOffers) {
+                        List<Long> nextOffers,int rotationGaps) {
         public Board {
+            if (cards.size()>MAX_CARDS || reps.size()!=3 || (rotationGaps & ~63)!=0)
+                throw new IllegalArgumentException("Invalid contract board");
             nextOffers=List.copyOf(nextOffers);
             if (nextOffers.size()!=3 || nextOffers.stream().anyMatch(at->at<now || at-now>ContractBook.ROTATION))
                 throw new IllegalArgumentException("Invalid offer refresh times");
+        }
+        public Board(long revision,List<Integer> reps,List<Card> cards,String notice,long now,List<Long> nextOffers) {
+            this(revision,reps,cards,notice,now,nextOffers,0);
         }
         public Board(long revision,List<Integer> reps,List<Card> cards,String notice,long now) {
             this(revision,reps,cards,notice,now,List.of(ContractBook.rotationEnd(ContractBook.rotationAt(now)),
@@ -98,13 +119,14 @@ public final class ContractNetwork {
         }
         b.writeUtf(data.notice,160).writeLong(data.now);
         for (long at:data.nextOffers) b.writeLong(at);
+        b.writeByte(data.rotationGaps);
     }
 
     private static Board read(FriendlyByteBuf b) {
         long version = b.readLong();
         var reps = List.of(b.readVarInt(),b.readVarInt(),b.readVarInt());
         int count = b.readVarInt();
-        if (count < 0 || count > 96) throw new IllegalArgumentException("Invalid contract count");
+        if (count < 0 || count > MAX_CARDS) throw new IllegalArgumentException("Invalid contract count");
         var cards = new ArrayList<Card>();
         for (int i=0; i<count; i++) {
             String id = b.readUtf(32);
@@ -114,7 +136,7 @@ public final class ContractNetwork {
             int chapter = b.readVarInt();
             Status status = b.readEnum(Status.class);
             int step = b.readVarInt(), size = b.readVarInt();
-            if (size < 1 || size > 8 || trader >= 3 || step < 0 || step > size)
+            if (size < 1 || size > MAX_LINES || trader >= 3 || step < 0 || step > size)
                 throw new IllegalArgumentException("Invalid contract card");
             var lines = new ArrayList<String>();
             for (int j=0; j<size; j++) lines.add(b.readUtf(128));
@@ -122,6 +144,6 @@ public final class ContractNetwork {
                     b.readLong(),b.readBoolean(),b.readInt(),b.readInt(),b.readInt(),b.readLong(),b.readUtf(256)));
         }
         String notice=b.readUtf(160); long now=b.readLong();
-        return new Board(version,reps,List.copyOf(cards),notice,now,List.of(b.readLong(),b.readLong(),b.readLong()));
+        return new Board(version,reps,List.copyOf(cards),notice,now,List.of(b.readLong(),b.readLong(),b.readLong()),b.readUnsignedByte());
     }
 }

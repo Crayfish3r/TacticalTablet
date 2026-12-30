@@ -65,9 +65,10 @@ public final class Contracts {
         int searchStep;
         int searchStart;
         List<Job> rotation = List.of();
+        int lastRotationGaps;
         List<Card> last = List.of();
         List<Integer> lastReps = List.of();
-        long nextRefresh=Long.MAX_VALUE, offerSampleAt;
+        long nextRefresh=Long.MAX_VALUE;
         List<Long> nextOffers=List.of(), lastNextOffers=List.of();
     }
 
@@ -179,13 +180,14 @@ public final class Contracts {
 
     private static final String FLOW_COMPLETED="flowCompletedAt_";
 
-    private static Session session(ServerPlayer p) {
-        var s = sessions.get(p.getUUID());
-        long now=System.currentTimeMillis(),period=rotationAt(now),end=rotationEnd(period);
-        // Freeze dynamic eligibility for this projection. Remove unavailable jobs only
-        // after the full static catalogue has been shuffled: do not reroll rarity.
-        var j=PlayerWallet.journal(p);
+    private static Session session(ServerPlayer p) { return sessions.get(p.getUUID()); }
+
+    private static List<Job> projectOffers(ServerPlayer p,Session s,CompoundTag j,long now,int completedCount,boolean board) {
+        long period=rotationAt(now),end=rotationEnd(period);
+        // Transient locks hide a selected offer without promoting its runner-up.
+        // Only a completed slot past its refill deadline leaves the draw.
         var active=j.getCompound("active");
+        var advanced=new ArrayList<Job>();
         var allowed=new HashSet<Job>();
         var unavailable=new HashSet<Job>();
         var cooling=new TreeSet<Long>();
@@ -203,16 +205,22 @@ public final class Contracts {
                 long ready=ContractFlow.readyAt(j.getLong(FLOW_COMPLETED+job.id()),now,end);
                 readyByJob.put(job,ready);
                 if (ready>now && ready<end) cooling.add(ready);
-            } else if (!active.contains(job.id()) && (blockedTraders.contains(job.trader())
-                    || !offerAvailable(p,j,job,now))) unavailable.add(job);
+            } else if (!active.contains(job.id())) {
+                if (blockedTraders.contains(job.trader()) || !offerAvailable(p,j,job,now)) unavailable.add(job);
+                else if (board) {
+                    var type=QuestType.of(job.id());
+                    if (type==QuestType.RARE || type==QuestType.HARD) advanced.add(job);
+                }
+            }
         }
         var projections=new HashMap<Long,List<Job>>();
-        int completedCount=ContractOutcome.completed(j);
         java.util.function.LongFunction<List<Job>> project=at->projections.computeIfAbsent(at,when->
                 book.rotation(p.getUUID(),period,completedCount,t->j.getInt("rep_"+t),allowed::contains,
-                        job->unavailable.contains(job) || readyByJob.getOrDefault(job,Long.MAX_VALUE)<=when));
-        s.period=period; s.offerSampleAt=now;
+                        job->readyByJob.getOrDefault(job,Long.MAX_VALUE)<=when)
+                        .stream().filter(job->!unavailable.contains(job)).toList());
+        s.period=period;
         s.rotation=project.apply(now);
+        if (!board) return List.of();
         var next=new ArrayList<Long>();
         for (String trader:ContractBook.TRADERS) {
             java.util.function.Function<List<Job>,Set<String>> visible=jobs->{
@@ -226,7 +234,7 @@ public final class Contracts {
         }
         s.nextOffers=List.copyOf(next);
         s.nextRefresh=next.stream().mapToLong(Long::longValue).min().orElse(end);
-        return s;
+        return advanced;
     }
 
     static int reputation(ServerPlayer p, Shop.Station trader) {
@@ -504,7 +512,19 @@ public final class Contracts {
         var plan = new InventoryPlan(p.getInventory());
         if (request.action() == Action.TAKE) {
             if (!NewPlayerExperience.canStart(journal)) { npeHint(p,NewPlayerExperience.LOCKED); return; }
-            if (active.contains(job.id()) || !offered(journal,job,s)) { sync(p,""); return; }
+            int completedCount=ContractOutcome.completed(journal);
+            int tier=ContractOfferPolicy.tier(completedCount,journal.getInt("rep_"+job.trader()));
+            if (s.period!=rotationAt(now) || active.contains(job.id())
+                    || !ContractFlow.unlocked(QuestType.of(job.id()),tier)
+                    || s.last.stream().noneMatch(c->c.id().equals(job.id()) && c.status()==Status.OFFER)) {
+                sync(p,"");
+                return;
+            }
+            projectOffers(p,s,journal,now,completedCount,false);
+            if (!offered(journal,job,s)) {
+                sync(p,"");
+                return;
+            }
             if (ContractMechanics.personalSlots(journal) >= 3) { error(p,"Уже взято три контракта"); return; }
             if (ContractBook.FIELD.contains(job.id()) && FieldWork.busy(active)) {
                 error(p,"Сначала заверши текущий поиск груза"); return;
@@ -1039,7 +1059,9 @@ public final class Contracts {
         var session = session(p);
         var journal = PlayerWallet.journal(p);
         var active = journal.getCompound("active");
-        long now = session.offerSampleAt;
+        long now=System.currentTimeMillis();
+        int completedCount=ContractOutcome.completed(journal);
+        var advanced=projectOffers(p,session,journal,now,completedCount,true);
         var cards = new ArrayList<Card>();
         Delivery.cards(journal,cards);
         StoryRework.guideCards(p,journal,cards);
@@ -1054,6 +1076,20 @@ public final class Contracts {
             if (running || done || unlocked && offered(journal,job,session))
                 cards.add(ContractCards.card(p,journal,job,done,running,now));
         }
+        int represented=0, eligible=0, offered=0;
+        if (unlocked) for (Job job:advanced) {
+            var type=QuestType.of(job.id());
+            int bit=ContractNetwork.categoryBit(TRADERS.indexOf(job.trader()),type);
+            int rep=journal.getInt("rep_"+job.trader());
+            if (ContractFlow.unlocked(type,ContractOfferPolicy.tier(completedCount,rep))) {
+                eligible|=bit;
+                if (session.rotation.contains(job)) offered|=bit;
+            } else if ((represented&bit)==0) {
+                cards.add(ContractCards.locked(p,job,completedCount,rep,now));
+                represented|=bit;
+            }
+        }
+        int rotationGaps=eligible & ~offered;
         var attempts=new HashMap<String,Attempt>();
         for (int i=0;i<cards.size();i++) {
             var card=cards.get(i);
@@ -1070,11 +1106,12 @@ public final class Contracts {
         Performance.Snapshot.CONTRACTS.built();
         var reps = ContractBook.TRADERS.stream().map(t -> journal.getInt("rep_"+t)).toList();
         if (!force && cards.equals(session.last) && reps.equals(session.lastReps)
-                && session.nextOffers.equals(session.lastNextOffers)) return;
+                && session.nextOffers.equals(session.lastNextOffers) && rotationGaps==session.lastRotationGaps) return;
         session.last = List.copyOf(cards);
         session.lastReps = reps;
         session.lastNextOffers=session.nextOffers;
-        ContractNetwork.send(p,new Board(++session.revision,reps,session.last,message,now,session.nextOffers));
+        session.lastRotationGaps=rotationGaps;
+        ContractNetwork.send(p,new Board(++session.revision,reps,session.last,message,now,session.nextOffers,rotationGaps));
     }
 
     static boolean admin(ServerPlayer p, String id, boolean give) {

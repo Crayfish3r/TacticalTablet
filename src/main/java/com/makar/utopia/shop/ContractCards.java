@@ -21,6 +21,55 @@ import static com.makar.utopia.shop.Contracts.portJob;
 final class ContractCards {
     private ContractCards() {}
 
+    private static String withItem(Job job,String reward) {
+        if (job.reward() != null) {
+            var item = ForgeRegistries.ITEMS.getValue(ResourceLocation.tryParse(job.reward()));
+            if (item != null) reward += "   " + switch (job.reward()) {
+                case "utopia:canned_salo" -> "Консервы";
+                case "utopia:energy_drink" -> "Энергетик";
+                case "utopia:master_key" -> "Ключ";
+                default -> item.getDescription().getString();
+            } + " ×" + job.amount();
+        }
+        return reward;
+    }
+
+    // Only public summary text, never objective text, world positions or live inventory data.
+    static Card locked(ServerPlayer p,Job job,int completed,int reputation,long now) {
+        var requirement=QuestType.of(job.id())==QuestType.HARD?ContractOfferPolicy.HARD:ContractOfferPolicy.RARE;
+        var lines=java.util.List.of("Контракты  "+completed+"/"+requirement.contracts(),
+                "Репутация  "+reputation+"/"+requirement.reputation());
+        String summary=switch (job.id()) {
+            case "pressure" -> "Выясни, что происходит в заброшенной квартире, и доложи Бодяну.";
+            case "signal_hill","signal_market" -> "Поймай сигнал антенной и доставь найденный груз заказчику.";
+            case "cold_chain" -> "Найди термоконтейнер по сигналу и доставь его Доку.";
+            case "haul" -> "Проверь партию ящиков за одну жизнь.";
+            case "med_box" -> "Забери медикаменты и кейс из госпиталя. Верни ключ Доку.";
+            case "express" -> "Выполни срочную доставку и успей вернуться к Доку.";
+            case "valuable" -> "Разыщи пропавший медицинский кейс и верни его Доку.";
+            case "tags" -> "Собери личные жетоны разных игроков.";
+            case "restricted" -> "Проверь две поставки в опасных районах за одну жизнь.";
+            case "case" -> "Верни заказчику потерянный кейс.";
+            case "documents" -> "Забери документы и вернись за одну жизнь.";
+            case "road","last" -> "Доставь груз по опасному маршруту.";
+            case "special" -> "Доставь посылку и отметься на обратном пути.";
+            case "night" -> "Проверь поставки во время ночной смены.";
+            case "collector" -> "Собери коллекцию по нескольким отметкам.";
+            default -> "Подробности появятся при выдаче задания.";
+        };
+        String reward="$"+job.dollars()+" • +"+job.reputation()+" реп.";
+        if (!SupplyContracts.supports(job)) {
+            if (ContractBook.fee(job.id())>0) reward+=" • вход $"+ContractBook.fee(job.id());
+            reward=withItem(job,reward);
+            var bonus=ContractSettlement.foodBonus(p,job,now);
+            if (bonus!=null) reward+=" • "+bonus.title;
+        }
+        if (reward.length()>160) reward=reward.substring(0,159)+"…";
+        String title=job.id().equals("med_box")?"Медицинский груз":job.title();
+        return new Card(job.id(),ContractBook.TRADERS.indexOf(job.trader()),title,summary,0,Status.LOCKED,
+                0,lines,reward,0,false,0,0,0);
+    }
+
     static Card card(ServerPlayer p, CompoundTag journal, Job job, boolean done, boolean running, long now) {
         if (job.id().equals(ContractBook.AMBULANCE)) return AmbulanceQuest.card(p,journal,job,done);
         var run = running ? journal.getCompound("active").getCompound(job.id()) : new CompoundTag();
@@ -65,15 +114,7 @@ final class ContractCards {
             if (!running && !done && ContractBook.fee(job.id())>0) reward+=" • вход $"+ContractBook.fee(job.id());
             if (done && journal.getBoolean("kept_"+job.id())) reward="Вскрыт • без выплаты";
         }
-        if (job.reward() != null) {
-            var item = ForgeRegistries.ITEMS.getValue(ResourceLocation.tryParse(job.reward()));
-            if (item != null) reward += "   " + switch (job.reward()) {
-                case "utopia:canned_salo" -> "Консервы";
-                case "utopia:energy_drink" -> "Энергетик";
-                case "utopia:master_key" -> "Ключ";
-                default -> item.getDescription().getString();
-            } + " ×" + job.amount();
-        }
+        reward=withItem(job,reward);
         var bonus=ContractSettlement.foodBonus(p,job,now);
         if (bonus!=null && !(done && journal.getBoolean("kept_"+job.id()))) reward+=" • "+bonus.title;
         if (running && DocRules.courier(job.id())) {

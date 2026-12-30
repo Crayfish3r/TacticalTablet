@@ -188,7 +188,7 @@ public final class ContractPanel {
     private List<Card> list() {
         if (board==null) return List.of();
         return board.cards().stream().filter(c -> trader<0 || c.trader()==trader)
-                .filter(c -> filter==0 ? active(c) : filter==1 ? c.status()==Status.OFFER : c.status()==Status.DONE).toList();
+                .filter(c -> filter==0 ? active(c) : filter==1 ? c.status()==Status.OFFER || c.status()==Status.LOCKED : c.status()==Status.DONE).toList();
     }
 
     private Card current(List<Card> cards) {
@@ -263,6 +263,12 @@ public final class ContractPanel {
         return trader>=0 && (personal(c) || c.chapter()>0 && c.status()==Status.OFFER);
     }
 
+    private static void lock(GuiGraphics g,int x,int y,int color) {
+        g.renderOutline(x+1,y,5,6,color);
+        g.fill(x,y+4,x+7,y+9,color);
+        g.fill(x+3,y+5,x+4,y+8,BG);
+    }
+
     public void draw(GuiGraphics g,int left,int top,int w,int h) {
         width=w; height=h;
         g.pose().pushPose();
@@ -277,8 +283,12 @@ public final class ContractPanel {
             int y=21+i*22;
             g.fill(0,y,split()-3,y+21,row==c ? ON:TILE);
             g.fill(0,y,2,y+21,color(row));
-            text(g,(row.tracked()?"◆ ":"")+row.title(),5,y+2,split()-10,color(row));
+            boolean locked=row.status()==Status.LOCKED;
+            if (locked) lock(g,5,y+2,MUTED);
+            int start=locked?16:5;
+            text(g,(row.tracked()?"◆ ":"")+row.title(),start,y+2,split()-start-5,locked?MUTED:color(row));
             String sub=row.status()==Status.READY ? (personal(row)?"Разговор":"Сдать"):trainerName(row);
+            if (locked) sub=QuestType.of(row.id()).label+" • "+sub;
             text(g,sub,5,y+12,split()-10,MUTED);
         }
         if (cards.size()>rows()) {
@@ -290,14 +300,30 @@ public final class ContractPanel {
             for (int i=0;i<lines.size() && 36+i*10<h-12;i++) g.drawString(font(),lines.get(i),9,36+i*10,MUTED,false);
         } else if (c==null && filter==1 && board!=null) {
             text(g,"Свободных поручений пока нет",9,36,w-18,MUTED);
-            text(g,offerRefresh(),9,48,w-18,GOLD);
+            if (trader>=0) text(g,rotationGap(trader),9,48,w-18,MUTED);
         } else if (c==null) text(g,filter==0 ? "Работу выдают лично. См. «Доступные»" : "Здесь пока пусто",9,36,w-18,MUTED);
         else details(g,c);
         if (Util.getMillis()<timeout) text(g,notice.replace('\n',' '),3,h-10,w-5,noticeColor);
         else if (filter==1 && StoryClient.onboarding()) text(g,"Доп. контракты доступны после обучения",3,h-10,w-5,MUTED);
-        else if (filter==1 && board!=null) text(g,offerRefresh(),3,h-10,w-5,GOLD);
+        else if (filter==1 && board!=null) {
+            String gap=c==null?"":rotationGap(c.trader());
+            String refresh=offerRefresh();
+            if (!gap.isEmpty()) {
+                if (trader<0) gap=trainerName(c)+" • "+gap;
+                refresh=gap+"  •  "+refresh.replace("Обновление через ","");
+            }
+            text(g,refresh,3,h-10,w-5,GOLD);
+        }
         else if (c!=null) text(g,QuestType.of(c.id()).label+"  •  "+footer(c),3,h-10,w-5,color(c));
         g.pose().popPose();
+    }
+
+    private String rotationGap(int owner) {
+        int mask=board.rotationGaps();
+        boolean rare=(mask&ContractNetwork.categoryBit(owner,QuestType.RARE))!=0;
+        boolean hard=(mask&ContractNetwork.categoryBit(owner,QuestType.HARD))!=0;
+        if (rare && hard) return "Вне ротации • редкие и сложные";
+        return rare?"Редкие вне ротации":hard?"Сложные вне ротации":"";
     }
 
     private String offerRefresh() {
@@ -320,6 +346,17 @@ public final class ContractPanel {
 
     private void details(GuiGraphics g,Card c) {
         int x=split()+4,w=width-x-3;
+        if (c.status()==Status.LOCKED) {
+            lock(g,x,24,color(c));
+            text(g,c.title(),x+11,24,w-11,color(c));
+            text(g,QuestType.of(c.id()).label+" • Закрыто",x,36,w,color(c));
+            var content=new java.util.ArrayList<net.minecraft.util.FormattedCharSequence>();
+            for (String line:c.lines()) content.addAll(font().split(Component.literal(line),w-5));
+            content.addAll(font().split(Component.literal(c.reward()).withStyle(net.minecraft.ChatFormatting.GOLD),w-5));
+            content.addAll(font().split(Component.literal(c.brief()).withStyle(net.minecraft.ChatFormatting.GRAY),w-5));
+            drawLines(g,content,x,height-66);
+            return;
+        }
         text(g,c.title(),x,24,w,color(c));
         text(g,c.reward(),x,36,w,GOLD);
         var lines=new java.util.ArrayList<net.minecraft.util.FormattedCharSequence>();
@@ -338,12 +375,7 @@ public final class ContractPanel {
             lines.clear();
             lines.addAll(font().split(Component.literal(c.cancellation()).withStyle(net.minecraft.ChatFormatting.GOLD),w-5));
         }
-        int visible=Math.max(1,(height-85)/10);
-        detail=Math.min(detail,Math.max(0,lines.size()-visible));
-        for (int i=0;i<visible && i+detail<lines.size();i++)
-            g.drawString(font(),lines.get(i+detail),x,51+i*10,PAPER,false);
-        if (lines.size()>visible) g.fill(width-3,51+detail*10*visible/lines.size(),width-1,
-                51+(detail+visible)*10*visible/lines.size(),MUTED);
+        drawLines(g,lines,x,height-85);
         int y=height-32;
         if (conversation(c) && c.status()!=Status.DONE) {
             button(g,x,y,w,"Разговор",true);
@@ -356,6 +388,15 @@ public final class ContractPanel {
         if (!active(c)) return;
         int n=buttons(c).size();
         for (int i=0;i<n;i++) button(g,x+i*w/n,y,w/n,buttons(c).get(i),i==0);
+    }
+
+    private void drawLines(GuiGraphics g,List<net.minecraft.util.FormattedCharSequence> lines,int x,int space) {
+        int visible=Math.max(1,space/10);
+        detail=Math.min(detail,Math.max(0,lines.size()-visible));
+        for (int i=0;i<visible && i+detail<lines.size();i++)
+            g.drawString(font(),lines.get(i+detail),x,51+i*10,PAPER,false);
+        if (lines.size()>visible) g.fill(width-3,51+detail*10*visible/lines.size(),width-1,
+                51+(detail+visible)*10*visible/lines.size(),MUTED);
     }
 
     private boolean confirming(Card c) {
@@ -411,7 +452,7 @@ public final class ContractPanel {
             return null;
         }
         var c=current(cards);
-        if (c==null || x<split()+4 || y<height-32 || y>=height-14) return null;
+        if (c==null || c.status()==Status.LOCKED || x<split()+4 || y<height-32 || y>=height-14) return null;
         if (conversation(c) && c.status()!=Status.DONE) return c;
         if (c.status()==Status.OFFER) {
             if (c.chapter()>0 || trader<0) return null;

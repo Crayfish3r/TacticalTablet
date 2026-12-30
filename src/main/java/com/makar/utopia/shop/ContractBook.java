@@ -302,10 +302,14 @@ public record ContractBook(Map<String, Point> points, List<Job> jobs, int format
                        java.util.function.Predicate<Job> allowed,java.util.function.Predicate<Job> retired) {
         var result=new ArrayList<Job>();
         for (String trader:TRADERS) {
-            var pool=jobs.stream().filter(j->!j.story() && trader.equals(j.trader()) && allowed.test(j)).toList();
+            // Shuffle a fixed catalogue. Optional integrations and supply allegiance
+            // may exclude entries, but never change the order of the other entries.
+            var pool=jobs.stream().filter(j->!j.story() && trader.equals(j.trader())).toList();
             var random=new Random(player.getMostSignificantBits() ^ player.getLeastSignificantBits()
                     ^ (period * 0x9E3779B97F4A7C15L) ^ trader.hashCode());
-            result.addAll(ContractOfferPolicy.select(pool,j->QuestType.of(j.id()),ContractOfferPolicy.tier(completed,reputation.applyAsInt(trader)),random,retired));
+            int tier=ContractOfferPolicy.tier(completed,reputation.applyAsInt(trader));
+            result.addAll(ContractOfferPolicy.select(pool,j->QuestType.of(j.id()),tier,random,
+                    j->!allowed.test(j) || retired.test(j)));
         }
         return List.copyOf(result);
     }
