@@ -79,13 +79,18 @@ public final class PersistenceRuntime {
     static IllegalStateException fatal(Exception failure){poison(failure);return new IllegalStateException("Utopia named persistence halted; recover before further play",failure);}
     @SubscribeEvent(priority=EventPriority.HIGHEST)
     public static void login(PlayerEvent.PlayerLoggedInEvent e){
-        if(!named||!(e.getEntity() instanceof ServerPlayer p))return;
+        if(!(e.getEntity() instanceof ServerPlayer p))return;
+        if(!named){StaffAccess.refreshAfterLogin(p);return;}
         if(p instanceof FakePlayer||!registered(p.getGameProfile())||!PlayerWallet.login(p)){
             p.connection.disconnect(Component.literal("Utopia: профиль не допущен или сохранение недоступно"));return;
         }
         verified.add(p);
         StaffMode.recover(p);
         StaffAccess.refreshAfterLogin(p);
+    }
+    @SubscribeEvent(priority=EventPriority.LOWEST)
+    public static void refreshCommands(PlayerEvent.PlayerRespawnEvent e){
+        if(e.getEntity() instanceof ServerPlayer p)StaffAccess.refreshAfterLogin(p);
     }
     static boolean onlineLocator(UUID id){var s=server;return s!=null&&s.getPlayerList().getPlayer(id)!=null;}
     static Map<UUID,String> registeredProfiles(){return admission.registered();}

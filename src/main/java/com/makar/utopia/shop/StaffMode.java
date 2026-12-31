@@ -189,9 +189,11 @@ public final class StaffMode {
     @SubscribeEvent(priority=EventPriority.HIGHEST)
     public static void command(CommandEvent event){
         var context=event.getParseResults().getContext();var source=context.getSource();
-        if(!(source.getEntity() instanceof ServerPlayer p)||!active(p))return;
+        var p=source.source instanceof ServerPlayer sender && active(sender)?sender:source.getPlayer();
+        if(!active(p))return;
         var nodes=context.getNodes().stream().map(n->n.getNode().getName()).toList();
-        if(StaffPolicy.watchCommand(nodes,context.getChild()!=null))return;
+        if(source.source==p && source.getEntity()==p && !event.getParseResults().getReader().canRead()
+                && StaffPolicy.watchCommand(nodes,context.getChild()!=null))return;
         event.setCanceled(true);source.sendFailure(Component.literal("Команда недоступна в режиме наблюдения"));
         var a=watchers.get(p.getUUID());int tick=p.server.getTickCount();
         if(!a.deniedOnce||tick-a.deniedAt>=20||tick-a.deniedAt<0){a.deniedOnce=true;a.deniedAt=tick;StaffAccess.lifecycle(p,"WATCH_COMMAND","server","DENIED");}

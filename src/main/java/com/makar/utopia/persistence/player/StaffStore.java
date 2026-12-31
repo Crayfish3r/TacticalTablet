@@ -134,7 +134,9 @@ public final class StaffStore {
     }
     /** Write an immutable audit record before releasing restricted data or starting observation. */
     public void record(Actor actor,String action,String target,String result,String detail) throws IOException {
-        thread();UUID id=UUID.randomUUID();
+        thread();
+        if (!currentHash.equals(hash(read(file)))) throw new IOException("Staff roles changed outside the writer");
+        UUID id=UUID.randomUUID();
         write(audit.resolve(id+".json"),StrictJson.encode(event(id,actor,action,target,result,detail)),false);
     }
     private static Map<String,Object> event(UUID id,Actor actor,String action,String target,String result,String detail) {

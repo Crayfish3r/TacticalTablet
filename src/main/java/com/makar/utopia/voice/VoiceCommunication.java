@@ -1,5 +1,7 @@
 package com.makar.utopia.voice;
 
+import com.makar.utopia.shop.StaffAccess;
+
 import com.makar.utopia.Utopia;
 import com.makar.utopia.shop.PersistenceRuntime;
 import net.minecraft.commands.Commands;
@@ -97,16 +99,18 @@ public final class VoiceCommunication {
         pending.clear();policyChecked=false;errorLogged=false;
     }
     @SubscribeEvent public static void commands(RegisterCommandsEvent event){
-        var voice=Commands.literal("voice");
+        var voice=Commands.literal("voice").requires(StaffAccess::op2);
         voice.then(Commands.literal("status").executes(c->{
+            if(!StaffAccess.requireOp2(c.getSource()))return 0;
             var p=c.getSource().getPlayerOrException();
             if(!eligible(p)){c.getSource().sendFailure(Component.literal("Связь • проверка доступна подключённому игроку на сервере."));return 0;}
             var state=status(p);
             c.getSource().sendSuccess(()->message(state),false);
             return state==VoiceAccess.Status.CONNECTED?1:0;
         }));
-        voice.then(Commands.literal("policy").requires(s->s.hasPermission(4)).executes(c->{
+        voice.then(Commands.literal("policy").requires(StaffAccess::op4).executes(c->{
             var source=c.getSource();
+            if(!StaffAccess.requireOp4(source))return 0;
             if(!installed()||!VoiceAccess.active()){source.sendFailure(Component.literal("Voice API unavailable"));return 0;}
             try{
                 var differences=VoiceAccess.differences();
@@ -114,6 +118,6 @@ public final class VoiceCommunication {
                 source.sendSuccess(()->Component.literal("Voice release profile OK (config only; UDP/audio require live test)"),false);return 1;
             }catch(RuntimeException|LinkageError ex){report(ex);source.sendFailure(Component.literal("Voice policy check failed"));return 0;}
         }));
-        event.getDispatcher().register(Commands.literal("utopia").then(voice));
+        event.getDispatcher().register(StaffAccess.root().then(voice));
     }
 }

@@ -18,7 +18,7 @@ final class Stage03ProfileCommands {
     private Stage03ProfileCommands(){}
     @FunctionalInterface interface Operation{String run(ProfileAdministration.Operator op)throws IOException;}
     static int run(CommandContext<CommandSourceStack> c,Operation action){
-        var source=c.getSource();if(!StaffAccess.owner(source)){source.sendFailure(Component.literal("OP4 required"));return 0;}
+        var source=c.getSource();if(!StaffAccess.owner(source)){source.sendFailure(Component.literal("Требуется OP4 и доступный профиль NAME_JSON"));return 0;}
         try{String result=action.run(new ProfileAdministration.Operator(source.getTextName(),4));source.sendSuccess(()->Component.literal(result),false);return 1;}
         catch(IOException|IllegalArgumentException|IllegalStateException ex){source.sendFailure(Component.literal("Utopia profile operation blocked: "+ex.getMessage()));return 0;}
     }
@@ -32,10 +32,10 @@ final class Stage03ProfileCommands {
         player.then(Commands.literal("balance").requires(StaffAccess::owner).then(Commands.literal("set").then(Commands.argument("nick",StringArgumentType.word()).then(Commands.argument("dollars",StringArgumentType.word()).then(Commands.argument("reason",StringArgumentType.greedyString()).executes(c->run(c,op->"Committed txn="+provider.get().balance(op,nick(c,"nick"),ProfileAdministration.parseCents(StringArgumentType.getString(c,"dollars")),StringArgumentType.getString(c,"reason")))))))));
         player.then(Commands.literal("reputation").requires(StaffAccess::owner).then(Commands.literal("set").then(Commands.argument("nick",StringArgumentType.word()).then(Commands.argument("station",StringArgumentType.word()).then(Commands.argument("value",IntegerArgumentType.integer(0)).then(Commands.argument("reason",StringArgumentType.greedyString()).executes(c->run(c,op->"Committed txn="+provider.get().reputation(op,nick(c,"nick"),StringArgumentType.getString(c,"station"),IntegerArgumentType.getInteger(c,"value"),StringArgumentType.getString(c,"reason"))))))))));
         player.then(Commands.literal("rename").requires(StaffAccess::owner).then(Commands.argument("old",StringArgumentType.word()).then(Commands.argument("new",StringArgumentType.word()).executes(c->run(c,op->{var p=provider.get().rename(op,nick(c,"old"),nick(c,"new"));return "DRY-RUN ONLY: profiles changed="+p.profilesChanged()+" scanned="+p.profilesScanned()+"; no files written; full migration required";})))));
-        var data=Commands.literal("data").requires(s->s.hasPermission(4)&&PersistenceRuntime.active()&&!PersistenceRuntime.poisoned());
+        var data=Commands.literal("data").requires(StaffAccess::owner);
         data.then(Commands.literal("audit").executes(c->run(c,op->"Unresolved administrative intents="+provider.get().audit(op).pending())));
         data.then(Commands.literal("migration").then(Commands.literal("status").executes(c->run(c,op->"NAME_JSON active; audited online/offline adapter; full Forge acceptance required"))));
-        dispatcher.register(Commands.literal("utopia").then(player).then(data));
+        dispatcher.register(StaffAccess.root().then(player).then(data));
         StatisticsCommands.register(dispatcher,provider);
         StaffCommands.register(dispatcher);
     }

@@ -8,16 +8,16 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
-import net.minecraft.network.chat.Component;
 import java.io.IOException;
 import java.util.*;
 import java.util.function.Supplier;
 
-/** OP4 only. Never resolve a supplied nickname to an invented UUID. */
+/** Delegated reads and OP4 mutations. Resolve names against verified profiles only. */
 final class StatisticsCommands {
     private StatisticsCommands(){}
-    private static boolean allowed(CommandSourceStack s){return s.hasPermission(4)&&PersistenceRuntime.active()&&!PersistenceRuntime.poisoned()&&PlayerWallet.namedUsable();}
-    private static int run(CommandContext<CommandSourceStack> c,Stage03ProfileCommands.Operation op){if(!allowed(c.getSource())){c.getSource().sendFailure(Component.literal("NAME_JSON / OP4 required"));return 0;}return Stage03ProfileCommands.run(c,op);}
+    private static int run(CommandContext<CommandSourceStack> c,Stage03ProfileCommands.Operation op){
+        return Stage03ProfileCommands.run(c,op);
+    }
     private static Nickname nick(CommandContext<CommandSourceStack> c){return new Nickname(StringArgumentType.getString(c,"nick"));}
     private static PlayerStatisticsView.Snapshot snapshot(CommandContext<CommandSourceStack> c)throws IOException{
         var binding=PlayerWallet.identities().byName(nick(c));var id=binding.vanillaId();
@@ -52,6 +52,6 @@ final class StatisticsCommands {
         stats.then(Commands.literal("server").executes(c->StaffAccess.read(c.getSource(),"stats.server","server",()->StatisticsReport.status())));
         stats.then(Commands.literal("refresh").executes(c->StaffAccess.read(c.getSource(),"stats.refresh","server",()->StatisticsReport.refresh(c.getSource().getServer()))));
         stats.then(Commands.literal("export").requires(StaffAccess::owner).executes(c->run(c,op->StatisticsReport.export(c.getSource().getServer()))));
-        dispatcher.register(Commands.literal("utopia").then(player).then(stats));
+        dispatcher.register(StaffAccess.root().then(player).then(stats));
     }
 }

@@ -21,10 +21,10 @@ public final class EconomyAdmin {
     private static final List<Shop.Station> STATIONS=List.of(Shop.Station.HILL,Shop.Station.MEDICAL,Shop.Station.MARKET);
     private EconomyAdmin() {}
     @SubscribeEvent public static void register(RegisterCommandsEvent event) {
-        var root=Commands.literal("economy").requires(s->s.hasPermission(2))
+        var root=Commands.literal("economy").requires(StaffAccess::canInspect)
                 .then(Commands.literal("status").executes(c->status(c.getSource())))
                 .then(Commands.literal("audit").executes(c->audit(c.getSource())))
-                .then(Commands.literal("export").executes(c->export(c.getSource())));
+                .then(Commands.literal("export").requires(StaffAccess::op4).executes(c->export(c.getSource())));
         var stock=Commands.literal("stock"); var history=Commands.literal("history"); var top=Commands.literal("top");
         for (var t:STATIONS) {
             stock.then(Commands.literal(t.name()).executes(c->stock(c.getSource(),t)));
@@ -32,17 +32,17 @@ public final class EconomyAdmin {
             history.then(Commands.literal(t.name()).then(Commands.argument("sku",StringArgumentType.greedyString())
                     .executes(c->history(c.getSource(),t,StringArgumentType.getString(c,"sku")))));
         }
-        root.then(Commands.literal("wipe").requires(s->s.hasPermission(4))
+        root.then(Commands.literal("wipe").requires(StaffAccess::op4)
                 .then(Commands.literal("preview").executes(c->wipe(c.getSource(),null)))
                 .then(Commands.literal("confirm").then(Commands.argument("token",StringArgumentType.word())
                         .executes(c->wipe(c.getSource(),StringArgumentType.getString(c,"token"))))));
         root.then(stock).then(history).then(top);
-        event.getDispatcher().register(Commands.literal("utopia").then(root));
+        event.getDispatcher().register(StaffAccess.root().then(root));
     }
     private static int wipe(CommandSourceStack source,String token) {
         var server=source.getServer();
         var player=source.getPlayer();
-        if (!server.isSameThread() || !source.hasPermission(4) ||
+        if (!StaffAccess.requireOp4(source) ||
                 player==null && (source.getEntity()!=null || !source.getTextName().equals(server.createCommandSourceStack().getTextName())))
             return 0;
         var actor=player==null?null:player.getUUID();
@@ -79,6 +79,7 @@ public final class EconomyAdmin {
     private static void line(CommandSourceStack s,String text) { s.sendSuccess(()->Component.literal(text),false); }
     private static String cash(InfoStats.Cash c) { return "+"+Shop.dollars(c.in())+" / -"+Shop.dollars(c.out()); }
     private static int status(CommandSourceStack s) {
+        if (!StaffAccess.auditInspection(s,"economy.status","server")) return 0;
         if (!ready(s)) return 0;
         line(s,"Учёт с "+Instant.ofEpochMilli(Market.infoSince())+" (UTC)");
         line(s,"Кошельки: "+cash(Market.infoCash())+"; последние 24 часовых корзины: "+cash(Market.infoRecent()));
@@ -99,6 +100,7 @@ public final class EconomyAdmin {
         return 1;
     }
     private static int stock(CommandSourceStack s,Shop.Station station) {
+        if (!StaffAccess.auditInspection(s,"economy.stock",station.name())) return 0;
         if (!ready(s)) return 0;
         var view=Market.infoBrief(station,1);
         if (view==null) return 0;
@@ -109,6 +111,7 @@ public final class EconomyAdmin {
         return 1;
     }
     private static int top(CommandSourceStack s,Shop.Station station) {
+        if (!StaffAccess.auditInspection(s,"economy.top",station.name())) return 0;
         if (!ready(s)) return 0;
         var items=Market.infoItems(station);
         line(s,station.name()+" • самые покупаемые (единицы):");
@@ -122,17 +125,19 @@ public final class EconomyAdmin {
         return 1;
     }
     private static int history(CommandSourceStack s,Shop.Station station,String sku) {
+        if (!StaffAccess.auditInspection(s,"economy.history",station.name()+"/"+sku)) return 0;
         if (!ready(s)) return 0;
         if (sku.length()>512) { s.sendFailure(Component.literal("Слишком длинный SKU")); return 0; }
         var view=Market.infoBrief(station,1);
         var row=view.rows().stream().filter(r->r.sku().equals(sku)||r.sku().equals(station.name()+"/"+sku)).findFirst().orElse(null);
-        if (row==null) { s.sendFailure(Component.literal("Нет публичного предложения с таким SKU; см. stock/export")); return 0; }
+        if (row==null) { s.sendFailure(Component.literal("Нет публичного предложения с таким SKU; см. stock")); return 0; }
         line(s,row.sku()+" • за "+row.pack()+" ед., без скидки: "+Shop.dollars(row.ask()));
         if (row.history().isEmpty()) line(s,"История ещё не накоплена");
         for (var p:row.history()) line(s,Instant.ofEpochMilli(p.at())+" • "+Shop.dollars(p.cents()));
         return 1;
     }
     private static int audit(CommandSourceStack s) {
+        if (!StaffAccess.auditInspection(s,"economy.audit","server")) return 0;
         if (!ready(s)) return 0;
         try { line(s,Market.infoAudit()); return 1; }
         catch (RuntimeException ex) {
@@ -142,6 +147,7 @@ public final class EconomyAdmin {
     }
     private static String csv(String s) { return "\""+s.replace("\"","\"\"")+"\""; }
     private static int export(CommandSourceStack s) {
+        if (!StaffAccess.requireOp4(s)) return 0;
         if (!ready(s)) return 0;
         var out=new StringBuilder("type,station,sku,time_utc,pack,shelf,generic,used,pending,normal,capacity,planned,intake_minutes,supply_minutes,delayed,ask_cents,bid_unit_cents,metric,value\n");
         for (var t:STATIONS) {

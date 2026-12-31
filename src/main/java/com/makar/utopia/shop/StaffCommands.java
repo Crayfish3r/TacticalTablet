@@ -49,7 +49,7 @@ final class StaffCommands {
         if(rows.size()==1)rows.add("Нет записей");return String.join("\n",rows);
     }
     private static int role(CommandContext<CommandSourceStack> c,boolean add,String reason){
-        var source=c.getSource();if(!StaffAccess.canManage(source)){source.sendFailure(Component.literal("OP4 required"));return 0;}
+        var source=c.getSource();if(!StaffAccess.canManage(source)){source.sendFailure(Component.literal("Требуется OP4 и исправное хранилище ролей"));return 0;}
         try{String message=StaffAccess.change(source,nick(c),add,reason);source.sendSuccess(()->Component.literal(message),false);return 1;}
         catch(IOException|IllegalArgumentException|IllegalStateException ex){source.sendFailure(Component.literal("Utopia staff: "+ex.getMessage()));return 0;}
     }
@@ -71,9 +71,11 @@ final class StaffCommands {
         staff.then(Commands.literal("watch").requires(StaffAccess::canWatch).then(Commands.argument("nick",StringArgumentType.word())
                 .executes(c->StaffAccess.staff(c.getSource(),"staff.watch",nick(c),()->StaffMode.begin(c.getSource(),online(c))))));
         staff.then(Commands.literal("stop").requires(StaffAccess::canStop).executes(c->{
-            if(!StaffAccess.canStop(c.getSource())||!(c.getSource().getEntity() instanceof ServerPlayer p))return 0;
+            if(!StaffAccess.canStop(c.getSource())||!(c.getSource().getEntity() instanceof ServerPlayer p)){
+                c.getSource().sendFailure(Component.literal("Нет активного наблюдения для этой сессии"));return 0;
+            }
             return StaffMode.finish(p,"MANUAL_STOP")?1:0;
         }));
-        dispatcher.register(Commands.literal("utopia").then(staff));
+        dispatcher.register(StaffAccess.root().then(staff));
     }
 }

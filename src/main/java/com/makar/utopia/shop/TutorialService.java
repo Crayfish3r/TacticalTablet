@@ -90,13 +90,14 @@ public final class TutorialService {
     }
     @SubscribeEvent public static void commands(RegisterCommandsEvent event) {
         // All Utopia command roots are administrative on the public server.
-        event.getDispatcher().register(Commands.literal("utopiahints").requires(s->s.hasPermission(2))
+        event.getDispatcher().register(Commands.literal("utopiahints").requires(StaffAccess::op2)
                 .executes(c->setting(c.getSource(),null))
                 .then(Commands.literal("status").executes(c->setting(c.getSource(),null)))
                 .then(Commands.literal("on").executes(c->setting(c.getSource(),true)))
                 .then(Commands.literal("off").executes(c->setting(c.getSource(),false))));
     }
     private static int setting(CommandSourceStack source,Boolean requested) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        if(!StaffAccess.requireOp2(source))return 0;
         var p=source.getPlayerOrException();
         if (!available(p)) {
             source.sendFailure(Component.literal("Подсказки доступны в Лесецке в режиме выживания или приключений.")); return 0;

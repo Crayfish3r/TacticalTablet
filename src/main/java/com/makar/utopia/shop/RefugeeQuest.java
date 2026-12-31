@@ -386,15 +386,16 @@ final class RefugeeQuest {
     // Operator-only diagnostics. No direct wallet edits.
     @SubscribeEvent
     public static void registerCommands(net.minecraftforge.event.RegisterCommandsEvent event) {
-        var root=net.minecraft.commands.Commands.literal("utopia").requires(s->s.hasPermission(2));
-        root.then(net.minecraft.commands.Commands.literal("refugee")
+        var root=StaffAccess.root();
+        root.then(net.minecraft.commands.Commands.literal("refugee").requires(StaffAccess::op2)
                 .then(net.minecraft.commands.Commands.literal("status").executes(c->diagnostic(c.getSource(),false)))
-                .then(net.minecraft.commands.Commands.literal("call").executes(c->diagnostic(c.getSource(),true))));
+                .then(net.minecraft.commands.Commands.literal("call").requires(StaffAccess::op4).executes(c->diagnostic(c.getSource(),true))));
         event.getDispatcher().register(root);
     }
 
     private static int diagnostic(net.minecraft.commands.CommandSourceStack source,boolean call)
             throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        if (!(call?StaffAccess.requireOp4(source):StaffAccess.requireOp2(source))) return 0;
         var p=source.getPlayerOrException();
         long now=System.currentTimeMillis();
         var j=PlayerWallet.journal(p);

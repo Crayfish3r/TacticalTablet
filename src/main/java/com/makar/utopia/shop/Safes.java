@@ -335,8 +335,9 @@ public final class Safes {
         if(event.getState().is(Utopia.SAFE.get())) event.setCanceled(true);
     }
     @SubscribeEvent public static void commands(RegisterCommandsEvent event) {
-        event.getDispatcher().register(Commands.literal("utopia").then(Commands.literal("safes").requires(s->s.hasPermission(2))
+        event.getDispatcher().register(StaffAccess.root().then(Commands.literal("safes").requires(StaffAccess::op2)
                 .then(Commands.literal("status").then(Commands.argument("player",EntityArgument.player()).executes(c->{
+                    if(!StaffAccess.requireOp2(c.getSource()))return 0;
                     var p=EntityArgument.getPlayer(c,"player");
                     if(store==null) { c.getSource().sendFailure(Component.literal("Safe store unavailable")); return 0; }
                     for(int slot=1;slot<=2;slot++) {
@@ -347,19 +348,21 @@ public final class Safes {
                     }
                     return 1;
                 })))
-                .then(Commands.literal("recover").then(Commands.argument("player",EntityArgument.player()).then(Commands.argument("slot",IntegerArgumentType.integer(1,2)).executes(c->{
+                .then(Commands.literal("recover").requires(StaffAccess::op4).then(Commands.argument("player",EntityArgument.player()).then(Commands.argument("slot",IntegerArgumentType.integer(1,2)).executes(c->{
+                    if(!StaffAccess.requireOp4(c.getSource()))return 0;
                     var p=EntityArgument.getPlayer(c,"player"); int slot=IntegerArgumentType.getInteger(c,"slot");
                     if(!recover(p,slot)) { c.getSource().sendFailure(Component.literal("Recovery failed (not a packed safe, present token, no space, or save failure)")); return 0; }
                     c.getSource().sendSuccess(()->Component.literal("Recovered packed safe "+slot+"; old token invalidated"),true); return 1;
                 }))))));
-        event.getDispatcher().register(Commands.literal("utopia").then(Commands.literal("safes").requires(s->s.hasPermission(2))
+        event.getDispatcher().register(StaffAccess.root().then(Commands.literal("safes").requires(StaffAccess::op2)
                 .then(Commands.literal("test")
-                        .then(Commands.literal("create").executes(c->test(c.getSource(),"create")))
-                        .then(Commands.literal("reset").executes(c->test(c.getSource(),"reset")))
-                        .then(Commands.literal("remove").executes(c->test(c.getSource(),"remove")))
+                        .then(Commands.literal("create").requires(StaffAccess::op4).executes(c->test(c.getSource(),"create")))
+                        .then(Commands.literal("reset").requires(StaffAccess::op4).executes(c->test(c.getSource(),"reset")))
+                        .then(Commands.literal("remove").requires(StaffAccess::op4).executes(c->test(c.getSource(),"remove")))
                         .then(Commands.literal("status").executes(c->test(c.getSource(),"status"))))));
     }
     private static int test(net.minecraft.commands.CommandSourceStack source,String action) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        if(!(action.equals("status")?StaffAccess.requireOp2(source):StaffAccess.requireOp4(source)))return 0;
         if(store==null || committing) { source.sendFailure(Component.literal("Safe store unavailable")); return 0; }
         var previous=live(TEST_KEY);
         if(action.equals("status")) {

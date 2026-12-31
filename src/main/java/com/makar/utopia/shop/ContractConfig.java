@@ -74,12 +74,13 @@ public final class ContractConfig {
 
     @SubscribeEvent
     public static void register(RegisterCommandsEvent event) {
-        var root = Commands.literal("utopia").requires(s -> s.hasPermission(2));
+        var root = StaffAccess.root();
         root.then(Performance.command());
-        root.then(Commands.literal("story").then(Commands.literal("reload")
+        root.then(Commands.literal("story").requires(StaffAccess::op4).then(Commands.literal("reload")
                 .executes(c -> StoryService.reload(c.getSource()))));
-        var contracts = Commands.literal("contracts").requires(s -> s.hasPermission(2));
+        var contracts = Commands.literal("contracts").requires(StaffAccess::op4);
         contracts.then(Commands.literal("reload").executes(c -> {
+            if (!StaffAccess.requireOp4(c.getSource())) return 0;
             var server = c.getSource().getServer();
             try {
                 Contracts.reload(load(server),server.getPlayerList().getPlayers(),sites(server));
@@ -98,7 +99,7 @@ public final class ContractConfig {
                             && !(action.equals("give") && j.id().equals(ContractBook.AMBULANCE)))
                             .map(ContractBook.Job::id),b))
                     .executes(c -> {
-                        if (!c.getSource().hasPermission(2)) return 0;
+                        if (!StaffAccess.requireOp4(c.getSource())) return 0;
                         if (!Contracts.admin(EntityArgument.getPlayer(c,"player"),
                                 StringArgumentType.getString(c,"id"),action.equals("give"))) {
                             c.getSource().sendFailure(Component.literal("Проверьте ID, лимит и состояние контракта"));

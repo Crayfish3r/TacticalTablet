@@ -30,6 +30,7 @@ public final class StoryService {
     public static void stop(ServerStoppedEvent event) { current = null; }
 
     static int reload(net.minecraft.commands.CommandSourceStack source) {
+        if(!StaffAccess.requireOp4(source))return 0;
         try {
             current = load(source.getServer());
             source.sendSuccess(() -> Component.literal("История Лесецка обновлена. Откройте разговор заново."), true);
