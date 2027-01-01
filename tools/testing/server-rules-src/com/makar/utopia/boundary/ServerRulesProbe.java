@@ -61,6 +61,11 @@ public final class ServerRulesProbe {
         if (ran || event.phase != TickEvent.Phase.END || !(event.level instanceof ServerLevel level)
                 || level.dimension() != Level.OVERWORLD) return;
         ran = true;
+        if (Boolean.getBoolean("utopia.creativeProbe")) {
+            com.makar.utopia.shop.CreativeFreedomProbe.verify(level);
+            level.getServer().halt(false);
+            return;
+        }
         String marketPhase=System.getProperty("utopia.marketProbe");
         if (marketPhase!=null) {
             if (marketPhase.equals("batch")) {

@@ -71,7 +71,11 @@ public final class TabletPrototypeClient {
     public static void key(InputEvent.Key event) {
         if (event.getKey()!=GLFW.GLFW_KEY_TAB) return;
         if (event.getAction()==GLFW.GLFW_RELEASE) MOTION.releaseUse();
-        else if (event.getAction()==GLFW.GLFW_PRESS) open(Minecraft.getInstance());
+        else if (event.getAction()==GLFW.GLFW_PRESS) {
+            Minecraft mc = Minecraft.getInstance();
+            if (CreativeFreedomClient.active() && mc.options.keyPlayerList.matches(event.getKey(), event.getScanCode())) return;
+            open(mc);
+        }
     }
 
     @SubscribeEvent

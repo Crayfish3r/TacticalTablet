@@ -1,6 +1,7 @@
 package com.makar.utopia.client.handbook;
 
 import com.makar.utopia.Utopia;
+import com.makar.utopia.client.CreativeFreedomClient;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -21,6 +22,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ScreenEvent;
 import net.minecraftforge.client.event.ToastAddEvent;
+import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
@@ -28,7 +30,11 @@ import java.util.List;
 
 @Mod.EventBusSubscriber(modid = Utopia.MOD_ID, value = Dist.CLIENT)
 public final class HandbookClient {
-    public interface BookControl { void utopia$disable(); }
+    public interface BookControl {
+        void utopia$disable();
+        void utopia$enable();
+        boolean utopia$isDisabled();
+    }
     public interface AdvancementNotice { boolean utopia$isVanilla(); }
 
     private HandbookClient() {}
@@ -41,11 +47,14 @@ public final class HandbookClient {
 
     @SubscribeEvent public static void beforeInit(ScreenEvent.Init.Pre event) {
         if (vanilla(event.getScreen()) && event.getScreen() instanceof RecipeUpdateListener listener
-                && listener.getRecipeBookComponent() instanceof BookControl book) book.utopia$disable();
+                && listener.getRecipeBookComponent() instanceof BookControl book) {
+            if (CreativeFreedomClient.active()) book.utopia$enable();
+            else book.utopia$disable();
+        }
     }
 
     @SubscribeEvent public static void afterInit(ScreenEvent.Init.Post event) {
-        if (!vanilla(event.getScreen()) || !(event.getScreen() instanceof AbstractContainerScreen<?> screen)
+        if (CreativeFreedomClient.active() || !vanilla(event.getScreen()) || !(event.getScreen() instanceof AbstractContainerScreen<?> screen)
                 || !(screen instanceof RecipeUpdateListener listener)) return;
         var book = listener.getRecipeBookComponent();
         if (screen.getFocused() == book) screen.setFocused(null);
@@ -66,8 +75,20 @@ public final class HandbookClient {
         }
     }
 
+    @SubscribeEvent public static void refreshRecipeBook(TickEvent.ClientTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) return;
+        var mc = Minecraft.getInstance();
+        // A container can stay open when the server changes the player's permissions or mode.
+        if (mc.screen instanceof RecipeUpdateListener listener && vanilla(mc.screen)
+                && listener.getRecipeBookComponent() instanceof BookControl book
+                && book.utopia$isDisabled() == CreativeFreedomClient.active()) {
+            mc.screen.resize(mc, mc.screen.width, mc.screen.height);
+        }
+    }
+
     // Forge fires before enqueue, including notifications arriving during login or reload.
     @SubscribeEvent public static void toast(ToastAddEvent event) {
+        if (CreativeFreedomClient.active()) return;
         var toast = event.getToast();
         if (toast.getClass() == RecipeToast.class || toast.getClass() == TutorialToast.class
                 || toast.getClass() == AdvancementToast.class && toast instanceof AdvancementNotice notice

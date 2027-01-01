@@ -9,12 +9,14 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** Marked before init only on the five vanilla screens. Never writes ClientRecipeBook settings. */
+/** Configured before init only on the five vanilla screens. Never writes ClientRecipeBook settings. */
 @Mixin(value = RecipeBookComponent.class, remap = false)
 abstract class RecipeBookMixin implements HandbookClient.BookControl {
     @Unique private boolean utopia$disabled;
 
     @Override public void utopia$disable() { utopia$disabled = true; }
+    @Override public void utopia$enable() { utopia$disabled = false; }
+    @Override public boolean utopia$isDisabled() { return utopia$disabled; }
 
     @Inject(method = {"isVisibleAccordingToBookData", "m_170050_"}, at = @At("HEAD"), cancellable = true)
     private void utopia$ignoreSavedState(CallbackInfoReturnable<Boolean> ci) {
