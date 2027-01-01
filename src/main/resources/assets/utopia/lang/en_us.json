@@ -332,7 +332,7 @@
   "tooltip.utopia.key": "Opens one limited crate",
   "item.utopia.player_safe": "Personal safe",
   "block.utopia.player_safe": "Personal safe",
-  "shop.utopia.info.player_safe": "For those who need more pockets - a special personal safe! Place it outside the Hill for long-term storage of personal belongings. Shown on the map. Beware: other players can break into it. Quantity is limited.",
+  "shop.utopia.info.player_safe": "54 slots. Place the safe outside the Hill to see it on your map. Whoever places it becomes the owner. Others can break in and take the safe.",
   "tablet.utopia.safe_pin": "Safe #%s",
   "shop.utopia.result.stock_full": "Warehouse full",
   "shop.utopia.stock.none": "Out of stock",

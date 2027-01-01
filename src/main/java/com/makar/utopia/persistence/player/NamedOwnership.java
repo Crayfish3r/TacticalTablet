@@ -58,17 +58,77 @@ public final class NamedOwnership {
         observer.cash(orders,old.balanceCents(),cents,now);ledger.put("orders",orders);
         StrictJson.object(root.get("walletTokens")).put(old.username().key(),txn.toString());byte[] result=StrictJson.encode(root);marketTokens(result);return result;
     }
+    public static final int SAFE_LIMIT=10_000;
+    public static UUID legacySafeId(UUID token){
+        return UUID.nameUUIDFromBytes(("utopia:safe:"+token).getBytes(StandardCharsets.UTF_8));
+    }
+    // Preserve installed marker IDs. Packed v3 IDs are bearer secrets, never public IDs.
+    static byte[] upgradeSafes(byte[] image)throws IOException{
+        var root=convertSafeRoot(InventoryReceipt.compressed(image),false,s->s,null);
+        if(safeVersion(image)==4)return image;
+        var rows=new ArrayList<TypedNbt.Tag>();
+        for(var tag:((TypedNbt.Sequence)TypedNbt.get(root,"next").value()).elements()){
+            var f=new LinkedHashMap<>(TypedNbt.children(tag));
+            var slot=f.remove("slot");
+            if(!f.containsKey("dimension")){
+                var token=f.get("id");
+                f.put("legacySlot",slot);
+                f.put("token",token);
+                f.put("id",PlayerWalletBackend.uuidTag(legacySafeId(TypedNbt.uuid(token))));
+            }
+            rows.add(TypedNbt.compound(f));
+        }
+        var result=gzip(TypedNbt.compound(Map.of("version",integer(4),"next",new TypedNbt.Tag(9,new TypedNbt.Sequence(10,rows)))));
+        validateSafes(result);
+        return result;
+    }
+    private static void validateSafe(Map<String,TypedNbt.Tag> f,String name,UUID id,Set<UUID> objects,Set<String> sites)throws IOException{
+        long revision=TypedNbt.number(f.get("revision"),4);
+        long open=TypedNbt.number(f.get("breached"),1);
+        require(!f.containsKey("slot")&&revision>=0&&revision<Long.MAX_VALUE&&(open==0||open==1),"Invalid safe state");
+        require(f.get("items")!=null&&f.get("items").type()==9,"Missing safe contents");
+        var items=(TypedNbt.Sequence)f.get("items").value();
+        require(items.elementType()==10&&items.elements().size()==54,"Invalid safe inventory");
+        if(f.containsKey("dimension")){
+            String dimension=text(f.get("dimension"));
+            require(!f.containsKey("token")&&!f.containsKey("legacySlot")&&dimension.matches("([a-z0-9_.-]+:)?[a-z0-9_./-]+")
+                    &&Set.of("east","west","north","south").contains(text(f.get("facing")))
+                    &&sites.add(dimension+"/"+TypedNbt.number(f.get("pos"),4)),"Invalid/duplicate installed safe");
+        }else{
+            UUID token=TypedNbt.uuid(f.get("token"));
+            require(!name.equals(TEST_OWNER)&&open==0&&!f.containsKey("pos")&&!f.containsKey("facing")&&objects.add(token),"Invalid packed safe");
+            if(f.containsKey("legacySlot")){
+                long slot=TypedNbt.number(f.get("legacySlot"),3);
+                require((slot==1||slot==2)&&id.equals(legacySafeId(token)),"Invalid legacy safe token");
+            }
+            for(var item:items.elements()){
+                var count=TypedNbt.children(item).get("Count");
+                require(count==null||TypedNbt.number(count,1)==0,"Packed safe contains items");
+            }
+        }
+    }
     private static TypedNbt.Tag convertSafeRoot(TypedNbt.Tag root,boolean legacy,Convert convert,VerifiedIdentities ids)throws IOException{
-        var fields=TypedNbt.children(root);require(fields.keySet().equals(Set.of("version","next"))&&TypedNbt.number(fields.get("version"),3)==(legacy?2:3),"Unresolved/unsupported safe checkpoint");
+        var fields=TypedNbt.children(root);
+        long version=TypedNbt.number(fields.get("version"),3);
+        require(fields.keySet().equals(Set.of("version","next"))&&(version==4||version==(legacy?2:3)),"Unresolved/unsupported safe checkpoint");
         var list=fields.get("next");require(list.type()==9,"Invalid safe list");var seq=(TypedNbt.Sequence)list.value();require(seq.elements().isEmpty()||seq.elementType()==10,"Invalid safe list type");
+        require(seq.elements().size()<=SAFE_LIMIT,"Too many safes");
+        var sites=new HashSet<String>();
         var keys=new HashSet<String>();var objects=new HashSet<UUID>();var result=new ArrayList<TypedNbt.Tag>();
         for(var tag:seq.elements()){
             var f=new LinkedHashMap<>(TypedNbt.children(tag));String name=legacy?resolve(ids,TypedNbt.uuid(f.get("owner")),true):owner(text(f.get("owner")),true);name=owner(convert.apply(name),true);
-            long slot=TypedNbt.number(f.get("slot"),3);require((slot==1||slot==2)&&(!name.equals(TEST_OWNER)||slot==1)&&keys.add(name+"/"+slot)&&objects.add(TypedNbt.uuid(f.get("id"))),"Invalid/duplicate safe identity");
+            var id=TypedNbt.uuid(f.get("id"));
+            require(objects.add(id),"Duplicate safe ID or token");
+            if(version==4){
+                require(!name.equals(TEST_OWNER)||keys.add(name),"Duplicate test safe");
+                validateSafe(f,name,id,objects,sites);
+            }else{
+                long slot=TypedNbt.number(f.get("slot"),3);
+                require((slot==1||slot==2)&&(!name.equals(TEST_OWNER)||slot==1)&&keys.add(name+"/"+slot),"Invalid legacy safe identity");
+            }
             f.put("owner",string(name));result.add(TypedNbt.compound(f));
         }
-        for(String k:keys)if(k.endsWith("/2"))require(keys.contains(k.substring(0,k.length()-1)+"1"),"Missing first safe");
-        return TypedNbt.compound(Map.of("version",integer(3),"next",new TypedNbt.Tag(9,new TypedNbt.Sequence(seq.elementType(),List.copyOf(result)))));
+        return TypedNbt.compound(Map.of("version",integer(version==4?4:3),"next",new TypedNbt.Tag(9,new TypedNbt.Sequence(seq.elementType(),List.copyOf(result)))));
     }
     public static byte[] safesFromLegacy(byte[] image,VerifiedIdentities ids)throws IOException{return gzip(convertSafeRoot(InventoryReceipt.compressed(image),true,s->s,ids));}
     static int safeVersion(byte[] image)throws IOException{return Math.toIntExact(TypedNbt.number(TypedNbt.get(InventoryReceipt.compressed(image),"version"),3));}

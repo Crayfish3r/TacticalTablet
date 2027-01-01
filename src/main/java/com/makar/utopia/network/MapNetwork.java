@@ -27,7 +27,7 @@ public final class MapNetwork {
     public static final int MAX_DIMENSION_LENGTH = 128;
     private static final int MAX_DISTRICT_ID_LENGTH = 32;
     private static final int MAX_DISTRICTS = MapDistrict.values().length;
-    private static final String VERSION = "12";
+    private static final String VERSION = "13";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(Utopia.MOD_ID, "map"), () -> VERSION, VERSION::equals, VERSION::equals);
 
@@ -45,9 +45,10 @@ public final class MapNetwork {
         Performance.Snapshot.INCIDENT.sent();
     }
 
-    public record SafePin(int slot,int x,int y,int z) { }
+    public record SafePin(int number,int x,int y,int z) { }
+    private static final int MAX_SAFE_PINS=com.makar.utopia.persistence.player.NamedOwnership.SAFE_LIMIT;
     public record SafePins(String dimension,List<SafePin> pins) {
-        public SafePins { pins=List.copyOf(pins); }
+        public SafePins { if(pins.size()>MAX_SAFE_PINS)throw new IllegalArgumentException("Too many safe pins"); pins=List.copyOf(pins); }
     }
     public static void sendSafePins(ServerPlayer player,String dimension,List<SafePin> pins) {
         CHANNEL.send(PacketDistributor.PLAYER.with(()->player),new SafePins(dimension,pins));
@@ -73,16 +74,15 @@ public final class MapNetwork {
         CHANNEL.messageBuilder(SafePins.class,5,NetworkDirection.PLAY_TO_CLIENT)
                 .encoder((r,b)->{
                     b.writeUtf(r.dimension(),MAX_DIMENSION_LENGTH).writeVarInt(r.pins().size());
-                    for(var pin:r.pins()) b.writeVarInt(pin.slot()).writeInt(pin.x()).writeInt(pin.y()).writeInt(pin.z());
+                    // One complete replacement, at most 80,000 bytes of positions. No item or owner data.
+                    for(var pin:r.pins()) b.writeBlockPos(new net.minecraft.core.BlockPos(pin.x(),pin.y(),pin.z()));
                 }).decoder(b->{
-                    String dimension=b.readUtf(MAX_DIMENSION_LENGTH); int n=b.readVarInt(), seen=0;
-                    if(n<0 || n>2) throw new IllegalArgumentException("Invalid safe pin count");
+                    String dimension=b.readUtf(MAX_DIMENSION_LENGTH); int n=b.readVarInt();
+                    if(n<0 || n>MAX_SAFE_PINS || b.readableBytes()!=8*n) throw new IllegalArgumentException("Invalid safe pin count");
                     var pins=new ArrayList<SafePin>(n);
                     for(int i=0;i<n;i++) {
-                        int slot=b.readVarInt();
-                        if(slot<1 || slot>2 || (seen & (1<<slot))!=0) throw new IllegalArgumentException("Invalid safe pin slot");
-                        seen|=1<<slot;
-                        pins.add(new SafePin(slot,b.readInt(),b.readInt(),b.readInt()));
+                        var pos=b.readBlockPos();
+                        pins.add(new SafePin(i+1,pos.getX(),pos.getY(),pos.getZ()));
                     }
                     return new SafePins(dimension,pins);
                 }).consumerMainThread((r,c)->DistExecutor.unsafeRunWhenOn(Dist.CLIENT,()->()->TabletMapState.setSafePins(r))).add();

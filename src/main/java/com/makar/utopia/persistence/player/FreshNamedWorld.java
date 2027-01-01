@@ -80,7 +80,7 @@ public final class FreshNamedWorld {
         return Arrays.asList(new String(raw,StandardCharsets.US_ASCII).split("\n",-1)).contains(id.toString());
     }
     private static byte[] safeImage()throws IOException {
-        var root=TypedNbt.compound(Map.of("version",new TypedNbt.Tag(3,3),
+        var root=TypedNbt.compound(Map.of("version",new TypedNbt.Tag(3,4),
                 "next",new TypedNbt.Tag(9,new TypedNbt.Sequence(0,List.of()))));
         var out=new ByteArrayOutputStream();try(var gzip=new GZIPOutputStream(out)){gzip.write(TypedNbt.write(root));}return out.toByteArray();
     }

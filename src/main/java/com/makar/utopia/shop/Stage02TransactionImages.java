@@ -71,7 +71,7 @@ final class Stage02TransactionImages {
         });
     }
     static Map<TransactionCoordinator.Store,byte[]> globals(MarketStore market,Market.Ledger ledger,
-            UUID actor,UUID priorMarket,UUID transaction,Map<SafeStore.Key,SafeStore.Safe> safes,
+            UUID actor,UUID priorMarket,UUID transaction,Map<UUID,SafeStore.Safe> safes,
             AntennaStore.Snapshot antennas) throws IOException {
         var images=new EnumMap<TransactionCoordinator.Store,byte[]>(TransactionCoordinator.Store.class);
         if(ledger!=null) {

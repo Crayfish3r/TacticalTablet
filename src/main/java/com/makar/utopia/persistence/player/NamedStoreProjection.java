@@ -35,7 +35,7 @@ public final class NamedStoreProjection {
             var f=new LinkedHashMap<>(TypedNbt.children(t));String name=StrictJson.string(f.get("owner").value());
             f.put("owner",PlayerWalletBackend.uuidTag(locator(ids,name,true)));result.add(TypedNbt.compound(f));
         }
-        var root=TypedNbt.compound(Map.of("version",new TypedNbt.Tag(3,2),"next",new TypedNbt.Tag(9,new TypedNbt.Sequence(seq.elementType(),List.copyOf(result)))));
+        var root=TypedNbt.compound(Map.of("version",new TypedNbt.Tag(3,TypedNbt.number(fields.get("version"),3)==4?4:2),"next",new TypedNbt.Tag(9,new TypedNbt.Sequence(seq.elementType(),List.copyOf(result)))));
         var bytes=new ByteArrayOutputStream();try(var gzip=new GZIPOutputStream(bytes)){gzip.write(TypedNbt.write(root));}
         if(bytes.size()>TypedNbt.MAX_BYTES)throw new IOException("Safe projection size limit");return bytes.toByteArray();
     }

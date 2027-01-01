@@ -117,11 +117,49 @@ public final class PlayerWalletBackend {
         thread();if(!identities.byName(binding.nickname()).equals(binding)||!binding.nickname().equals(expected.username()))throw new IOException("Wrong identity binding");
         validated(binding.nickname(),next);
         if(globals.containsKey(TransactionCoordinator.Store.MARKET)&&!NamedOwnership.namedMarket(globals.get(TransactionCoordinator.Store.MARKET)))throw new IOException("Legacy market image forbidden");
-        if(globals.containsKey(TransactionCoordinator.Store.SAFES)&&NamedOwnership.safeVersion(globals.get(TransactionCoordinator.Store.SAFES))!=3)throw new IOException("Legacy safe image forbidden");
+        if(globals.containsKey(TransactionCoordinator.Store.SAFES)&&NamedOwnership.safeVersion(globals.get(TransactionCoordinator.Store.SAFES))<3)throw new IOException("Legacy safe image forbidden");
         if(globals.containsKey(TransactionCoordinator.Store.ANTENNAS)&&NamedOwnership.antennaVersion(globals.get(TransactionCoordinator.Store.ANTENNAS))!=2)throw new IOException("Legacy antenna image forbidden");
         return coordinator.commit(txn,binding.vanillaId(),prior,expected,next,vanilla,globals,publish);
     }
     VerifiedIdentities.Binding offline(Nickname name)throws IOException{thread();if(online(name))throw new IOException("Online profile requires live transaction adapter");return identities.byName(name);}
+    /** Issue one replacement into a free main slot, preserving all other offline NBT and receipts. */
+    public void recoverSafe(VerifiedIdentities.Binding owner,TypedNbt.Tag replacement,UUID oldToken,
+                            byte[] safes,TransactionCoordinator.LivePublication publish)throws IOException {
+        if(!offline(owner.nickname()).equals(owner))throw new IOException("Wrong safe owner");
+        var old=load(owner.nickname());
+        if(TypedNbt.get(old.journal(),StaffCheckpoint.KEY)!=null)throw new IOException("Pending staff restoration");
+        UUID txn=UUID.randomUUID();
+        byte[] before=coordinator.vanillaImage(owner.vanillaId());
+        UUID prior=InventoryReceipt.read(before,owner.vanillaId());
+        var root=new LinkedHashMap<>(TypedNbt.children(InventoryReceipt.compressed(ProfileAdministration.receiptImage(before,txn))));
+        var inventory=new ArrayList<>(((TypedNbt.Sequence)root.get("Inventory").value()).elements());
+        var occupied=new BitSet();
+        for(var stack:inventory){
+            int slot=(int)TypedNbt.number(TypedNbt.get(stack,"Slot"),1)&255;
+            if(occupied.get(slot)||slot>=36&&(slot<100||slot>103)&&slot!=150)throw new IOException("Invalid inventory slot");
+            occupied.set(slot);
+            var tag=TypedNbt.get(stack,"tag");
+            if(tag==null)continue;
+            var token=TypedNbt.get(tag,"UtopiaSafeToken");
+            if(token==null)token=TypedNbt.get(tag,"UtopiaSafeId");
+            if(token!=null&&oldToken.equals(TypedNbt.uuid(token)))throw new IOException("Safe already in inventory");
+        }
+        int free=occupied.nextClearBit(0);
+        if(free>=36)throw new IOException("Inventory full");
+        var item=new LinkedHashMap<>(TypedNbt.children(replacement));
+        if(!"utopia:player_safe".equals(item.get("id").value())||TypedNbt.number(item.get("Count"),1)!=1)
+            throw new IOException("Invalid replacement");
+        item.put("Slot",new TypedNbt.Tag(1,free));
+        inventory.add(TypedNbt.compound(item));
+        root.put("Inventory",new TypedNbt.Tag(9,new TypedNbt.Sequence(10,inventory)));
+        var bytes=new java.io.ByteArrayOutputStream();
+        try(var gzip=new java.util.zip.GZIPOutputStream(bytes)){gzip.write(TypedNbt.write(TypedNbt.compound(root)));}
+        var globals=Map.of(TransactionCoordinator.Store.SAFES,safes);
+        var next=next(old,old.balanceCents(),old.journal(),txn,globals.keySet());
+        if(commitBound(owner,txn,prior,old,next,bytes.toByteArray(),globals,publish)!=TransactionCoordinator.Outcome.COMMITTED)
+            throw new IOException("Recovery not committed");
+    }
+
     public VerifiedIdentities register(UUID locator,String name,long cents)throws IOException{
         thread();identities=coordinator.register(identities,locator,name,cents);return identities;
     }

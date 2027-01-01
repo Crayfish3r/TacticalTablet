@@ -50,6 +50,7 @@ public final class PersistenceRuntime {
             var base=ActivationManifest.readBase(world);durability=base.durability();c=new TransactionCoordinator(world,durability,false);
             var recovered=c.recover();var identities=c.recoverRegistrations(base.identities());
             var manifest=new ActivationManifest(durability,identities);var allowed=manifest.validate(c);
+            c.migrateSafes(identities);
             var backend=new PlayerWalletBackend(c,manifest.identities());var wallet=new Stage03Wallet(backend);
             // Admin intents are resolved before any profile can advance or any global store starts.
             int audit=wallet.administration().recoverAudit(new ProfileAdministration.Operator("Startup",4));

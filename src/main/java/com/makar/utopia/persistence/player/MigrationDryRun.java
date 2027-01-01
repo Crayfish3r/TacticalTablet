@@ -92,7 +92,8 @@ public final class MigrationDryRun {
     }
     private static void safes(Path data,Map<UUID,Mapping> mappings,Map<UUID,PlayerProfile> profiles,List<String> issues)throws IOException{
         Path f=data.resolve("utopia-safes054.dat");if(!Files.exists(f,LinkOption.NOFOLLOW_LINKS)){for(var p:profiles.values())if(TypedNbt.get(p.journal(),"safeTxn054")!=null)issues.add("Missing safe store with receipts");return;}
-        var t=TypedNbt.readCompressed(f);if(TypedNbt.number(TypedNbt.get(t,"version"),3)!=2)throw new IOException("Safe version requires original migration");
+        var t=TypedNbt.readCompressed(f);long version=TypedNbt.number(TypedNbt.get(t,"version"),3);
+        if(version!=2&&version!=4)throw new IOException("Safe version requires original migration");
         for(String k:List.of("token","actor","previous","prior"))if(TypedNbt.get(t,k)!=null)throw new IOException("Prepared safe transaction; original recovery required");
         var next=TypedNbt.get(t,"next");if(next==null||next.type()!=9)throw new IOException("Invalid safe list");
         UUID synthetic=UUID.nameUUIDFromBytes("utopia:admin_safe_test".getBytes(StandardCharsets.UTF_8));

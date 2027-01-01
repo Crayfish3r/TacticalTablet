@@ -33,7 +33,7 @@ final class CheckpointImages {
         if(!a.equals(b)) throw new IOException("Unrelated market receipts changed");
     }
     static void safes(byte[] bytes) throws IOException {
-        if(NamedOwnership.safeVersion(bytes)==3){NamedOwnership.validateSafes(bytes);return;}
+        if(NamedOwnership.safeVersion(bytes)>=3){NamedOwnership.validateSafes(bytes);return;}
         var root=InventoryReceipt.compressed(bytes); var fields=TypedNbt.children(root);
         if(!fields.keySet().equals(Set.of("version","next"))||TypedNbt.number(fields.get("version"),3)!=2) throw new IOException("Not a stable v2 safe checkpoint");
         var next=fields.get("next"); if(next.type()!=9) throw new IOException("Invalid safe checkpoint list");

@@ -467,7 +467,22 @@ public final class TransactionCoordinator implements AutoCloseable {
     /** Standalone domain checkpoint in named mode. The durable WAL intent itself is the
      * commit point: no player inventory or profile participates, and receipts cannot change.
      * An exception after prepare must not be reported as a normal rejected operation. */
+    /** After WAL and registration recovery, before opening any live store. */
+    public void migrateSafes(VerifiedIdentities identities)throws IOException {
+        byte[] before=safeImage();
+        if(NamedOwnership.safeVersion(before)==4)return;
+        byte[] after=NamedOwnership.upgradeSafes(before);
+        NamedStoreProjection.safesToRuntime(after,identities);
+        Path backup=data.resolve("utopia-safes054.before-v4-"+hash(before)+".dat");
+        if(Files.notExists(backup,LinkOption.NOFOLLOW_LINKS))write(backup,before,false);
+        require(Arrays.equals(before,read(backup,FileKind.SAFES.limit)),"Safe migration backup mismatch");
+        forceDirectory(data);
+        checkpoint(Store.SAFES,after,()->{},before);
+    }
     public Outcome checkpoint(Store store,byte[] image,LivePublication publication)throws IOException {
+        return checkpoint(store,image,publication,null);
+    }
+    private Outcome checkpoint(Store store,byte[] image,LivePublication publication,byte[] migrating)throws IOException {
         idle();Objects.requireNonNull(store);Objects.requireNonNull(publication);
         var entries=new ArrayList<Entry>();
         switch(store){
@@ -486,6 +501,8 @@ public final class TransactionCoordinator implements AutoCloseable {
                 byte[] next=copy(Map.of(store,image),store,FileKind.SAFES.limit);
                 byte[] old=read(target(null,FileKind.SAFES),FileKind.SAFES.limit);
                 NamedOwnership.validateSafes(old);NamedOwnership.validateSafes(next);
+                require(migrating==null?NamedOwnership.safeVersion(old)==NamedOwnership.safeVersion(next)
+                        :Arrays.equals(old,migrating),"Unexpected safe schema or migration source");
                 entries.add(new Entry(FileKind.SAFES,hash(old),next));
             }
             case ANTENNAS -> {

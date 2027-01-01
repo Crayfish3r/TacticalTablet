@@ -389,16 +389,18 @@ final class TabletMapView implements AutoCloseable {
                 }
                 for (var safe:frame.safes()) {
                     int x=Math.round(projection.x(safe.x()+.5)),y=Math.round(projection.y(safe.z()+.5));
-                    String label=Component.translatable("tablet.utopia.safe_pin",safe.slot()).getString();
+                    String label=Component.translatable("tablet.utopia.safe_pin",safe.number()).getString();
                     int color=0xffefcf85;
                     if(x<9 || x>WIDTH-9 || y<MAP_TOP+10 || y>height-56) {
                         bearing(graphics,x,y,height,color,label,safe.x(),safe.z());
                         continue;
                     }
                     var font=Minecraft.getInstance().font;
-                    graphics.fill(x-5,y-5,x+6,y+6,MARKER_OUTLINE);
-                    graphics.renderOutline(x-5,y-5,11,11,color);
-                    graphics.drawCenteredString(font,Integer.toString(safe.slot()),x,y-4,color);
+                    String number=Integer.toString(safe.number());
+                    int half=Math.max(5,font.width(number)/2+2);
+                    graphics.fill(x-half,y-5,x+half+1,y+6,MARKER_OUTLINE);
+                    graphics.renderOutline(x-half,y-5,2*half+1,11,color);
+                    graphics.drawCenteredString(font,number,x,y-4,color);
                     int hw=font.width(label)/2+4;
                     graphics.fill(x-hw,y-18,x+hw,y-6,0xda071116);
                     graphics.drawCenteredString(font,label,x,y-16,color);

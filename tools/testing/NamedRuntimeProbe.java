@@ -96,7 +96,54 @@ public final class NamedRuntimeProbe {
             ok(Arrays.equals(c.marketImage(),fault==0?old:next),"mirror/head recovered");ok(Arrays.equals(c.vanillaImage(A),vanilla),"no inventory replay");ok(c.load(ALICE).revision()==0,"no profile replay");ok(c.recover()==TransactionCoordinator.Outcome.NONE,"idempotent recovery");
         }
     }
+    private static void safeMigration(Path w,int fault)throws Exception{
+        var original=InventoryReceipt.compressed(safes(7));
+        var old=((TypedNbt.Sequence)TypedNbt.get(original,"next").value()).elements().get(0);
+        var installed=new LinkedHashMap<>(TypedNbt.children(old));
+        installed.put("dimension",str("minecraft:overworld"));installed.put("pos",num(4,12345));installed.put("facing",str("east"));
+        var packed=new LinkedHashMap<>(TypedNbt.children(old));
+        packed.put("items",list(Collections.nCopies(54,c(Map.of()))));packed.put("id",id(T));packed.put("slot",num(3,2));
+        byte[] before=gzip(c(Map.of("version",num(3,3),"next",list(List.of(c(installed),c(packed))))));
+        Path file=file(w,"utopia-safes054.dat"),backup=file(w,"utopia-safes054.before-v4-"+PlayerDataStore.hash(before)+".dat");
+        Files.write(file,before);
+        byte[] vanilla=Files.readAllBytes(w.resolve("playerdata/"+A+".dat"));
+        try(var coordinator=new TransactionCoordinator(w,MODE,false,(point,path)->{
+            if(point==TransactionCoordinator.Point.BEFORE_MOVE&&(fault==0?path.equals(backup):path.equals(file)))
+                throw new IOException("injected migration failure");
+        })){
+            reject(()->coordinator.migrateSafes(identities()),"migration write failed");
+            ok(Arrays.equals(before,Files.readAllBytes(file)),"source unchanged on failed write");
+        }
+        try(var coordinator=new TransactionCoordinator(w,MODE,false)){
+            ok(coordinator.recover()==(fault==0?TransactionCoordinator.Outcome.NONE:TransactionCoordinator.Outcome.COMMITTED),"migration redo");
+            coordinator.migrateSafes(identities());
+            byte[] after=coordinator.safeImage();
+            coordinator.migrateSafes(identities());
+            ok(NamedOwnership.safeVersion(after)==4&&Arrays.equals(after,coordinator.safeImage()),"v4 idempotence");
+            ok(Arrays.equals(before,Files.readAllBytes(backup))&&Arrays.equals(vanilla,coordinator.vanillaImage(A)),"exact backup, offline inventory untouched");
+            reject(()->coordinator.checkpoint(SAFES,before,()->{}),"downgrade");
+            var rows=((TypedNbt.Sequence)TypedNbt.get(InventoryReceipt.compressed(after),"next").value()).elements();
+            installed.remove("slot");
+            ok(rows.get(0).equals(c(installed)),"marker, owner, revision, location and opaque ForgeCaps preserved");
+            var p=rows.get(1);
+            ok(TypedNbt.uuid(TypedNbt.get(p,"id")).equals(NamedOwnership.legacySafeId(T))
+                    &&TypedNbt.uuid(TypedNbt.get(p,"token")).equals(T)&&TypedNbt.number(TypedNbt.get(p,"legacySlot"),3)==2,"legacy bearer");
+            var runtime=NamedStoreProjection.safesToRuntime(after,identities());
+            ok(InventoryReceipt.compressed(after).equals(InventoryReceipt.compressed(NamedOwnership.safesFromLegacy(runtime,identities()))),"v4 named round trip");
+            reject(()->NamedOwnership.validateSafes(gzip(c(Map.of("version",num(3,4),"next",list(List.of(p,p)))))),"duplicate ID");
+            var duplicate=new LinkedHashMap<>(TypedNbt.children(p));
+            duplicate.remove("legacySlot");duplicate.put("id",id(N));
+            reject(()->NamedOwnership.validateSafes(gzip(c(Map.of("version",num(3,4),"next",list(List.of(p,c(duplicate))))))),"duplicate token");
+            var tooMany=Collections.nCopies(NamedOwnership.SAFE_LIMIT+1,c(Map.of()));
+            reject(()->coordinator.checkpoint(SAFES,gzip(c(Map.of("version",num(3,4),"next",list(tooMany)))),()->{}),"capacity");
+            ok(coordinator.usableOnOwnerThread()&&Arrays.equals(after,coordinator.safeImage()),"invalid changes rejected before commit");
+        }
+    }
     public static void main(String[] args)throws Exception{
+        for(int i=0;i<2;i++){
+            Path w=Files.createTempDirectory("utopia-safes06-");
+            try{fixture(w);safeMigration(w,i);}finally{rm(w);}
+        }
         projection();for(int i=-1;i<4;i++){Path w=Files.createTempDirectory("utopia-named062-");try{fixture(w);if(i<0)clean(w);else interrupted(w,i);}finally{rm(w);}}
         System.out.println("NamedRuntimeProbe PASS: "+checks+" checks");
     }

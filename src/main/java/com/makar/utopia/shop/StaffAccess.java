@@ -116,6 +116,10 @@ public final class StaffAccess {
         try{record(lifecycleActor(p),action,target,result,"automatic recovery/observation");}
         catch(IOException|RuntimeException ex){Utopia.LOGGER.warn("Staff lifecycle audit fallback: {} {} {} {}",p.getUUID(),action,target,result,ex);}
     }
+    static void auditSafe(CommandSourceStack s,String action,String target,String result)throws IOException {
+        if(!canManage(s))throw new IOException("Safe administration unavailable");
+        record(actor(s),"safes."+action,safeTarget(target),result,"safe administration");
+    }
     static void auditWatch(CommandSourceStack s,String action,String target,String detail)throws IOException {
         if(!canWatch(s))throw new IOException("Staff watch not authorized");
         record(actor(s),action,target,"REQUEST",detail);

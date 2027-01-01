@@ -28,9 +28,8 @@ final class NamedPlayerTransactions {
         try{var result=action.get();if(result.ok()&&!s.consumed())throw new IllegalStateException("Committed action skipped its participant");return result;}
         finally{s.end();}
     }
-    static Result withSafe(ServerPlayer actor,SafeStore store,Map<SafeStore.Key,SafeStore.Safe> next,Supplier<Result> action){
-        var frozen=Map.copyOf(next);
-        return stage(actor,new Participant(Store.SAFES,()->NamedOwnership.safesFromLegacy(SafeStore.stage02Checkpoint(frozen),PlayerWallet.identities()),()->store.committed(frozen)),action);
+    static Result withSafe(ServerPlayer actor,SafeStore store,SafeStore.Change next,Supplier<Result> action){
+        return stage(actor,new Participant(Store.SAFES,()->store.namedCandidate(next),()->store.committed(next)),action);
     }
     static Result withAntenna(ServerPlayer actor,AntennaStore store,AntennaStore.Snapshot next,Supplier<Result> action){
         var frozen=next.copy();

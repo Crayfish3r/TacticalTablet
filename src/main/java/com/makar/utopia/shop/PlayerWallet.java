@@ -48,6 +48,14 @@ final class PlayerWallet {
     static byte[] namedImage(TransactionCoordinator.Store store)throws IOException{
         if(json==null)throw new IOException("Named wallet not installed");return json.namedImage(store);
     }
+    static void recoverSafe(VerifiedIdentities.Binding owner,ItemStack replacement,UUID oldToken,byte[] safes,
+                            TransactionCoordinator.LivePublication publish)throws IOException {
+        if(!namedUsable()||saving)throw new IOException("Named wallet unavailable");
+        saving=true;
+        try{json.recoverSafe(owner,replacement,oldToken,safes,publish);}
+        catch(IOException|RuntimeException ex){requireKnownOutcome(ex);throw ex;}
+        finally{saving=false;}
+    }
     static void namedCheckpoint(TransactionCoordinator.Store store,byte[] image)throws IOException{
         if(!namedUsable())throw new IOException("Named wallet unavailable");
         try{json.namedCheckpoint(store,image);}catch(IOException|RuntimeException ex){requireKnownOutcome(ex);throw ex;}
